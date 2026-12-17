@@ -1,0 +1,38 @@
+# 의존성 / 빌드 결과
+node_modules/
+dist/
+out/
+
+# 문서
+*.pdf
+
+# 로그 / 임시
+*.log
+!test/**/*.log
+npm-debug.log*
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 에디터
+.vscode/
+.idea/
+*.swp
+
+# 테스트가 실행 중에 만드는 파일
+test/root-utf8/conv/
+test/root-euckr/conv/
+test/ftp-utf8/conv/
+test/ftp-euckr/conv/
+test/root-utf8/deep/
+test/root-utf8/deep-proj/
+test/**/큰파일.bin
+__pycache__/
+.venv/
+
+# 로컬 비밀 정보
+.env
+*.pem
+*.key
+profiles.json
