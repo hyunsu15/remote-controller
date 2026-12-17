@@ -223,6 +223,7 @@ async function init() {
       const t = App.tabs[parseInt(e.key, 10) - 1]; if (t) { e.preventDefault(); App.activate(t); }
     }
     else if (e.ctrlKey && e.shiftKey && k === 'p') { e.preventDefault(); $('#profileSearch').focus(); }
+    else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote') && App.active && App.active.kind === 'files' && App.active.isSSH) { e.preventDefault(); e.stopPropagation(); App.active.toggleTerm(); }
   }, true);
 
   // 기본 드롭 동작(파일을 창에 놓으면 페이지 이동) 방지

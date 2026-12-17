@@ -214,6 +214,15 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 
 /* ---------- 파일 관리자 ---------- */
 .files-body { flex: 1; display: flex; min-height: 0; }
+.files-term { flex: none; display: flex; flex-direction: column; min-height: 90px; border-top: 1px solid var(--line); }
+.files-term.hidden, .term-split.hidden { display: none; }
+.term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.toolbar.compact { padding: 2px 6px; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
+.toolbar.compact .btn.small { padding: 1px 7px; }
+.toolbar.compact .panel-title { font-weight: 600; font-size: .85rem; color: var(--fg2, var(--muted)); }
+.toolbar.compact select { max-width: 9rem; }
+.splitter-h.term-split { background: var(--line); height: 4px; }
+.btn.connected::after { content: ' ●'; color: var(--ok, #3fb950); font-size: .7em; }
 .splitter-v.inner { background: var(--line); width: 3px; }
 .pane { display: flex; flex-direction: column; min-width: 0; flex: 1 1 50%; position: relative; }
 .pane.local { flex-grow: 0; flex-shrink: 0; }

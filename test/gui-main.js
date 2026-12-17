@@ -195,6 +195,24 @@ app.on('browser-window-created', (_e, win) => {
       await wait(1500);
       logs.push('after quickopen cwd: ' + await js(`__f3.remote.cwd + ' sel=' + [...__f3.remote.sel].join(',')`));
 
+      // 파일 탭 아래 터미널 패널
+      const termText = `(() => { const b = __f3.term.term.buffer.active; let s=''; for (let i=0;i<b.length;i++){ s += b.getLine(i).translateToString(true) + '|'; } return s.replace(/[|]+/g,'|'); })()`;
+      await js(`__f3.toggleTerm(); true`);
+      await wait(3000);
+      logs.push('files term: shown=' + await js(`__f3.termShown`) + ' state=' + await js(`__f3.term.state`) + ' text=' + await js(termText));
+      await js(`__f3.remote.go('/'); true`);
+      await wait(800);
+      await js(`__f3.termCd('/deep-proj'); true`);
+      await wait(800);
+      logs.push('files term after cd: ' + await js(termText));
+      await shot('15b-files-terminal-panel');
+      await js(`__f3.toggleTerm(); true`);
+      await wait(300);
+      logs.push('files term hidden keeps session: shown=' + await js(`__f3.termShown`) + ' state=' + await js(`__f3.term.state`));
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'\`', code:'Backquote', ctrlKey:true, bubbles:true})); true`);
+      await wait(400);
+      logs.push('ctrl+backquote shows: ' + await js(`__f3.termShown`));
+
       // 밝은 테마 + 큰 글자
       await js(`Settings.set('theme','light'); Settings.set('uiFontSize', 15); true`);
       await wait(600);

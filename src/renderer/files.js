@@ -108,6 +108,7 @@ class Pane {
       this.pathInput.value = this.displayPath();
       this.renderList();
       if (this.isRemote) {
+        if (this.tab.lastRemote !== p) this.tab.onRemoteCwd(p);
         this.tab.lastRemote = p;
         if (Settings.get('rememberLastDir') && !this.tab.profile.temp) localStorage.setItem('lastDir_' + this.tab.profile.id, p);
       } else this.tab.lastLocal = p;
@@ -398,7 +399,8 @@ class Pane {
       s.length && { label: '삭제', key: 'Del', danger: true, action: () => this.remove() },
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
-      this.tab.isSSH && { label: '이 폴더에서 터미널 열기', action: () => this.tab.openTerminalHere(this.cwd) },
+      this.tab.isSSH && { label: '아래 터미널에서 이 폴더로 이동', action: () => this.tab.termCd(this.cwd) },
+      this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: 'F5', action: () => this.refresh() },
     ] : [
       one && { label: '열기', key: 'Enter', action: () => this.open(one) },
@@ -614,16 +616,108 @@ class FilesTab {
         localStorage.setItem('filesSplit', String(v));
       },
     });
+    // IDE 처럼 아래에 붙는 터미널 패널 (SSH 만)
+    this.termSplit = el('div.splitter-h.term-split.hidden');
+    this.termWrap = el('div.files-term.hidden');
+    this.termWrap.style.height = (parseInt(localStorage.getItem('filesTermH'), 10) || 240) + 'px';
+    makeSplitter(this.termSplit, {
+      cursor: 'row-resize',
+      onMove: (_dx, _dy, ev) => {
+        const r = this.el.getBoundingClientRect();
+        const h = Math.max(90, Math.min(r.height - 160, r.bottom - ev.clientY));
+        this.termWrap.style.height = h + 'px';
+        localStorage.setItem('filesTermH', String(Math.round(h)));
+      },
+    });
+    this.termFollow = localStorage.getItem('filesTermFollow') === '1';
     this.el = el('div.tabview.files-view',
       el('div.toolbar',
         this.statusEl,
         el('span.spacer'),
         el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 빠른 찾기'),
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e) }),
-        this.isSSH ? el('button.btn.small', { onclick: () => this.openTerminalHere(this.remote.cwd) }, '⌨ 터미널') : null,
+        this.isSSH ? (this.termBtn = el('button.btn.small', { title: 'IDE 처럼 아래에 같은 서버의 터미널을 붙이거나 숨깁니다 (Ctrl+`)\n숨겨도 연결은 유지됩니다.', onclick: () => this.toggleTerm() }, '⌨ 터미널')) : null,
         el('button.btn.small', { onclick: () => this.reconnect() }, '⟳ 재연결')),
-      this.body);
+      this.body, this.termSplit, this.termWrap);
   }
+
+  /* ---------- 아래 터미널 패널 ---------- */
+  get termShown() { return !this.termWrap.classList.contains('hidden'); }
+
+  toggleTerm(force) {
+    if (!this.isSSH) return;
+    const show = force == null ? !this.termShown : !!force;
+    this.termWrap.classList.toggle('hidden', !show);
+    this.termSplit.classList.toggle('hidden', !show);
+    this.termBtn.classList.toggle('on', show);
+    if (show) {
+      if (!this.term) this.createTerm();
+      this.term.onShow();
+    } else {
+      setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
+    }
+  }
+
+  createTerm() {
+    this.followBtn = el('button.btn.small', {
+      title: '원격 패널에서 폴더를 옮기면 터미널도 cd 로 따라갑니다.\n(vi 같은 프로그램이 실행 중이면 그 안에 입력되니 주의)',
+      onclick: () => { this.termFollow = !this.termFollow; localStorage.setItem('filesTermFollow', this.termFollow ? '1' : '0'); this.drawFollow(); if (this.termFollow) this.termCd(this.remote.cwd); },
+    });
+    this.term = new TerminalTab(this.profile, {
+      embedded: true,
+      tools: [
+        el('button.btn.small', { title: '원격 패널의 현재 폴더로 cd', onclick: () => this.termCd(this.remote.cwd) }, '📂 현재 폴더로'),
+        this.followBtn,
+        el('button.btn.small', { title: '같은 서버 터미널을 새 탭으로 열기', onclick: () => this.openTerminalHere(this.remote.cwd) }, '↗ 새 탭'),
+      ],
+      tailTools: [
+        el('button.btn.small', { title: '숨기기 (연결 유지, Ctrl+`)', onclick: () => this.toggleTerm(false) }, '▾'),
+        el('button.btn.small', { title: '터미널 연결 종료', onclick: () => this.closeTerm() }, '✕'),
+      ],
+      onOpen: () => {
+        const d = this.pendingCd || this.remote.cwd;
+        this.pendingCd = null;
+        if (d) setTimeout(() => this.termCd(d, true), 250);
+        else this.cdOnFirstRemote = true; // 원격 패널이 아직 연결 중이면 첫 폴더가 열릴 때 이동
+      },
+      onState: (st) => { if (this.termBtn) this.termBtn.classList.toggle('connected', st === 'open'); },
+    });
+    this.drawFollow();
+    this.termWrap.append(this.term.el);
+  }
+
+  drawFollow() {
+    if (!this.followBtn) return;
+    this.followBtn.textContent = this.termFollow ? '🔗 따라가기: 켬' : '🔗 따라가기: 끔';
+    this.followBtn.classList.toggle('on', this.termFollow);
+  }
+
+  async closeTerm() {
+    if (!this.term) return;
+    const t = this.term;
+    this.term = null;
+    this.toggleTerm(false);
+    await t.onClose(true);
+    t.el.remove();
+    if (this.termBtn) this.termBtn.classList.remove('connected');
+  }
+
+  /** 아래 터미널에서 cd. quiet: 연결 직후 자동 이동 */
+  termCd(dir, quiet) {
+    if (!dir || !this.isSSH) return;
+    if (!this.term || !this.termShown) this.toggleTerm(true);
+    if (this.term.state !== 'open') { this.pendingCd = dir; return; }
+    const q = "'" + dir.replace(/'/g, "'\\''") + "'";
+    this.term.sendText(`cd ${q}\r`);
+    if (!quiet) this.term.term.focus();
+  }
+
+  onRemoteCwd(dir) {
+    if (!this.term || this.term.state !== 'open') return;
+    if (this.termFollow || this.cdOnFirstRemote) { this.cdOnFirstRemote = false; this.termCd(dir, true); }
+  }
+
+  applySettings() { if (this.term) this.term.applySettings(); }
 
   otherPane(p) { return p === this.local ? this.remote : this.local; }
 
@@ -674,7 +768,12 @@ class FilesTab {
   convertOpt() { return this.convOn && this.conv.remote !== this.conv.local ? { ...this.conv } : null; }
 
   onShow() {
-    if (!this.started) { this.started = true; this.connect(); }
+    if (!this.started) {
+      this.started = true;
+      this.connect();
+      if (this.isSSH && Settings.get('filesTermAuto')) this.toggleTerm(true);
+    }
+    if (this.term && this.termShown) setTimeout(() => this.term.doFit(), 0);
     setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
   }
 
@@ -792,6 +891,7 @@ class FilesTab {
   }
 
   async onClose() {
+    if (this.term) { const t = this.term; this.term = null; await t.onClose(true); }
     if (this.fsId) {
       FilesRegistry.delete(this.fsId);
       await api.call('fs:close', this.fsId).catch(() => {});

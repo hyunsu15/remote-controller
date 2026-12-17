@@ -20,7 +20,13 @@ function pendTerm(id, ev) {
 }
 
 class TerminalTab {
-  constructor(profile) {
+  /**
+   * opts.embedded: 파일 탭 아래 패널로 붙는 터미널 (탭 목록에 안 나옴)
+   * opts.tools: 패널 툴바에 넣을 추가 버튼들, opts.onOpen: 연결될 때마다 호출, opts.onState: 상태 변경 알림
+   */
+  constructor(profile, opts = {}) {
+    this.opts = opts;
+    this.embedded = !!opts.embedded;
     this.kind = 'term';
     this.profile = profile;
     this.title = profile.name || profile.host;
@@ -37,18 +43,22 @@ class TerminalTab {
     this.encSel = encodingSelect(this.encoding, (v) => this.setEncoding(v));
     this.scriptChip = el('span.script-chip.hidden');
     this.scriptStop = el('button.btn.small.danger.hidden', { title: '스크립트 중지', onclick: () => this.termId && api.call('term:stopScript', this.termId) }, '■ 중지');
-    this.el = el('div.tabview.term-view',
-      el('div.toolbar',
+    const E = this.embedded;
+    this.el = el(E ? 'div.term-panel' : 'div.tabview.term-view',
+      el('div.toolbar' + (E ? '.compact' : ''),
+        E ? el('span.panel-title', '⌨ 터미널') : null,
         this.status,
         this.scriptChip, this.scriptStop,
         el('span.spacer'),
+        ...(E && this.opts.tools ? this.opts.tools : []),
         el('button.btn.small', { title: '자동화 스크립트 실행 (비밀번호 자동 입력 등)', onclick: (e) => this.scriptMenu(e) }, '▶ 스크립트'),
-        el('span.muted', '인코딩'), this.encSel,
+        E ? null : el('span.muted', '인코딩'), this.encSel,
         el('button.btn.small', { title: '글자 작게 (Ctrl+-)', onclick: () => this.zoom(-1) }, 'A-'),
         el('button.btn.small', { title: '글자 크게 (Ctrl+=)', onclick: () => this.zoom(1) }, 'A+'),
-        el('button.btn.small', { title: '같은 서버의 파일 관리자 열기', onclick: () => App.openFiles(this.profile) }, '🗂 파일'),
-        el('button.btn.small', { title: '같은 서버로 새 터미널', onclick: () => App.openTerminal(this.profile) }, '＋ 복제'),
-        el('button.btn.small', { title: '재연결', onclick: () => this.reconnect() }, '⟳ 재연결')),
+        E ? null : el('button.btn.small', { title: '같은 서버의 파일 관리자 열기', onclick: () => App.openFiles(this.profile) }, '🗂 파일'),
+        E ? null : el('button.btn.small', { title: '같은 서버로 새 터미널', onclick: () => App.openTerminal(this.profile) }, '＋ 복제'),
+        el('button.btn.small', { title: '재연결', onclick: () => this.reconnect() }, E ? '⟳' : '⟳ 재연결'),
+        ...(E && this.opts.tailTools ? this.opts.tailTools : [])),
       this.box = el('div.term-box'));
 
     this.term = new Terminal({
@@ -197,7 +207,7 @@ class TerminalTab {
     this.state = state;
     this.status.className = 'status ' + state;
     this.status.textContent = text;
-    App.updateTab(this);
+    if (this.embedded) { if (this.opts.onState) this.opts.onState(state); } else App.updateTab(this);
   }
 
   async connect() {
@@ -224,6 +234,7 @@ class TerminalTab {
       this.setStatus('open', `● ${p.username ? p.username + '@' : ''}${p.host}`);
       registerTerm(r.id, this);
       this.term.focus();
+      if (this.opts.onOpen) this.opts.onOpen(this);
     } catch (e) {
       this.term.write(`\r\n\x1b[31m[연결 실패] ${e.message}\x1b[0m\r\n\x1b[90mEnter 를 누르면 다시 연결합니다.\x1b[0m\r\n`);
       this.setStatus('closed', '연결 실패');
@@ -256,8 +267,8 @@ class TerminalTab {
     this.term.focus();
   }
 
-  async onClose() {
-    if (this.state === 'open' && Settings.get('confirmCloseTerm')) {
+  async onClose(noConfirm) {
+    if (!noConfirm && this.state === 'open' && Settings.get('confirmCloseTerm')) {
       const ok = await confirmBox('터미널 닫기', `${this.title} 연결을 종료할까요?`, { ok: '닫기' });
       if (!ok) return false;
     }

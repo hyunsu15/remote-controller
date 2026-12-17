@@ -23,6 +23,7 @@ const Settings = {
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
     rememberLastDir: true,
     confirmCloseTerm: true,
+    filesTermAuto: false,   // 파일 탭을 열 때 아래 터미널도 같이 열기 (SSH)
   },
   data: {},
   listeners: [],
@@ -104,6 +105,7 @@ const Settings = {
     const syncDl = () => { dlRow.style.display = d.downloadMode === 'fixed' ? '' : 'none'; };
     const remember = el('input', { type: 'checkbox', checked: d.rememberLastDir });
     const confirmTerm = el('input', { type: 'checkbox', checked: d.confirmCloseTerm });
+    const filesTerm = el('input', { type: 'checkbox', checked: !!d.filesTermAuto });
     const before = { ...this.data };
 
     const body = el('div.form.settings-grid',
@@ -121,6 +123,7 @@ const Settings = {
       row('', el('label.check', remember, ' 프로파일별 마지막 원격 폴더 기억 (원격 시작 폴더가 비어 있을 때)')),
       el('div.form-sep', '터미널'),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
+      row('', el('label.check', filesTerm, ' 파일 탭(SSH)을 열 때 아래에 터미널도 같이 열기'), '꺼 두어도 파일 탭 툴바의 "⌨ 터미널" 버튼이나 Ctrl+` 로 언제든 켜고 끌 수 있습니다.'),
       el('div.form-sep', '보안'),
       row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '신뢰하는 호스트 키 관리…')));
     syncDl();
@@ -140,8 +143,9 @@ const Settings = {
     d.downloadDir = dlDir.value.trim();
     d.rememberLastDir = remember.checked;
     d.confirmCloseTerm = confirmTerm.checked;
+    d.filesTermAuto = filesTerm.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "로컬 패널의 현재 폴더"로 설정했습니다.', 'info'); }
-    for (const k of ['termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'downloadMode', 'compactFolders', 'theme']) this.data[k] = d[k];
+    for (const k of ['termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'filesTermAuto', 'downloadMode', 'compactFolders', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     toast('설정을 저장했습니다.', 'ok', 1500);
