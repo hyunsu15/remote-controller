@@ -1,0 +1,391 @@
+'use strict';
+require('./ssh2-patch'); // ssh2 보다 먼저 로드되어야 함
+
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+
+const { ProfileStore } = require('./profiles');
+const { KnownHosts, TerminalSession, execOnce } = require('./ssh');
+const { createRemoteFS } = require('./remotefs');
+const localfs = require('./localfs');
+const { TransferManager } = require('./transfer');
+const { ENCODINGS } = require('./encoding');
+const conv = require('./convert');
+const { ScriptStore, Automation, LocalRun, makeResolver, INTERP } = require('./scripts');
+
+let win = null;
+let store, knownHosts, transfers, scriptStore;
+const localRuns = new Map(); // runId → LocalRun
+const terms = new Map();   // id → TerminalSession
+const fsSess = new Map();  // id → RemoteFS
+const watchers = new Map(); // fsId → [{watcher, ...}]
+let idSeq = 0;
+const newId = (p) => p + (++idSeq) + '_' + Date.now().toString(36);
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+/** 접속 컨텍스트: 호스트 키 확인 대화상자 */
+function sshCtx() {
+  return {
+    knownHosts,
+    // 비밀번호 모음 중 성공한 항목 기억
+    onAuth: (profile, cand) => {
+      if (!cand || !cand.key || cand.key === 'override') return;
+      const changed = store.markWorking(profile.id, cand.key);
+      // 성공한 모음 항목이 바뀌었을 때만 알림 (매번 알리면 번거로움)
+      if (changed && cand.key.startsWith('vault:')) send('auth:used', { profileId: profile.id, label: cand.label });
+    },
+    askHostKey: async ({ hostPort, fingerprint, previous }) => {
+      const changed = !!previous;
+      const r = await dialog.showMessageBox(win, {
+        type: changed ? 'warning' : 'question',
+        title: changed ? '⚠ 호스트 키가 변경되었습니다' : '새 호스트 키 확인',
+        message: changed
+          ? `${hostPort} 의 호스트 키가 이전과 다릅니다!\n중간자 공격(MITM)일 수 있습니다. 서버를 재설치했거나 키를 바꾼 경우가 아니라면 거부하세요.`
+          : `${hostPort} 에 처음 접속합니다. 이 서버의 호스트 키를 신뢰하시겠습니까?`,
+        detail: (changed ? `이전: ${previous}\n` : '') + `현재: ${fingerprint}`,
+        buttons: changed ? ['거부', '새 키로 교체하고 접속'] : ['신뢰하고 접속', '거부'],
+        defaultId: 0,
+        cancelId: changed ? 0 : 1,
+        noLink: true,
+      });
+      return changed ? r.response === 1 : r.response === 0;
+    },
+  };
+}
+
+/** IPC 핸들러: 결과를 {ok,data}|{ok:false,error} 로 감싸 깔끔한 오류 메시지를 전달 */
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try { return { ok: true, data: await fn(...args) }; }
+    catch (err) { return { ok: false, error: (err && err.message) || String(err) }; }
+  });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1440, height: 900, minWidth: 900, minHeight: 600,
+    title: 'RemoteManager - 원격 종합 관리',
+    backgroundColor: '#1e1f24',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  Menu.setApplicationMenu(null);
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+  });
+  // 외부 링크는 브라우저로
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+
+  win.on('close', (e) => {
+    const active = terms.size + fsSess.size;
+    const busy = transfers.list().filter((j) => j.status === 'running' || j.status === 'queued').length;
+    if (active === 0 && busy === 0) return;
+    const r = dialog.showMessageBoxSync(win, {
+      type: 'question', buttons: ['종료', '취소'], defaultId: 1, cancelId: 1, noLink: true,
+      message: `열린 연결 ${active}개${busy ? `, 진행 중인 전송 ${busy}건` : ''}이 있습니다. 종료할까요?`,
+    });
+    if (r === 1) e.preventDefault();
+  });
+  win.on('closed', () => { win = null; });
+}
+
+function registerIpc() {
+  handle('app:info', () => ({
+    encodings: ENCODINGS,
+    platform: process.platform,
+    encryptAvailable: store.encryptAvailable(),
+    defaultConvExts: conv.DEFAULT_EXTS,
+    interps: Object.entries(INTERP).map(([id, v]) => ({ id, label: v.label, outEnc: v.outEnc })),
+    version: app.getVersion(),
+    userData: app.getPath('userData'),
+  }));
+
+  /* ---- 프로파일 ---- */
+  handle('profiles:list', () => store.list());
+  handle('profiles:save', (p) => store.save(p));
+  handle('profiles:delete', (id) => store.remove(id));
+  handle('profiles:duplicate', (id) => store.duplicate(id));
+  handle('profiles:temp', (p) => store.createTemp(p));
+  handle('profiles:saveTemp', (id, extra) => store.saveTemp(id, extra));
+
+  /* ---- 비밀번호 모음 ---- */
+  handle('vault:list', () => store.vaultList());
+  handle('vault:save', (e) => store.vaultSave(e));
+  handle('vault:delete', (id) => store.vaultDelete(id));
+  handle('vault:reorder', (ids) => store.vaultReorder(ids));
+  handle('vault:reveal', (id) => store.vaultReveal(id));
+  handle('profiles:reorder', (ids) => store.reorder(ids));
+  handle('profiles:export', async (includeSecrets, pass) => {
+    const r = await dialog.showSaveDialog(win, {
+      title: '프로파일 내보내기', defaultPath: 'remote-profiles.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    return { count: store.exportTo(r.filePath, includeSecrets, pass), file: r.filePath };
+  });
+  handle('profiles:pickImport', async () => {
+    const r = await dialog.showOpenDialog(win, { title: '프로파일 가져오기', filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const file = r.filePaths[0];
+    let encrypted = false;
+    try { encrypted = !!JSON.parse(fs.readFileSync(file, 'utf8')).kdf; } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
+    return { file, encrypted };
+  });
+  handle('profiles:import', (file, pass) => store.importFrom(file, pass));
+  handle('knownhosts:list', () => knownHosts.map);
+  handle('knownhosts:remove', (hp) => knownHosts.remove(hp));
+
+  handle('dialog:openFile', async (opts = {}) => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'showHiddenFiles'], ...opts });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  handle('dialog:openFiles', async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+    return r.canceled ? [] : r.filePaths;
+  });
+  handle('dialog:openDir', async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+
+  /* ---- 터미널 ---- */
+  // override: 접속 시 입력받은 비밀번호 등 (저장하지 않음)
+  const profileFor = (id, override) => {
+    const prof = store.getFull(id);
+    if (override && override.password) {
+      prof.password = override.password;
+      prof.candidates = [{ key: 'override', password: override.password }, ...prof.candidates.filter((c) => c.password !== override.password)];
+    }
+    return prof;
+  };
+  handle('term:open', async (profileId, cols, rows, override) => {
+    const prof = profileFor(profileId, override);
+    if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 프로파일은 터미널을 지원하지 않습니다.');
+    const id = newId('t');
+    const t = new TerminalSession(id, prof, send);
+    await t.open(sshCtx(), cols, rows);
+    terms.set(id, t);
+    return { id, encoding: t.encoding };
+  });
+  ipcMain.on('term:write', (_e, id, data) => { const t = terms.get(id); if (t) t.write(data); });
+  ipcMain.on('term:resize', (_e, id, cols, rows) => { const t = terms.get(id); if (t) t.resize(cols, rows); });
+  handle('term:setEncoding', (id, e) => { const t = terms.get(id); if (t) t.setEncoding(e); });
+  handle('term:close', (id) => { const t = terms.get(id); if (t) { t.close(); terms.delete(id); } });
+
+  /* ---- 원격 파일 ---- */
+  const getFs = (id) => {
+    const f = fsSess.get(id);
+    if (!f) throw new Error('파일 세션이 없습니다. 다시 연결하세요.');
+    if (f.closed) throw new Error('연결이 끊어졌습니다. 다시 연결하세요.');
+    return f;
+  };
+  handle('fs:open', async (profileId, override) => {
+    const prof = profileFor(profileId, override);
+    const f = createRemoteFS(prof, sshCtx());
+    const home = await f.open();
+    const id = newId('f');
+    f.onClose = () => send('fs:closed', id);
+    fsSess.set(id, f);
+    let start = home;
+    if (prof.remoteDir) {
+      try { await f.list(prof.remoteDir); start = prof.remoteDir; } catch (_) {}
+    }
+    return { id, home, start, kind: f.kind, canChmod: f.canChmod, encoding: f.encoding };
+  });
+  handle('fs:list', (id, p) => getFs(id).list(p));
+  handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
+  handle('fs:rename', (id, a, b) => getFs(id).rename(a, b));
+  handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
+  handle('fs:remove', async (id, items) => {
+    const f = getFs(id);
+    for (const it of items) await f.remove(it.path, it.isDir && !it.isLink);
+  });
+  handle('fs:setEncoding', (id, e) => getFs(id).setEncoding(e));
+  handle('fs:index', (id, dir) => getFs(id).index(dir));
+  handle('fs:compact', (id, dirs) => getFs(id).compact(dirs));
+  handle('local:index', (dir) => localfs.index(dir));
+  handle('local:compact', (dirs) => localfs.compact(dirs));
+  handle('fs:close', (id) => {
+    const f = fsSess.get(id);
+    transfers.cancelSession(id);
+    stopWatchers(id);
+    if (f) { f.close(); fsSess.delete(id); }
+  });
+
+  /** 원격 파일 열기/편집: 임시 폴더로 받아 기본 프로그램으로 열고, 저장하면 자동 업로드 */
+  handle('fs:edit', async (id, remotePath, mtime, convert) => {
+    const f = getFs(id);
+    const h = crypto.createHash('md5').update(id + remotePath).digest('hex').slice(0, 10);
+    const dir = path.join(os.tmpdir(), 'RemoteManager', h);
+    fs.mkdirSync(dir, { recursive: true });
+    const local = path.join(dir, localfs.safeLocalName(path.posix.basename(remotePath)));
+    await f.download(remotePath, local, null, mtime);
+    // 내용 인코딩 변환 (예: 서버 EUC-KR 파일을 PC 에서 UTF-8 로 편집)
+    const useConv = convert && conv.normPair(convert) && conv.isCandidate(local, conv.parseExts(convert.exts));
+    let converted = false;
+    if (useConv) { try { converted = conv.convertFile(local, local, convert.remote, convert.local).changed; } catch (_) {} }
+    stopWatcher(id, local);
+    let timer = null;
+    let lastSig = sig(local);
+    const w = fs.watch(local, () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const s = sig(local);
+        if (!s || s === lastSig) return;
+        lastSig = s;
+        try {
+          let src = local, tmp = null;
+          if (useConv) {
+            const r = conv.convertBuffer(fs.readFileSync(local), convert.local, convert.remote);
+            if (r.changed) { tmp = local + '.rmconv'; fs.writeFileSync(tmp, r.buf); src = tmp; }
+          }
+          try { await getFs(id).upload(src, remotePath, null); }
+          finally { if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} } }
+          send('notify', { type: 'ok', text: `저장된 내용을 업로드했습니다${src !== local ? ` (${convert.local.toUpperCase()}→${convert.remote.toUpperCase()} 변환)` : ''}: ${remotePath}`, refreshFs: id });
+        } catch (e) {
+          send('notify', { type: 'error', text: `자동 업로드 실패 (${remotePath}): ${e.message}` });
+        }
+      }, 700);
+    });
+    if (!watchers.has(id)) watchers.set(id, []);
+    watchers.get(id).push({ local, w });
+    const err = await shell.openPath(local);
+    if (err) throw new Error('파일을 열 수 없습니다: ' + err);
+    return { local, converted };
+  });
+
+  /* ---- 로컬 파일 ---- */
+  handle('local:home', () => localfs.home());
+  handle('local:list', (p) => localfs.list(p));
+  handle('local:parent', (p) => localfs.parent(p));
+  handle('local:mkdir', (p) => fs.promises.mkdir(p));
+  handle('local:rename', (a, b) => fs.promises.rename(a, b));
+  handle('local:trash', async (paths) => { for (const p of paths) await shell.trashItem(p); });
+  handle('local:open', async (p) => { const e = await shell.openPath(p); if (e) throw new Error(e); });
+  handle('local:reveal', (p) => shell.showItemInFolder(p));
+  handle('local:exists', (p) => fs.existsSync(p));
+  handle('local:statMany', async (paths) => {
+    const out = [];
+    for (const p of paths) {
+      try {
+        const st = await fs.promises.stat(p);
+        out.push({ path: p, name: path.basename(p), isDir: st.isDirectory(), size: st.size, mtime: st.mtimeMs });
+      } catch (_) {}
+    }
+    return out;
+  });
+
+  /* ---- 클립보드 ---- */
+  handle('clip:read', () => clipboard.readText());
+  handle('clip:write', (t) => clipboard.writeText(String(t || '')));
+
+  /* ---- 전송 ---- */
+  handle('xfer:enqueue', (opts) => transfers.enqueue(getFs(opts.sessId), opts));
+  handle('xfer:cancel', (jid) => transfers.cancel(jid));
+  handle('xfer:clear', () => transfers.clearFinished());
+  handle('xfer:policy', (p) => transfers.setPolicy(p));
+  handle('xfer:answer', (askId, resp) => transfers.answer(askId, resp));
+  handle('xfer:list', () => transfers.list());
+
+  /* ---- 스크립트 ---- */
+  handle('scripts:list', () => scriptStore.list());
+  handle('scripts:save', (sc) => scriptStore.save(sc));
+  handle('scripts:delete', (id) => scriptStore.remove(id));
+
+  /** 열린 터미널에서 원격 자동화 스크립트 실행 */
+  handle('term:runScript', (termId, script) => {
+    const t = terms.get(termId);
+    if (!t) throw new Error('터미널이 없습니다.');
+    if (t.closed) throw new Error('터미널 연결이 끊어졌습니다.');
+    const resolve = makeResolver({ profile: t.profile, password: t.password, store });
+    const auto = new Automation(t, script, resolve, (state, info) => send('script:status', termId, { state, ...info }));
+    t.runAutomation(auto).catch((e) => send('script:status', termId, { state: 'error', message: e.message }));
+    return true;
+  });
+  handle('term:stopScript', (termId) => { const t = terms.get(termId); if (t) t.stopAutomation(); });
+
+  /** 로컬 스크립트 실행 */
+  handle('local:run', (runId, script, profileId) => {
+    let profile = null, password = '';
+    if (profileId) {
+      profile = store.getFull(profileId);
+      password = (profile.candidates[0] && profile.candidates[0].password) || profile.password || '';
+    }
+    const run = new LocalRun(runId, script, {
+      profile, password, store,
+      onData: (text) => send('local:data', runId, text),
+      onInfo: (msg) => send('local:info', runId, msg),
+      onExit: (code) => { localRuns.delete(runId); send('local:exit', runId, code); },
+    });
+    run.start();
+    localRuns.set(runId, run);
+    return true;
+  });
+  ipcMain.on('local:input', (_e, runId, text) => { const r = localRuns.get(runId); if (r) r.input(text); });
+  handle('local:stop', (runId) => { const r = localRuns.get(runId); if (r) r.stop(); });
+
+  /* ---- 일괄 명령 ---- */
+  handle('batch:run', async (runId, profileIds, command, timeoutSec) => {
+    const ctx = sshCtx();
+    await Promise.all(profileIds.map(async (pid) => {
+      let prof;
+      try {
+        prof = store.getFull(pid);
+        send('batch:result', runId, pid, { status: 'running' });
+        const r = await execOnce(prof, ctx, command, (timeoutSec || 120) * 1000);
+        send('batch:result', runId, pid, { status: 'done', ...r });
+      } catch (e) {
+        send('batch:result', runId, pid, { status: 'error', error: e.message });
+      }
+    }));
+  });
+}
+
+function sig(p) {
+  try { const s = fs.statSync(p); return s.size + ':' + s.mtimeMs; } catch (_) { return null; }
+}
+function stopWatcher(id, local) {
+  const list = watchers.get(id) || [];
+  for (const x of list.filter((x) => x.local === local)) { try { x.w.close(); } catch (_) {} }
+  watchers.set(id, list.filter((x) => x.local !== local));
+}
+function stopWatchers(id) {
+  for (const x of watchers.get(id) || []) { try { x.w.close(); } catch (_) {} }
+  watchers.delete(id);
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    store = new ProfileStore();
+    knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
+    transfers = new TransferManager(send);
+    scriptStore = new ScriptStore(path.join(app.getPath('userData'), 'scripts.json'));
+    registerIpc();
+    createWindow();
+  });
+  app.on('window-all-closed', () => {
+    for (const r of localRuns.values()) r.stop();
+    for (const t of terms.values()) t.close();
+    for (const f of fsSess.values()) f.close();
+    app.quit();
+  });
+}
