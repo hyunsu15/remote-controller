@@ -130,6 +130,18 @@ function alertBox(title, text) {
 }
 
 /* ---------------- 컨텍스트 메뉴 ---------------- */
+/** 비밀번호 입력칸 + 👁 보기/숨기기 버튼 (누르고 있는 동안이 아니라 토글) */
+function pwField(input, extraBtn) {
+  const eye = el('button.icon-btn.tiny', { type: 'button', title: '비밀번호 보기 / 숨기기', tabIndex: -1 }, '👁');
+  eye.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.textContent = show ? '🙈' : '👁';
+    input.focus();
+  });
+  return el('div.inline.pw-field', input, eye, extraBtn || null);
+}
+
 function showMenu(x, y, items) {
   const m = $('#ctxMenu');
   m.innerHTML = '';
