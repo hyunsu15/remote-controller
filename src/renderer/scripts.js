@@ -1,0 +1,330 @@
+'use strict';
+/* 스크립트 탭: 원격 자동화 / 로컬 스크립트(cmd, ps1, py, js, sh, vbs) 작성·실행 */
+
+const LocalRuns = new Map(); // runId → ScriptsTab
+let localRunSeq = 0;
+
+const REMOTE_HELP = `한 줄에 명령 하나씩 터미널에 입력합니다. 셸 프롬프트($ # >)가 다시 나오면 다음 줄로 넘어갑니다.
+# 주석
+@expect 패턴 => 응답     출력에 패턴이 나오면 응답 입력 (이후 계속 유효)
+@wait 패턴               출력에 패턴이 나올 때까지 대기
+@send 텍스트             그대로 입력 + 엔터 (프롬프트를 기다리지 않음)
+@type 텍스트             엔터 없이 입력
+@key ctrl-c | ctrl-d | enter | tab | esc
+@sleep 2                 2초 대기
+@timeout 300             이후 명령의 제한 시간(초, 기본 120)
+@prompt 패턴             셸 프롬프트 모양 직접 지정 (예: SQL> )
+@echo 메시지             상태 표시줄에 메시지
+치환: {password} = 접속에 성공한 비밀번호, {vault:모음이름}, {user} {host} {port}
+패턴은 정규식, 앞에 (?i) 를 붙이면 대소문자 무시.
+비밀번호 프롬프트(Password:, 암호:, 비밀번호:)는 "기본 자동 응답"이 켜져 있으면 {password} 로 자동 입력됩니다.
+
+예)
+@expect (?i)password for .*: => {password}
+sudo -i
+@prompt SQL>\\s*$
+sqlplus / as sysdba
+select sysdate from dual;
+exit`;
+
+const LOCAL_HELP = `이 PC에서 스크립트를 실행하고 출력을 아래 창에 보여줍니다. 출력 창에 직접 입력할 수도 있습니다.
+프롬프트 자동 응답: 출력 끝이 패턴과 맞으면 응답을 입력합니다. (cmd 의 set /p, PowerShell Read-Host, Python input() 등)
+환경변수: RM_HOST RM_PORT RM_USER RM_PROTOCOL RM_PASSWORD  (대상 프로파일을 고른 경우)
+          RM_PW_1, RM_PW_1_LABEL, RM_PW_2 …   ("모음 비밀번호를 환경변수로" 를 켠 경우)
+비밀번호는 임시 파일에 쓰지 않고 환경변수/표준입력으로만 전달됩니다.
+
+cmd 예)  set /p PW=Password:     → 자동 응답으로 비밀번호가 들어감
+         echo %RM_USER%@%RM_HOST%
+PowerShell 예)  $pw = Read-Host "Password"
+Python 예)  import os; print(os.environ["RM_HOST"]); pw = input("Password: ")`;
+
+class ScriptsTab {
+  constructor() {
+    this.kind = 'scripts';
+    this.title = '📜 스크립트';
+    this.state = 'open';
+    this.items = [];
+    this.cur = null;
+    this.runId = null;
+    this.build();
+    this.reload();
+  }
+
+  async reload(selectId) {
+    this.items = await api.call('scripts:list');
+    this.renderList();
+    const sel = this.items.find((x) => x.id === (selectId || (this.cur && this.cur.id))) || this.items[0];
+    if (sel) this.select(sel); else this.newScript('remote');
+  }
+
+  build() {
+    this.list = el('div.sc-list');
+    this.editor = el('div.sc-editor');
+    this.runInfo = el('span.muted.small');
+    this.stopBtn = el('button.btn.small.danger.hidden', { onclick: () => this.runId && api.call('local:stop', this.runId) }, '■ 중지');
+    this.out = el('div.sc-out');
+    this.outHead = el('div.sc-run-head', el('b', '실행 결과'), this.runInfo, el('span.spacer'), this.stopBtn,
+      el('button.btn.small', { onclick: () => this.term && this.term.clear() }, '지우기'));
+    this.el = el('div.tabview.scripts-view',
+      el('div.sc-left',
+        el('div.batch-left-head', el('b', '스크립트'), el('span.spacer'),
+          el('button.btn.small', { onclick: (e) => {
+            const r = e.target.getBoundingClientRect();
+            showMenu(r.left, r.bottom + 2, [
+              { label: '원격 자동화 (SSH 터미널)', action: () => this.newScript('remote') },
+              { label: '로컬 스크립트 (cmd/ps1/py/js/sh)', action: () => this.newScript('local') },
+            ]);
+          } }, '+ 새로')),
+        this.list),
+      el('div.sc-right', this.editor, this.outHead, this.out));
+  }
+
+  initTerm() {
+    if (this.term) return;
+    this.term = new Terminal({
+      fontFamily: Settings.get('termFont'), fontSize: Math.max(10, (Settings.get('termFontSize') || 14) - 1),
+      theme: Settings.termTheme(), convertEol: true, scrollback: 5000, cursorBlink: true,
+    });
+    this.fit = new FitAddon.FitAddon();
+    this.term.loadAddon(this.fit);
+    this.term.open(this.out);
+    // 입력: 로컬 에코 후 줄 단위로 전송 (stdin 이 파이프라서 직접 에코해야 함)
+    let line = '';
+    this.term.onData((d) => {
+      if (!this.runId) return;
+      for (const ch of d) {
+        if (ch === '\r') { this.term.write('\r\n'); api.localInput(this.runId, line + '\r\n'); line = ''; }
+        else if (ch === '\x7f' || ch === '\b') { if (line) { line = line.slice(0, -1); this.term.write('\b \b'); } }
+        else if (ch === '\x03') { api.call('local:stop', this.runId); }
+        else if (ch >= ' ' || ch === '\t') { line += ch; this.term.write(ch); }
+      }
+    });
+    new ResizeObserver(() => { try { this.fit.fit(); } catch (_) {} }).observe(this.out);
+  }
+
+  applySettings() {
+    if (!this.term) return;
+    this.term.options.theme = Settings.termTheme();
+    this.term.options.fontFamily = Settings.get('termFont');
+    this.term.options.fontSize = Math.max(10, (Settings.get('termFontSize') || 14) - 1);
+    try { this.fit.fit(); } catch (_) {}
+  }
+
+  onShow() { setTimeout(() => { this.initTerm(); try { this.fit.fit(); } catch (_) {} }, 0); }
+
+  renderList() {
+    this.list.innerHTML = '';
+    for (const sc of this.items) {
+      this.list.append(el('div.sc-item' + (this.cur && this.cur.id === sc.id ? '.active' : ''), {
+        onclick: () => this.select(sc),
+        oncontextmenu: (e) => {
+          e.preventDefault();
+          showMenu(e.clientX, e.clientY, [
+            { label: '▶ 실행', action: () => { this.select(sc); this.run(); } },
+            { label: '복제', action: async () => { const { id, ...rest } = sc; const n = await api.call('scripts:save', { ...rest, name: sc.name + ' (복사)' }); this.reload(n.id); } },
+            '-',
+            { label: '삭제', danger: true, action: () => this.remove(sc) },
+          ]);
+        },
+      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span.sc-name', sc.name)));
+    }
+  }
+
+  newScript(kind) {
+    this.select(kind === 'local'
+      ? { name: '새 로컬 스크립트', kind: 'local', interp: 'cmd', content: '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n', useDefault: true, responders: [] }
+      : { name: '새 원격 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });
+  }
+
+  select(sc) {
+    this.cur = JSON.parse(JSON.stringify(sc));
+    this.renderList();
+    this.renderEditor();
+  }
+
+  renderEditor() {
+    const sc = this.cur;
+    const ed = this.editor;
+    ed.innerHTML = '';
+    const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
+    const f = {};
+    f.name = el('input.input', { value: sc.name || '' });
+    f.content = el('textarea.input.sc-content', { spellcheck: false }, sc.content || '');
+    f.content.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); this.run(); }
+      if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.save(); }
+    });
+    f.useDefault = el('input', { type: 'checkbox', checked: sc.useDefault !== false });
+
+    // 대상 프로파일
+    const targets = new Set(sc.targets || []);
+    const profs = State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p));
+    const tlist = el('div.target-list');
+    if (sc.kind === 'local') {
+      f.target = el('select.input', el('option', { value: '' }, '(없음 — 환경변수 RM_* 미제공)'),
+        profs.map((p) => el('option', { value: p.id }, `${p.group ? p.group + ' / ' : ''}${p.name || p.host}  (${p.username || ''}@${p.host})`)));
+      f.target.value = sc.target || '';
+    } else {
+      if (!profs.length) tlist.append(el('span.muted', 'SSH 프로파일이 없습니다.'));
+      for (const p of profs) {
+        const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
+        cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); });
+        tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ` ${p.username || ''}@${p.host}`)));
+      }
+    }
+
+    // 자동 응답 표
+    const rules = (sc.responders || []).map((r) => ({ ...r }));
+    const rtable = el('table.resp-table');
+    const drawRules = () => {
+      rtable.innerHTML = '';
+      rtable.append(el('tr', el('td.muted.small', '출력 패턴 (정규식, (?i)=대소문자 무시)'), el('td.muted.small', '응답 ({password} {vault:이름} 사용 가능)'), el('td')));
+      rules.forEach((r, i) => {
+        const pi = el('input.input', { value: r.pattern || '', placeholder: '예) (?i)continue\\? \\(y/n\\)' });
+        const ri = el('input.input', { value: r.response || '', placeholder: '예) y' });
+        pi.addEventListener('input', () => { r.pattern = pi.value; });
+        ri.addEventListener('input', () => { r.response = ri.value; });
+        rtable.append(el('tr', el('td', pi), el('td', ri), el('td', el('button.icon-btn.tiny', { onclick: () => { rules.splice(i, 1); drawRules(); } }, '✕'))));
+      });
+      rtable.append(el('tr', el('td', { colSpan: 3 }, el('button.btn.small', { onclick: () => { rules.push({ pattern: '', response: '' }); drawRules(); } }, '+ 규칙 추가'))));
+    };
+    drawRules();
+
+    const parts = [row('이름', f.name)];
+    if (sc.kind === 'local') {
+      f.interp = el('select.input', { style: { width: 'auto' } }, el('option', { value: 'auto' }, '자동 (파일 확장자)'),
+        State.info.interps.map((it) => el('option', { value: it.id }, it.label)));
+      f.interp.value = sc.interp || 'cmd';
+      f.filePath = el('input.input', { value: sc.filePath || '', placeholder: '비워두면 아래 내용을 실행. 기존 파일을 실행하려면 경로 지정' });
+      const pick = el('button.btn.small', { type: 'button', onclick: async () => {
+        const r = await api.call('dialog:openFile', { filters: [{ name: '스크립트', extensions: ['cmd', 'bat', 'ps1', 'py', 'js', 'sh', 'vbs', 'exe'] }, { name: '모든 파일', extensions: ['*'] }] });
+        if (r) { f.filePath.value = r; f.interp.value = 'auto'; syncFile(); }
+      } }, '찾아보기');
+      f.args = el('input.input.mono', { value: sc.args || '', placeholder: '인수 (예: -v "D:\\작업 폴더")' });
+      f.cwd = el('input.input', { value: sc.cwd || '', placeholder: '작업 폴더 (비우면 스크립트 폴더 또는 홈)' });
+      f.outEnc = el('select.input', { style: { width: 'auto' } }, el('option', { value: '' }, '자동'), State.encodings.map((e) => el('option', { value: e.id }, e.label)));
+      f.outEnc.value = sc.outEnc || '';
+      f.vaultEnv = el('input', { type: 'checkbox', checked: !!sc.vaultEnv });
+      const contentRow = row('내용', f.content);
+      const syncFile = () => { contentRow.style.display = f.filePath.value.trim() ? 'none' : ''; };
+      f.filePath.addEventListener('input', syncFile);
+      parts.push(
+        row('실행 방식', el('div.inline', f.interp, el('span.muted', '출력 인코딩'), f.outEnc)),
+        row('파일', el('div.inline', f.filePath, pick)),
+        contentRow,
+        row('인수', f.args),
+        row('작업 폴더', f.cwd),
+        row('대상 프로파일', f.target, '고르면 RM_HOST / RM_USER / RM_PASSWORD 등이 환경변수로 들어가고 {password} 자동 응답에 쓰입니다.'),
+        row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
+        row('', el('label.check', f.vaultEnv, ' 비밀번호 모음 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공')),
+        row('', el('details.help', el('summary', '도움말'), el('pre', LOCAL_HELP))));
+      syncFile();
+    } else {
+      parts.push(
+        row('명령', f.content),
+        row('대상 서버', tlist, '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 툴바의 "▶ 스크립트"로도 실행할 수 있습니다.'),
+        row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
+        row('', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP))));
+    }
+    parts.push(el('div.inline', { style: { marginTop: '10px' } },
+      el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행'),
+      el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),
+      el('span.spacer'),
+      sc.id ? el('button.btn.danger', { onclick: () => this.remove(sc) }, '삭제') : null));
+    ed.append(...parts);
+
+    this.collect = () => {
+      const o = { ...sc, name: f.name.value.trim() || '이름 없음', content: f.content.value, useDefault: f.useDefault.checked,
+        responders: rules.filter((r) => r.pattern) };
+      if (sc.kind === 'local') Object.assign(o, { interp: f.interp.value, filePath: f.filePath.value.trim(), args: f.args.value, cwd: f.cwd.value.trim(), outEnc: f.outEnc.value, target: f.target.value, vaultEnv: f.vaultEnv.checked });
+      else o.targets = [...targets];
+      return o;
+    };
+    this.outHead.style.display = sc.kind === 'local' ? '' : 'none';
+    this.out.style.display = sc.kind === 'local' ? '' : 'none';
+    if (sc.kind === 'local') setTimeout(() => { this.initTerm(); try { this.fit.fit(); } catch (_) {} }, 0);
+  }
+
+  async save(silent) {
+    const o = this.collect();
+    const saved = await api.call('scripts:save', o);
+    this.cur = saved;
+    this.items = await api.call('scripts:list');
+    this.renderList();
+    if (!silent) toast('저장했습니다.', 'ok', 1200);
+    return saved;
+  }
+
+  async remove(sc) {
+    if (!sc.id) return;
+    if (!(await confirmBox('스크립트 삭제', `"${sc.name}" 을(를) 삭제할까요?`, { ok: '삭제', danger: true }))) return;
+    await api.call('scripts:delete', sc.id);
+    this.cur = null;
+    this.reload();
+  }
+
+  async run() {
+    const sc = await this.save(true);
+    if (sc.kind === 'local') return this.runLocal(sc);
+    const targets = (sc.targets || []).map((id) => Profiles.byId(id)).filter(Boolean);
+    if (!targets.length) return toast('대상 서버를 하나 이상 고르세요.', 'error');
+    if (targets.length > 1 && !(await confirmBox('스크립트 실행', `${targets.length}개 서버에서 "${sc.name}" 을(를) 실행합니다. 계속할까요?`, { ok: '실행' }))) return;
+    for (const p of targets) {
+      const tab = App.openTerminal(p);
+      this.runWhenOpen(tab, sc);
+    }
+  }
+
+  /** 터미널이 연결되면 스크립트 실행 */
+  runWhenOpen(tab, sc) {
+    const started = Date.now();
+    const iv = setInterval(() => {
+      if (tab.state === 'open' && tab.termId) { clearInterval(iv); tab.runScript(sc); }
+      else if (tab.state === 'closed' || Date.now() - started > 120000) clearInterval(iv);
+    }, 300);
+  }
+
+  async runLocal(sc) {
+    this.initTerm();
+    if (this.runId) {
+      if (!(await confirmBox('실행 중', '이미 실행 중인 스크립트가 있습니다. 중지하고 새로 실행할까요?', { ok: '새로 실행' }))) return;
+      await api.call('local:stop', this.runId);
+    }
+    const runId = 'lr' + ++localRunSeq + '_' + Date.now();
+    this.term.reset();
+    this.term.write(`\x1b[90m── ${sc.name} ── ${new Date().toLocaleTimeString()}\x1b[0m\r\n`);
+    LocalRuns.set(runId, this);
+    this.runId = runId;
+    this.stopBtn.classList.remove('hidden');
+    this.runInfo.textContent = '실행 중…';
+    try {
+      await api.call('local:run', runId, sc, sc.target || null);
+      this.term.focus();
+    } catch (e) {
+      LocalRuns.delete(runId);
+      this.runId = null;
+      this.stopBtn.classList.add('hidden');
+      this.runInfo.textContent = '';
+      this.term.write(`\x1b[91m실행 실패: ${e.message}\x1b[0m\r\n`);
+    }
+  }
+
+  onLocalData(text) { this.term && this.term.write(text); }
+  onLocalInfo(msg) { this.term && this.term.write(`\x1b[36m[${msg}]\x1b[0m\r\n`); }
+  onLocalExit(code) {
+    this.runId = null;
+    this.stopBtn.classList.add('hidden');
+    this.runInfo.textContent = `종료 코드 ${code}`;
+    if (this.term) this.term.write(`\r\n\x1b[${code === 0 ? '32' : '91'}m── 종료 (코드 ${code}) ──\x1b[0m\r\n`);
+  }
+
+  async onClose() {
+    if (this.runId) await api.call('local:stop', this.runId);
+    return true;
+  }
+}
+
+api.on('local:data', (id, t) => { const tab = LocalRuns.get(id); if (tab) tab.onLocalData(t); });
+api.on('local:info', (id, m) => { const tab = LocalRuns.get(id); if (tab) tab.onLocalInfo(m); });
+api.on('local:exit', (id, c) => { const tab = LocalRuns.get(id); if (tab) { LocalRuns.delete(id); tab.onLocalExit(c); } });
