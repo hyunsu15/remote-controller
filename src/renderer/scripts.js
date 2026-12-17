@@ -58,7 +58,16 @@ class ScriptsTab {
   }
 
   build() {
-    this.list = el('div.sc-list');
+    this.list = el('div.sc-list', { title: '스크립트 파일(.json .cmd .ps1 .py .sh …)을 여기에 끌어다 놓으면 가져옵니다' });
+    this.list.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); this.list.classList.add('drop-hover'); } });
+    this.list.addEventListener('dragleave', () => this.list.classList.remove('drop-hover'));
+    this.list.addEventListener('drop', (e) => {
+      this.list.classList.remove('drop-hover');
+      const f = e.dataTransfer.files[0];
+      if (!f) return;
+      e.preventDefault(); e.stopPropagation();
+      this.importScripts(api.pathForFile(f));
+    });
     this.editor = el('div.sc-editor');
     this.runInfo = el('span.muted.small');
     this.stopBtn = el('button.btn.small.danger.hidden', { onclick: () => this.runId && api.call('local:stop', this.runId) }, '■ 중지');
@@ -75,7 +84,10 @@ class ScriptsTab {
               { label: '로컬 스크립트 (cmd/ps1/py/js/sh)', action: () => this.newScript('local') },
             ]);
           } }, '+ 새로')),
-        this.list),
+        this.list,
+        el('div.side-foot',
+          el('button.btn.small', { title: '스크립트 가져오기 (묶음 .json 또는 .cmd .bat .ps1 .py .sh … 파일). 목록에 끌어다 놓아도 됩니다', onclick: () => this.importScripts() }, '📥 가져오기'),
+          el('button.btn.small', { title: '스크립트 내보내기 (골라서 .json 하나로)', onclick: () => this.exportScripts() }, '📤 내보내기'))),
       el('div.sc-right', this.editor, this.outHead, this.out));
   }
 
@@ -121,6 +133,8 @@ class ScriptsTab {
           e.preventDefault();
           showMenu(e.clientX, e.clientY, [
             { label: '▶ 실행', action: () => { this.select(sc); this.run(); } },
+            { label: '📤 내보내기 (.json)…', action: () => this.exportScripts([sc.id]) },
+            { label: `💾 ${sc.kind === 'local' ? '원본 스크립트 파일' : '텍스트 파일'}로 저장…`, action: () => this.saveRaw(sc) },
             { label: '복제', action: async () => { const { id, ...rest } = sc; const n = await api.call('scripts:save', { ...rest, name: sc.name + ' (복사)' }); this.reload(n.id); } },
             '-',
             { label: '삭제', danger: true, action: () => this.remove(sc) },
@@ -128,6 +142,102 @@ class ScriptsTab {
         },
       }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span.sc-name', sc.name)));
     }
+  }
+
+  /* ---------- 내보내기 / 가져오기 ---------- */
+  async exportScripts(preselect) {
+    if (!this.items.length) return toast('내보낼 스크립트가 없습니다.', 'error');
+    const sel = new Set(preselect && preselect.length ? preselect : this.items.map((x) => x.id));
+    const list = el('div.target-list.pick-list');
+    const count = el('span.muted.small');
+    const draw = () => {
+      list.innerHTML = '';
+      for (const sc of this.items) {
+        const cb = el('input', { type: 'checkbox', checked: sel.has(sc.id) });
+        cb.addEventListener('change', () => { cb.checked ? sel.add(sc.id) : sel.delete(sc.id); draw(); });
+        list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span', sc.name)));
+      }
+      count.textContent = `${sel.size} / ${this.items.length}개 선택`;
+    };
+    draw();
+    const ok = await modal({
+      title: '📤 스크립트 내보내기', width: 560,
+      body: el('div',
+        el('div.hint', '고른 스크립트를 파일(.json) 하나로 저장합니다. 대상 서버는 호스트/사용자 정보로 저장되어, 다른 PC에서 같은 서버 프로파일이 있으면 자동으로 연결됩니다. 비밀번호는 들어가지 않습니다 (자동 응답 규칙에 직접 적은 값은 그대로 들어가니 주의하세요).'),
+        el('div.inline', { style: { margin: '8px 0 4px' } },
+          el('button.btn.small', { type: 'button', onclick: () => { this.items.forEach((x) => sel.add(x.id)); draw(); } }, '전체 선택'),
+          el('button.btn.small', { type: 'button', onclick: () => { sel.clear(); draw(); } }, '선택 해제'),
+          el('span.spacer'), count),
+        list),
+      buttons: [{ label: '취소', value: false }, { label: '파일로 저장…', primary: true, value: true,
+        validate: () => { if (!sel.size) { toast('내보낼 스크립트를 고르세요.', 'error'); return false; } return true; } }],
+    });
+    if (!ok) return;
+    try {
+      const ids = [...sel];
+      const one = ids.length === 1 ? this.items.find((x) => x.id === ids[0]) : null;
+      const res = await api.call('scripts:export', ids, one ? one.name.replace(/[\\/:*?"<>|\s]+/g, '_') : 'remote-scripts');
+      if (res) toast(`스크립트 ${res.count}개를 내보냈습니다.\n${res.file}`, 'ok', 5000);
+    } catch (e) { toast('내보내기 실패: ' + e.message, 'error'); }
+  }
+
+  async importScripts(file) {
+    let peek;
+    try {
+      peek = await api.call('scripts:pickImport', file || null);
+      if (!peek) return;
+    } catch (e) { return toast('가져오기 실패: ' + e.message, 'error', 5000); }
+    const opts = {};
+    if (peek.type === 'bundle') {
+      const sel = new Set(peek.items.map((it) => it.idx));
+      const list = el('div.target-list.pick-list');
+      for (const it of peek.items) {
+        const cb = el('input', { type: 'checkbox', checked: true });
+        cb.addEventListener('change', () => { cb.checked ? sel.add(it.idx) : sel.delete(it.idx); });
+        list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (it.kind === 'local' ? '.local' : ''), it.kind === 'local' ? '로컬' : '원격'), el('span', it.name),
+          it.dup ? el('span.dup-mark', { title: '같은 이름이 있어 이름 뒤에 (2) 를 붙여 추가합니다' }, '같은 이름 있음') : null));
+      }
+      const ok = await modal({
+        title: '📥 스크립트 가져오기', width: 560,
+        body: el('div', el('div.hint.break', peek.file), list,
+          el('div.hint', '새 스크립트로 추가합니다. 대상 서버는 이 PC의 프로파일 중 같은 호스트/사용자를 찾아 연결합니다.')),
+        buttons: [{ label: '취소', value: false }, { label: '가져오기', primary: true, value: true,
+          validate: () => { if (!sel.size) { toast('가져올 스크립트를 고르세요.', 'error'); return false; } return true; } }],
+      });
+      if (!ok) return;
+      opts.indices = [...sel];
+    } else {
+      // 스크립트 파일 하나: 어디서 실행할지 고름
+      const nm = 'k' + Math.random().toString(36).slice(2);
+      const local = el('input', { type: 'radio', name: nm, checked: peek.items[0].kind === 'local' });
+      const remote = el('input', { type: 'radio', name: nm, checked: peek.items[0].kind !== 'local' });
+      const interpLabel = peek.interp ? (State.info.interps.find((x) => x.id === peek.interp) || {}).label : null;
+      const kind = await modal({
+        title: '📥 스크립트 파일 가져오기', width: 520,
+        body: el('div', el('div.hint.break', peek.file),
+          el('div.field-label', { style: { marginTop: '8px' } }, '어디서 실행할까요?'),
+          el('div.radio-row', { style: { flexDirection: 'column', gap: '6px' } },
+            el('label', local, `이 PC에서 실행 (로컬 스크립트${interpLabel ? ' · ' + interpLabel : ''})`),
+            el('label', remote, '원격 SSH 터미널에 한 줄씩 입력 (원격 자동화)')),
+          el('div.hint', '파일 내용이 스크립트로 복사됩니다. 한글은 UTF-8 / CP949(메모장 ANSI) 를 자동으로 알아봅니다.')),
+        buttons: [{ label: '취소', value: null }, { label: '가져오기', primary: true, value: () => (local.checked ? 'local' : 'remote') }],
+      });
+      if (!kind) return;
+      opts.kind = kind;
+    }
+    try {
+      const res = await api.call('scripts:import', peek.file, opts);
+      await this.reload(res.ids[0]);
+      toast(`스크립트 ${res.count}개를 가져왔습니다.` + (res.unmatched ? `\n대상 서버 ${res.unmatched}개는 이 PC에 같은 프로파일이 없어 비워 두었습니다.` : ''), 'ok', 5000);
+    } catch (e) { toast('가져오기 실패: ' + e.message, 'error', 5000); }
+  }
+
+  async saveRaw(sc) {
+    try {
+      if (this.cur && this.cur.id === sc.id) await this.save(true);
+      const f = await api.call('scripts:saveRaw', sc.id);
+      if (f) toast('저장했습니다: ' + f, 'ok', 4000);
+    } catch (e) { toast('저장 실패: ' + e.message, 'error'); }
   }
 
   newScript(kind) {

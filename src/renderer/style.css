@@ -166,6 +166,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .profile:hover .badge { visibility: hidden; }
 .empty { color: var(--fg2); text-align: center; padding: 30px 10px; }
 .side-foot > :last-child:nth-child(odd) { grid-column: span 2; }
+.side-foot #btnLocalOnly, .side-foot #btnProfileIO { grid-column: span 2; }
 .side-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 
 .splitter-v { width: 4px; cursor: col-resize; background: var(--bg); flex: none; }
@@ -395,5 +396,11 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .resp-table .input { padding: .2rem .45rem; font-family: var(--mono); }
 .target-list { max-height: 120px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; background: var(--input); }
 .target-list label { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+.pick-list { max-height: 42vh; min-height: 120px; }
+.pick-list .pick-group { margin-top: 6px; }
+.pick-list .pick-item { padding-left: 18px !important; white-space: nowrap; }
+.pick-list .pick-item > span:nth-child(3) { overflow: hidden; text-overflow: ellipsis; }
+.dup-mark { margin-left: auto; font-size: .8rem; color: var(--warn); border: 1px solid var(--warn); border-radius: 8px; padding: 0 6px; flex: none; }
+#sidebar.drop-hover, .sc-list.drop-hover { outline: 2px dashed var(--accent); outline-offset: -4px; }
 details.help summary { cursor: pointer; color: var(--accent); }
 details.help pre { background: var(--input); border: 1px solid var(--line); padding: 8px; border-radius: 4px; white-space: pre-wrap; font-family: var(--mono); font-size: .9rem; user-select: text; }

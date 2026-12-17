@@ -290,16 +290,20 @@ class ProfileStore {
   }
 
   /* ---------------- 내보내기 / 가져오기 ---------------- */
-  exportTo(file, includeSecrets, exportPass) {
-    const out = { app: 'RemoteManager', version: 3, exportedAt: new Date().toISOString(), profiles: [] };
+  /** ids 를 주면 그 프로파일만 내보냄 */
+  exportTo(file, includeSecrets, exportPass, ids) {
+    const out = { app: 'RemoteManager', kind: 'profiles', version: 3, exportedAt: new Date().toISOString(), profiles: [] };
     let key = null;
     if (includeSecrets) {
       if (!exportPass) throw new Error('내보내기 암호가 필요합니다.');
       const salt = crypto.randomBytes(16);
       key = crypto.scryptSync(exportPass, salt, 32);
       out.kdf = { alg: 'scrypt', salt: salt.toString('base64') };
+      out.check = gcmEncrypt(key, 'RemoteManager'); // 가져올 때 암호 확인용
     }
-    for (const p of this.data.profiles) {
+    const sel = Array.isArray(ids) && ids.length ? this.data.profiles.filter((p) => ids.includes(p.id)) : this.data.profiles;
+    if (!sel.length) throw new Error('내보낼 프로파일이 없습니다.');
+    for (const p of sel) {
       const full = this.getFull(p.id);
       const e = { ...full };
       delete e.candidates;
@@ -317,25 +321,60 @@ class ProfileStore {
     return out.profiles.length;
   }
 
-  /** 가져오기: 항상 새 항목으로 추가. v2 파일(공용 모음)은 각 프로파일 목록으로 변환 */
-  importFrom(file, importPass) {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!Array.isArray(data.profiles)) throw new Error('올바른 프로파일 파일이 아닙니다.');
+  readExport(file) {
+    let data;
+    try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
+    if (data && data.kind === 'scripts') throw new Error('스크립트 파일입니다. 스크립트 탭에서 가져오세요.');
+    if (!data || !Array.isArray(data.profiles)) throw new Error('올바른 프로파일 파일이 아닙니다.');
+    return data;
+  }
+
+  /** 같은 서버(프로토콜+호스트+포트+사용자)의 기존 프로파일 */
+  findSame(e) {
+    const port = parseInt(e.port, 10) || defaultPort(e.protocol);
+    return this.data.profiles.find((p) => (p.protocol || 'ssh') === (e.protocol || 'ssh') && p.host === e.host
+      && (parseInt(p.port, 10) || defaultPort(p.protocol)) === port && (p.username || '') === (e.username || ''));
+  }
+
+  /** 가져오기 전 미리보기 */
+  peekImport(file) {
+    const data = this.readExport(file);
+    const items = data.profiles.map((e, idx) => {
+      const dup = this.findSame(e);
+      const pwCount = Array.isArray(e.pwList) ? e.pwList.length
+        : (e.pwMode === 'vault' && Array.isArray(data.vault) ? data.vault.filter((v) => !e.vaultIds || !e.vaultIds.length || e.vaultIds.includes(v.id)).length : 0);
+      return {
+        idx, name: e.name || e.host, group: e.group || '', protocol: e.protocol || 'ssh', host: e.host, port: e.port, username: e.username || '',
+        hasPassword: !!e.passwordGcm, pwCount, dup: dup ? { id: dup.id, name: dup.name || dup.host } : null,
+      };
+    });
+    return { file, encrypted: !!data.kdf, exportedAt: data.exportedAt || '', items };
+  }
+
+  /**
+   * 가져오기. indices: 가져올 항목 번호(없으면 전부), dupMode: 같은 서버가 있을 때 'new'(새로 추가) | 'replace'(덮어쓰기)
+   * 암호를 먼저 모두 풀어 본 뒤 저장하므로, 암호가 틀리면 아무것도 바뀌지 않는다.
+   */
+  importFrom(file, importPass, indices, dupMode = 'new') {
+    const data = this.readExport(file);
     let key = null;
     if (data.kdf) {
       if (!importPass) throw new Error('이 파일은 암호로 보호되어 있습니다. 암호를 입력하세요.');
       key = crypto.scryptSync(importPass, Buffer.from(data.kdf.salt, 'base64'), 32);
+      if (data.check) gcmDecrypt(key, data.check);
     }
     const dec = (g) => (key && g ? gcmDecrypt(key, g) : '');
-    let n = 0;
-    for (const e of data.profiles) {
+    const pick = Array.isArray(indices) ? new Set(indices) : null;
+    // 1단계: 전부 해석 (저장 안 함)
+    const plans = [];
+    data.profiles.forEach((e, idx) => {
+      if (pick && !pick.has(idx)) return;
       const input = { ...e, id: undefined };
-      delete input.lastPwKey; delete input.vaultIds; delete input.candidates;
+      delete input.lastPwKey; delete input.vaultIds; delete input.candidates; delete input.pwList;
       for (const f of SECRET_FIELDS) {
         delete input[f + 'Gcm'];
-        if (e[f + 'Gcm'] && key) input[f] = gcmDecrypt(key, e[f + 'Gcm']);
+        if (e[f + 'Gcm'] && key) input[f] = dec(e[f + 'Gcm']);
       }
-      // 비밀번호 목록 (v3) 또는 공용 모음 (v2)
       let list = [];
       let lastIdx = -1;
       if (Array.isArray(e.pwList)) {
@@ -348,16 +387,31 @@ class ProfileStore {
         lastIdx = vs.findIndex((v) => e.lastPwKey === 'vault:' + v.id);
         input.pwMode = 'multi';
       }
-      input.pwList = list.filter((x) => x.password);
+      plans.push({ e, input, list, lastIdx });
+    });
+    // 2단계: 저장
+    let added = 0, replaced = 0;
+    for (const { e, input, list, lastIdx } of plans) {
+      const same = dupMode === 'replace' ? this.findSame(e) : null;
+      const pwList = list.filter((x) => x.password);
+      if (same) {
+        input.id = same.id;
+        if (input.password === undefined && !e.passwordGcm) delete input.password; // 비밀번호 없는 파일이면 기존 유지
+        if (pwList.length || !data.kdf) input.pwList = pwList.length ? pwList : undefined;
+        if (!input.pwList) delete input.pwList;
+        replaced++;
+      } else {
+        input.pwList = pwList;
+        added++;
+      }
       const saved = this.save(input);
       const full = this.data.profiles.find((x) => x.id === saved.id);
       if (lastIdx >= 0 && list[lastIdx] && list[lastIdx].password) {
         const hit = (full.pwList || []).find((x) => this.unseal(x.secretEnc) === list[lastIdx].password);
         if (hit) this.markWorking(saved.id, 'list:' + hit.id);
       }
-      n++;
     }
-    return n;
+    return { added, replaced, total: added + replaced };
   }
 }
 

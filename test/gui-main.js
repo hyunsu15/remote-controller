@@ -43,6 +43,9 @@ fs.writeFileSync(path.join(DEEP, 'pom.xml'), '<project/>');
 // 호스트 키 확인 등 네이티브 대화상자는 자동 수락
 dialog.showMessageBox = async () => ({ response: 0 });
 dialog.showMessageBoxSync = () => 0;
+// 저장 대화상자는 임시 폴더로
+let saveSeq = 0;
+dialog.showSaveDialog = async (_w, o) => ({ canceled: false, filePath: path.join(ud, `save-${++saveSeq}${path.extname((o && o.defaultPath) || '.json') || '.json'}`) });
 
 app.on('browser-window-created', (_e, win) => {
   const logs = [];
@@ -217,6 +220,29 @@ app.on('browser-window-created', (_e, win) => {
       await shot('19-scripts-local');
       logs.push('local out: ' + await js(`(() => { const t = App.active; const b = t.term.buffer.active; let s=''; for (let i=0;i<b.length;i++){ s += b.getLine(i).translateToString(true) + '|'; } return s.replace(/[|]+/g,'|'); })()`));
 
+      // ---- 스크립트 내보내기 / 가져오기 ----
+      await js(`App.active.exportScripts(); true`);
+      await wait(500);
+      await shot('20a-scripts-export');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent.includes('파일로 저장')).click(); true`);
+      await wait(800);
+      const scFile = fs.readdirSync(ud).filter((f) => /^save-\d+\.json$/.test(f)).map((f) => path.join(ud, f)).pop();
+      logs.push('scripts exported: ' + (scFile ? JSON.parse(fs.readFileSync(scFile, 'utf8')).scripts.length : 'none'));
+      await js(`App.active.importScripts(${JSON.stringify(scFile)}); true`);
+      await wait(600);
+      await shot('20b-scripts-import');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='가져오기').click(); true`);
+      await wait(800);
+      logs.push('scripts after import: ' + await js(`App.active.items.map(x=>x.name).join(' | ')`));
+      const batFile = path.join(ud, '가져올배치.bat');
+      fs.writeFileSync(batFile, require('iconv-lite').encode('@echo off\r\necho 가져온 배치\r\n', 'cp949'));
+      await js(`App.active.importScripts(${JSON.stringify(batFile)}); true`);
+      await wait(600);
+      await shot('20c-scripts-import-raw');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='가져오기').click(); true`);
+      await wait(800);
+      logs.push('raw import content: ' + JSON.stringify(await js(`App.active.cur.content + ' / ' + App.active.cur.interp`)));
+
       // 원격 스크립트 편집 화면
       await js(`(() => { const t = App.active; t.select(t.items.find(x => x.kind === 'remote')); })(); true`);
       await wait(400);
@@ -224,9 +250,35 @@ app.on('browser-window-created', (_e, win) => {
 
       // 빠른 연결
       await js(`document.querySelector('#quickConnect').value = 'test@127.0.0.1:2222'; quickConnect('files'); true`);
-      await wait(3000);
+      await wait(1000);
+      // 빠른 연결은 비밀번호를 물어봄 → 입력 후 연결
+      await js(`(() => { const i = [...document.querySelectorAll('.modal .pw-field input')].pop(); i.value = '테스트pw'; [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='연결').click(); })(); true`);
+      await wait(2500);
       await shot('21-quick-connect');
       logs.push('quick tab: ' + await js(`App.active.title + ' state=' + App.active.state`));
+
+      // ---- 프로파일 내보내기 / 가져오기 ----
+      await js(`Profiles.exportAll(); true`);
+      await wait(500);
+      await js(`(() => { const b = document.querySelector('.modal .check input'); b.checked = true; b.dispatchEvent(new Event('change')); const ps = document.querySelectorAll('.modal .pw-field input'); ps[0].value = ps[1].value = '내보내기암호'; })(); true`);
+      await shot('22a-profiles-export');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent.includes('파일로 저장')).click(); true`);
+      await wait(1200);
+      const prFile = fs.readdirSync(ud).filter((f) => /^save-\d+\.json$/.test(f)).map((f) => path.join(ud, f)).pop();
+      const prData = JSON.parse(fs.readFileSync(prFile, 'utf8'));
+      logs.push('profiles exported: ' + prData.profiles.length + ' encrypted=' + !!prData.kdf + ' plain-leak=' + fs.readFileSync(prFile, 'utf8').includes('테스트pw'));
+      const before = await js(`State.profiles.length`);
+      await js(`Profiles.importFile(${JSON.stringify(prFile)}); true`);
+      await wait(700);
+      await shot('22b-profiles-import');
+      // 틀린 암호 → 창 유지
+      await js(`(() => { [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='전체 선택' || b.textContent.includes('전체'))?.click(); })(); true`);
+      await js(`(() => { [...document.querySelectorAll('.modal button')].find(b=>b.textContent==='전체 선택').click(); [...document.querySelectorAll('.modal .radio-row input')][1].click(); document.querySelector('.modal .pw-field input').value = '틀림'; [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='가져오기').click(); })(); true`);
+      await wait(1500);
+      logs.push('wrong pw keeps dialog: ' + await js(`!!document.querySelector('.modal-back')`) + ' count=' + await js(`State.profiles.length`));
+      await js(`(() => { document.querySelector('.modal .pw-field input').value = '내보내기암호'; [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='가져오기').click(); })(); true`);
+      await wait(2000);
+      logs.push('profiles before/after import: ' + before + ' -> ' + await js(`State.profiles.length`));
 
       // 프로파일 편집 (변환 옵션) — 단일 비밀번호 프로파일
       await js(`Profiles.edit(Profiles.byId('p2')); true`);

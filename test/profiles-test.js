@@ -79,6 +79,84 @@ app.whenReady().then(() => {
     const saved3 = JSON.parse(fs.readFileSync(f3, 'utf8'));
     assert.strictEqual(saved3.version, 3);
     assert.ok(!('vault' in saved3) && saved3.profiles.every((x) => x.pwMode !== 'vault' && !x.vaultIds));
+    // ---- 골라서 내보내기 / 미리보기 / 덮어쓰기 / 틀린 암호 ----
+    const io = new ProfileStore(path.join(ud, 'io.json'));
+    const a1 = io.save({ name: 'A', group: 'G', host: 'ha', username: 'ua', password: 'pa' });
+    const a2 = io.save({ name: 'B', group: 'G', host: 'hb', username: 'ub', pwMode: 'multi', pwList: [{ label: 'x', password: 'px' }] });
+    io.save({ name: 'C', host: 'hc' });
+    const fx = path.join(ud, 'sel.json');
+    assert.strictEqual(io.exportTo(fx, true, '암호', [a1.id, a2.id]), 2, '고른 것만');
+    const pk = io.peekImport(fx);
+    assert.strictEqual(pk.encrypted, true);
+    assert.deepStrictEqual(pk.items.map((x) => [x.name, !!x.dup, x.pwCount, x.hasPassword]), [['A', true, 0, true], ['B', true, 1, false]]);
+    const n0 = io.list().length;
+    assert.throws(() => io.importFrom(fx, '틀린암호', null, 'replace'), /암호/);
+    assert.strictEqual(io.list().length, n0, '틀린 암호면 아무것도 안 바뀜');
+    io.save({ id: a1.id, password: '바뀐pw', name: 'A-수정' });
+    let res = io.importFrom(fx, '암호', [0], 'replace');
+    assert.deepStrictEqual(res, { added: 0, replaced: 1, total: 1 });
+    assert.strictEqual(io.list().length, n0, '덮어쓰기는 개수 그대로');
+    assert.strictEqual(io.getFull(a1.id).password, 'pa', '파일의 비밀번호로 덮어씀');
+    assert.strictEqual(io.getFull(a1.id).name, 'A');
+    res = io.importFrom(fx, '암호', [1], 'new');
+    assert.strictEqual(res.added, 1);
+    assert.strictEqual(io.list().length, n0 + 1);
+    assert.deepStrictEqual(io.getFull(io.list()[n0].id).candidates.map((c) => c.password), ['px']);
+    // 비밀번호 없이 내보낸 파일로 덮어쓰면 기존 비밀번호 유지
+    const fy = path.join(ud, 'nopw.json');
+    io.exportTo(fy, false, '', [a1.id]);
+    assert.strictEqual(io.peekImport(fy).encrypted, false);
+    io.importFrom(fy, '', null, 'replace');
+    assert.strictEqual(io.getFull(a1.id).password, 'pa', '비밀번호 없는 파일이면 기존 유지');
+    assert.throws(() => io.exportTo(fy, false, '', ['없음']), /없습니다/);
+
+    // ---- 스크립트 내보내기 / 가져오기 ----
+    const { ScriptStore } = require('../src/main/scripts');
+    const iconv = require('iconv-lite');
+    const ss = new ScriptStore(path.join(ud, 'scripts.json'));
+    const profs = io.list();
+    const s1 = ss.save({ name: '원격1', kind: 'remote', content: 'whoami', targets: [a1.id, a2.id] });
+    const s2 = ss.save({ name: '로컬1', kind: 'local', interp: 'cmd', content: '@echo off\necho 한글', target: a1.id });
+    const fs1 = path.join(ud, 'sc.json');
+    assert.strictEqual(ss.exportTo(fs1, [s1.id, s2.id], profs), 2);
+    const exp = JSON.parse(fs.readFileSync(fs1, 'utf8'));
+    assert.ok(!JSON.stringify(exp).includes(a1.id), '프로파일 id 대신 서버 정보로 저장');
+    assert.strictEqual(exp.scripts[0].targetRefs[0].host, 'ha');
+    assert.throws(() => ss.peekImport(fx), /프로파일 파일/);
+    assert.throws(() => io.peekImport(fs1), /스크립트 파일/);
+    // 다른 PC 흉내: 프로파일 하나만 있는 상태
+    const ss2 = new ScriptStore(path.join(ud, 'scripts2.json'));
+    const pkS = ss2.peekImport(fs1);
+    assert.deepStrictEqual(pkS.items.map((x) => x.name), ['원격1', '로컬1']);
+    const other = [{ id: 'P-HA', protocol: 'ssh', host: 'ha', port: 22, username: 'ua', name: 'A' }];
+    const ir = ss2.importFrom(fs1, { indices: [0, 1] }, other);
+    assert.strictEqual(ir.count, 2);
+    assert.strictEqual(ir.unmatched, 1, 'hb 는 없음');
+    const g1 = ss2.list().find((x) => x.id === ir.ids[0]);
+    assert.deepStrictEqual(g1.targets, ['P-HA']);
+    assert.strictEqual(ss2.list().find((x) => x.id === ir.ids[1]).target, 'P-HA');
+    ss2.importFrom(fs1, { indices: [0] }, other);
+    assert.ok(ss2.list().some((x) => x.name === '원격1 (2)'), '같은 이름은 (2)');
+    // 스크립트 파일 하나 (CP949 .bat / UTF-8 BOM .ps1)
+    const bat = path.join(ud, '배치.bat');
+    fs.writeFileSync(bat, iconv.encode('@echo off\r\necho 안녕하세요\r\n', 'cp949'));
+    assert.strictEqual(ss2.peekImport(bat).interp, 'cmd');
+    const rb = ss2.importFrom(bat, { kind: 'local' }, other);
+    const gb = ss2.list().find((x) => x.id === rb.ids[0]);
+    assert.ok(gb.content.includes('안녕하세요') && gb.interp === 'cmd' && gb.kind === 'local', gb.content);
+    const ps = path.join(ud, 'a.ps1');
+    fs.writeFileSync(ps, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Write-Output "한글"', 'utf8')]));
+    const rp = ss2.importFrom(ps, { kind: 'remote' }, other);
+    const gp = ss2.list().find((x) => x.id === rp.ids[0]);
+    assert.strictEqual(gp.content, 'Write-Output "한글"');
+    assert.strictEqual(gp.kind, 'remote');
+    // 원본 파일로 저장: cmd 는 CP949 + CRLF
+    const outBat = path.join(ud, 'out.cmd');
+    ss.saveRaw(s2.id, outBat);
+    assert.strictEqual(iconv.decode(fs.readFileSync(outBat), 'cp949'), '@echo off\r\necho 한글');
+    assert.strictEqual(ss.rawExt(s2.id), '.cmd');
+    assert.strictEqual(ss.rawExt(s1.id), '.txt');
+
     console.log('PROFILE TESTS OK');
   } catch (e) { console.log('PROFILE TESTS FAIL', e.stack); }
   try { fs.rmSync(ud, { recursive: true, force: true }); } catch (_) {}

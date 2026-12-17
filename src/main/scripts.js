@@ -33,6 +33,130 @@ class ScriptStore {
     return it;
   }
   remove(id) { this.items = this.items.filter((x) => x.id !== id); this.persist(); }
+
+  /* ---- 내보내기 / 가져오기 ---- */
+  /**
+   * 스크립트 묶음(.json) 내보내기. 대상 프로파일은 다른 PC에서도 찾을 수 있게 서버 정보로 바꿔 저장.
+   * profiles: 현재 프로파일 목록(공개 정보)
+   */
+  exportTo(file, ids, profiles) {
+    const ref = (pid) => {
+      const p = (profiles || []).find((x) => x.id === pid);
+      return p ? { name: p.name, protocol: p.protocol || 'ssh', host: p.host, port: p.port, username: p.username || '' } : null;
+    };
+    const sel = Array.isArray(ids) && ids.length ? this.items.filter((x) => ids.includes(x.id)) : this.items;
+    if (!sel.length) throw new Error('내보낼 스크립트가 없습니다.');
+    const out = {
+      app: 'RemoteManager', kind: 'scripts', version: 1, exportedAt: new Date().toISOString(),
+      scripts: sel.map((sc) => {
+        const { id, createdAt, updatedAt, targets, target, ...rest } = sc;
+        const o = { ...rest };
+        if (Array.isArray(targets)) o.targetRefs = targets.map(ref).filter(Boolean);
+        if (target) o.targetRef = ref(target);
+        return o;
+      }),
+    };
+    fs.writeFileSync(file, JSON.stringify(out, null, 2), 'utf8');
+    return out.scripts.length;
+  }
+
+  /** 가져오기 전 미리보기. .json 묶음 또는 스크립트 파일 하나(.cmd .ps1 .py …) */
+  peekImport(file) {
+    const ext = path.extname(file).toLowerCase();
+    if (ext === '.json') {
+      let data;
+      try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
+      if (data && Array.isArray(data.profiles)) throw new Error('프로파일 파일입니다. 사이드바의 "프로파일 가져오기"를 쓰세요.');
+      if (!data || !Array.isArray(data.scripts)) throw new Error('올바른 스크립트 파일이 아닙니다.');
+      return {
+        file, type: 'bundle',
+        items: data.scripts.map((sc, idx) => ({ idx, name: sc.name || '(이름 없음)', kind: sc.kind === 'local' ? 'local' : 'remote', dup: this.items.some((x) => x.name === sc.name) })),
+      };
+    }
+    const st = fs.statSync(file);
+    if (st.size > 2 * 1024 * 1024) throw new Error('스크립트 파일이 너무 큽니다 (2MB 초과).');
+    const interp = EXT_INTERP[ext] || null;
+    const name = path.basename(file);
+    return { file, type: 'raw', interp, items: [{ idx: 0, name, kind: interp ? 'local' : 'remote', dup: this.items.some((x) => x.name === name) }] };
+  }
+
+  /**
+   * 가져오기. 같은 이름이 있으면 이름 뒤에 (2), (3)… 을 붙여 새로 추가.
+   * opts.kind: 스크립트 파일 하나를 가져올 때 'local' | 'remote', opts.indices: 묶음에서 고른 항목
+   */
+  importFrom(file, opts = {}, profiles = []) {
+    const peek = this.peekImport(file);
+    const uniq = (name) => {
+      let n = name || '(이름 없음)', k = 2;
+      while (this.items.some((x) => x.name === n)) n = `${name} (${k++})`;
+      return n;
+    };
+    const match = (r) => {
+      if (!r) return null;
+      const same = profiles.find((p) => (p.protocol || 'ssh') === (r.protocol || 'ssh') && p.host === r.host
+        && String(p.port || '') === String(r.port || '') && (p.username || '') === (r.username || ''));
+      return (same || profiles.find((p) => r.name && p.name === r.name) || {}).id || null;
+    };
+    const added = [];
+    let unmatched = 0;
+    if (peek.type === 'bundle') {
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const pick = Array.isArray(opts.indices) ? new Set(opts.indices) : null;
+      data.scripts.forEach((sc, idx) => {
+        if (pick && !pick.has(idx)) return;
+        const { targetRefs, targetRef, id, ...rest } = sc;
+        const o = { ...rest, name: uniq(sc.name), kind: sc.kind === 'local' ? 'local' : 'remote' };
+        if (Array.isArray(targetRefs)) {
+          o.targets = targetRefs.map(match).filter(Boolean);
+          unmatched += targetRefs.length - o.targets.length;
+        }
+        if (targetRef) { o.target = match(targetRef) || ''; if (!o.target) unmatched++; }
+        added.push(this.save(o).id);
+      });
+    } else {
+      const buf = fs.readFileSync(file);
+      const kind = opts.kind || peek.items[0].kind;
+      const interp = peek.interp || 'cmd';
+      const content = decodeScriptFile(buf);
+      const o = { name: uniq(path.basename(file)), kind, useDefault: true, responders: [], content };
+      if (kind === 'local') Object.assign(o, { interp, outEnc: '' });
+      else o.targets = [];
+      added.push(this.save(o).id);
+    }
+    return { count: added.length, ids: added, unmatched };
+  }
+
+  /** 스크립트 내용을 원래 형식의 파일로 저장 (cmd 는 CP949, ps1 은 UTF-8 BOM …) */
+  saveRaw(id, file) {
+    const sc = this.items.find((x) => x.id === id);
+    if (!sc) throw new Error('스크립트가 없습니다.');
+    const info = sc.kind === 'local' ? INTERP[sc.interp && sc.interp !== 'auto' ? sc.interp : 'cmd'] : null;
+    let body = String(sc.content || '');
+    let buf;
+    if (!info) buf = Buffer.from(body.replace(/\r?\n/g, '\r\n'), 'utf8');
+    else {
+      if (info.ext === '.cmd' || info.ext === '.vbs') body = body.replace(/\r?\n/g, '\r\n');
+      if (info.ext === '.sh') body = body.replace(/\r\n/g, '\n');
+      buf = info.fileEnc === 'utf8bom' ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]) : enc.encode(body, info.fileEnc);
+    }
+    fs.writeFileSync(file, buf);
+    return file;
+  }
+
+  rawExt(id) {
+    const sc = this.items.find((x) => x.id === id);
+    if (!sc || sc.kind !== 'local') return '.txt';
+    return (INTERP[sc.interp && sc.interp !== 'auto' ? sc.interp : 'cmd'] || { ext: '.txt' }).ext;
+  }
+}
+
+/** 스크립트 파일 글자 해석: BOM/UTF-8 이면 UTF-8, 아니면 CP949(한글 Windows 메모장 ANSI) */
+function decodeScriptFile(buf) {
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return buf.subarray(3).toString('utf8');
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString('utf16le');
+  const u = buf.toString('utf8');
+  if (!u.includes('\ufffd')) return u;
+  return enc.decode(buf, 'cp949');
 }
 
 function defaultScripts() {

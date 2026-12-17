@@ -84,6 +84,8 @@ const Profiles = {
       '-',
       { label: '편집', key: 'F2', action: () => this.edit(p) },
       { label: '복제', action: () => this.duplicate(p) },
+      { label: '📤 이 프로파일 내보내기…', action: () => this.exportAll([p.id]) },
+      p.group && { label: `📤 "${p.group}" 그룹 내보내기…`, action: () => this.exportAll(State.profiles.filter((x) => x.group === p.group).map((x) => x.id)) },
       { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
     ]);
   },
@@ -391,42 +393,133 @@ const Profiles = {
   },
 
   /* ---------------- 가져오기/내보내기 ---------------- */
-  async exportAll() {
+  /**
+   * 프로파일 내보내기 (빼내기). preselect: 처음에 체크해 둘 프로파일 id 목록 (없으면 전체)
+   */
+  async exportAll(preselect) {
+    if (!State.profiles.length) return toast('내보낼 프로파일이 없습니다.', 'error');
+    const sel = new Set(preselect && preselect.length ? preselect : State.profiles.map((p) => p.id));
+    const list = el('div.target-list.pick-list');
+    const count = el('span.muted.small');
+    const groups = new Map();
+    for (const p of State.profiles) { const g = p.group || '(그룹 없음)'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+    const draw = () => {
+      list.innerHTML = '';
+      for (const [g, ps] of groups) {
+        const gcb = el('input', { type: 'checkbox', checked: ps.every((p) => sel.has(p.id)) });
+        gcb.indeterminate = !gcb.checked && ps.some((p) => sel.has(p.id));
+        gcb.addEventListener('change', () => { ps.forEach((p) => (gcb.checked ? sel.add(p.id) : sel.delete(p.id))); draw(); });
+        list.append(el('label.pick-group', gcb, el('b', g), el('span.muted.small', ` ${ps.length}개`)));
+        for (const p of ps) {
+          const cb = el('input', { type: 'checkbox', checked: sel.has(p.id) });
+          cb.addEventListener('change', () => { cb.checked ? sel.add(p.id) : sel.delete(p.id); draw(); });
+          const pw = this.usesList(p) ? `🔑${p.pwList.length}` : p.has_password ? '🔒' : '';
+          list.append(el('label.pick-item', cb, el('span.dot', { style: { background: p.color || '#888' } }),
+            el('span', p.name || p.host), el('span.muted.small', ` ${this.protoLabel(p)} ${p.username ? p.username + '@' : ''}${p.host}:${p.port}`),
+            pw ? el('span.small', { title: '저장된 비밀번호' }, ' ' + pw) : null));
+        }
+      }
+      count.textContent = `${sel.size} / ${State.profiles.length}개 선택`;
+    };
+    draw();
     const inc = el('input', { type: 'checkbox' });
     const pass = el('input.input', { type: 'password', placeholder: '내보내기 파일 암호', disabled: true });
     const pass2 = el('input.input', { type: 'password', placeholder: '암호 확인', disabled: true });
-    inc.addEventListener('change', () => { pass.disabled = pass2.disabled = !inc.checked; });
+    inc.addEventListener('change', () => { pass.disabled = pass2.disabled = !inc.checked; if (inc.checked) pass.focus(); });
     const r = await modal({
-      title: '프로파일 내보내기',
+      title: '📤 프로파일 내보내기',
+      width: 620,
       body: el('div',
-        el('div.hint', '다른 PC로 옮기거나 백업할 수 있습니다. 저장된 비밀번호는 이 PC의 Windows 계정에 묶여 있으므로, 함께 옮기려면 별도 암호로 다시 암호화합니다.'),
-        el('label.check', inc, ' 비밀번호 포함 (AES-256 암호화)'), pwField(pass), pwField(pass2)),
+        el('div.hint', '고른 프로파일을 파일(.json) 하나로 저장합니다. 다른 PC로 옮기거나 백업, 동료에게 전달할 때 쓰세요.'),
+        el('div.inline', { style: { margin: '8px 0 4px' } },
+          el('button.btn.small', { type: 'button', onclick: () => { State.profiles.forEach((p) => sel.add(p.id)); draw(); } }, '전체 선택'),
+          el('button.btn.small', { type: 'button', onclick: () => { sel.clear(); draw(); } }, '선택 해제'),
+          el('span.spacer'), count),
+        list,
+        el('label.check', inc, ' 비밀번호 포함 (비밀번호 목록 포함, AES-256 암호화)'),
+        el('div.hint', '저장된 비밀번호는 이 PC의 Windows 계정에 묶여 있어서, 함께 옮기려면 별도 암호로 다시 암호화합니다. 가져올 때 이 암호가 필요합니다.'),
+        pwField(pass), pwField(pass2)),
       buttons: [{ label: '취소', value: null }, { label: '파일로 저장…', primary: true, value: () => ({ inc: inc.checked, pass: pass.value }),
         validate: () => {
+          if (!sel.size) { toast('내보낼 프로파일을 고르세요.', 'error'); return false; }
           if (inc.checked && (!pass.value || pass.value !== pass2.value)) { toast('암호가 비어 있거나 일치하지 않습니다.', 'error'); return false; }
           return true;
         } }],
     });
     if (!r) return;
     try {
-      const res = await api.call('profiles:export', r.inc, r.pass);
-      if (res) toast(`${res.count}개 프로파일을 내보냈습니다.`, 'ok');
-    } catch (e) { toast(e.message, 'error'); }
+      const ids = [...sel];
+      const one = ids.length === 1 ? this.byId(ids[0]) : null;
+      const suggest = one ? String(one.name || one.host).replace(/[\\/:*?"<>|\s]+/g, '_') : 'remote-profiles';
+      const res = await api.call('profiles:export', r.inc, r.pass, ids, suggest);
+      if (res) toast(`${res.count}개 프로파일을 내보냈습니다${r.inc ? ' (비밀번호 포함)' : ''}.\n${res.file}`, 'ok', 5000);
+    } catch (e) { toast('내보내기 실패: ' + e.message, 'error'); }
   },
 
-  async importFile() {
+  /** 프로파일 가져오기 (넣기). file 을 주면 그 파일 (끌어다 놓기) */
+  async importFile(file) {
+    let peek;
     try {
-      const pick = await api.call('profiles:pickImport');
-      if (!pick) return;
-      let pass = '';
-      if (pick.encrypted) {
-        pass = await promptText('프로파일 가져오기', '이 파일은 암호로 보호되어 있습니다. 내보낼 때 지정한 암호를 입력하세요.', '', { password: true });
-        if (pass == null) return;
+      peek = await api.call('profiles:pickImport', file || null);
+      if (!peek) return;
+    } catch (e) { return toast('가져오기 실패: ' + e.message, 'error'); }
+    if (!peek.items.length) return toast('파일에 프로파일이 없습니다.', 'error');
+    const sel = new Set(peek.items.filter((it) => !it.dup).map((it) => it.idx));
+    const list = el('div.target-list.pick-list');
+    const count = el('span.muted.small');
+    const draw = () => {
+      list.innerHTML = '';
+      for (const it of peek.items) {
+        const cb = el('input', { type: 'checkbox', checked: sel.has(it.idx) });
+        cb.addEventListener('change', () => { cb.checked ? sel.add(it.idx) : sel.delete(it.idx); draw(); });
+        const pw = it.pwCount ? `🔑${it.pwCount}` : it.hasPassword ? '🔒' : '';
+        list.append(el('label.pick-item', cb,
+          el('span', it.name), el('span.muted.small', ` ${it.group ? it.group + ' · ' : ''}${(it.protocol || 'ssh').toUpperCase()} ${it.username ? it.username + '@' : ''}${it.host}:${it.port || ''}`),
+          pw ? el('span.small', ' ' + pw) : null,
+          it.dup ? el('span.dup-mark', { title: `이미 있는 프로파일: ${it.dup.name}` }, '이미 있음') : null));
       }
-      const n = await api.call('profiles:import', pick.file, pass);
-      await this.reload();
-      toast(`${n}개 프로파일을 가져왔습니다.`, 'ok');
-    } catch (e) { toast('가져오기 실패: ' + e.message, 'error'); }
+      count.textContent = `${sel.size} / ${peek.items.length}개 선택`;
+    };
+    draw();
+    const dups = peek.items.filter((it) => it.dup).length;
+    const dupName = 'dup' + Math.random().toString(36).slice(2);
+    const dupReplace = el('input', { type: 'radio', name: dupName, checked: true });
+    const dupNew = el('input', { type: 'radio', name: dupName });
+    const pass = el('input.input', { type: 'password', placeholder: '내보낼 때 지정한 암호' });
+    let result = null;
+    const r = await modal({
+      title: '📥 프로파일 가져오기',
+      width: 620,
+      body: el('div',
+        el('div.hint.break', `${peek.file}${peek.exportedAt ? '  ·  ' + peek.exportedAt.slice(0, 16).replace('T', ' ') + ' 에 내보냄' : ''}`),
+        el('div.inline', { style: { margin: '8px 0 4px' } },
+          el('button.btn.small', { type: 'button', onclick: () => { peek.items.forEach((it) => sel.add(it.idx)); draw(); } }, '전체 선택'),
+          el('button.btn.small', { type: 'button', onclick: () => { sel.clear(); draw(); } }, '선택 해제'),
+          el('span.spacer'), count),
+        list,
+        dups ? el('div', { style: { marginTop: '8px' } },
+          el('div.field-label', `같은 서버(호스트·포트·사용자)의 프로파일이 이미 ${dups}개 있습니다. 체크한 경우:`),
+          el('div.radio-row', el('label', dupReplace, '기존 프로파일을 덮어쓰기'), el('label', dupNew, '새 프로파일로 따로 추가'))) : null,
+        peek.encrypted ? el('div', { style: { marginTop: '8px' } }, el('div.field-label', '🔒 비밀번호가 들어 있는 파일입니다. 암호를 입력하세요.'), pwField(pass)) : null),
+      buttons: [{ label: '취소', value: null }, { label: '가져오기', primary: true, value: () => result,
+        // 가져오기를 여기서 실행: 암호가 틀리면 창을 닫지 않고 다시 입력받음 (틀리면 아무것도 바뀌지 않음)
+        validate: async () => {
+          if (!sel.size) { toast('가져올 프로파일을 고르세요.', 'error'); return false; }
+          if (peek.encrypted && !pass.value) { toast('암호를 입력하세요.', 'error'); pass.focus(); return false; }
+          try {
+            result = await api.call('profiles:import', peek.file, pass.value, [...sel], dupReplace.checked ? 'replace' : 'new');
+            return true;
+          } catch (e) {
+            toast('가져오기 실패: ' + e.message, 'error', 5000);
+            if (peek.encrypted) { pass.select(); pass.focus(); }
+            return false;
+          }
+        } }],
+      onOpen: () => setTimeout(() => { if (peek.encrypted) pass.focus(); }, 0),
+    });
+    if (!r) return;
+    await this.reload();
+    toast(`프로파일 ${r.added}개 추가${r.replaced ? `, ${r.replaced}개 덮어씀` : ''}.`, 'ok', 4000);
   },
 
   async knownHosts() {

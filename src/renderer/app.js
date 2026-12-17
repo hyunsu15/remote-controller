@@ -154,6 +154,28 @@ async function init() {
   $('#btnBatch').addEventListener('click', () => App.openBatch());
   $('#btnScripts').addEventListener('click', () => App.openScripts());
   $('#btnSettings').addEventListener('click', () => Settings.open());
+  $('#btnProfileIO').addEventListener('click', (e) => {
+    const r = e.target.getBoundingClientRect();
+    showMenu(r.left, r.top - 4 - 3 * 30, [
+      { label: '📤 프로파일 내보내기…', action: () => Profiles.exportAll() },
+      { label: '📥 프로파일 가져오기…', action: () => Profiles.importFile() },
+      '-',
+      { label: '📜 스크립트 내보내기/가져오기는 스크립트 탭에서', action: () => App.openScripts() },
+    ]);
+  });
+  // 프로파일 파일(.json)을 사이드바에 끌어다 놓으면 가져오기
+  const side = $('#sidebar');
+  side.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); side.classList.add('drop-hover'); } });
+  side.addEventListener('dragleave', (e) => { if (!side.contains(e.relatedTarget)) side.classList.remove('drop-hover'); });
+  side.addEventListener('drop', (e) => {
+    side.classList.remove('drop-hover');
+    const f = e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault(); e.stopPropagation();
+    const fp = api.pathForFile(f);
+    if (!/\.json$/i.test(fp)) return toast('프로파일 파일(.json)만 가져올 수 있습니다.', 'error');
+    Profiles.importFile(fp);
+  });
   $('#quickConnect').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); quickConnect(e.ctrlKey ? 'both' : e.shiftKey ? 'files' : 'term'); }
     if (e.key === 'Escape') e.target.value = '';
@@ -165,8 +187,8 @@ async function init() {
     showMenu(r.left, r.bottom + 2, [
       { label: '새 프로파일', key: 'Ctrl+N', action: () => Profiles.edit(null) },
       '-',
-      { label: '프로파일 가져오기…', action: () => Profiles.importFile() },
-      { label: '프로파일 내보내기…', action: () => Profiles.exportAll() },
+      { label: '📥 프로파일 가져오기…', action: () => Profiles.importFile() },
+      { label: '📤 프로파일 내보내기…', action: () => Profiles.exportAll() },
       '-',
       { label: '신뢰하는 호스트 키 관리', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },

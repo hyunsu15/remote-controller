@@ -127,23 +127,57 @@ function registerIpc() {
   handle('profiles:addPw', (id, entry) => store.addPw(id, entry));
   handle('profiles:revealPw', (id, entryId) => store.revealPw(id, entryId));
   handle('profiles:reorder', (ids) => store.reorder(ids));
-  handle('profiles:export', async (includeSecrets, pass) => {
+  const stamp = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  handle('profiles:export', async (includeSecrets, pass, ids, suggestName) => {
     const r = await dialog.showSaveDialog(win, {
-      title: '프로파일 내보내기', defaultPath: 'remote-profiles.json',
-      filters: [{ name: 'JSON', extensions: ['json'] }],
+      title: '프로파일 내보내기', defaultPath: (suggestName || 'remote-profiles') + '-' + stamp() + '.json',
+      filters: [{ name: 'RemoteManager 프로파일 (JSON)', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
-    return { count: store.exportTo(r.filePath, includeSecrets, pass), file: r.filePath };
+    return { count: store.exportTo(r.filePath, includeSecrets, pass, ids), file: r.filePath };
   });
-  handle('profiles:pickImport', async () => {
-    const r = await dialog.showOpenDialog(win, { title: '프로파일 가져오기', filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['openFile'] });
-    if (r.canceled || !r.filePaths[0]) return null;
-    const file = r.filePaths[0];
-    let encrypted = false;
-    try { encrypted = !!JSON.parse(fs.readFileSync(file, 'utf8')).kdf; } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
-    return { file, encrypted };
+  /** 파일 고르기 + 미리보기 (file 을 주면 고르지 않고 그 파일) */
+  handle('profiles:pickImport', async (file) => {
+    if (!file) {
+      const r = await dialog.showOpenDialog(win, { title: '프로파일 가져오기', filters: [{ name: 'RemoteManager 프로파일 (JSON)', extensions: ['json'] }], properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      file = r.filePaths[0];
+    }
+    return store.peekImport(file);
   });
-  handle('profiles:import', (file, pass) => store.importFrom(file, pass));
+  handle('profiles:import', (file, pass, indices, dupMode) => store.importFrom(file, pass, indices, dupMode));
+  handle('scripts:export', async (ids, suggestName) => {
+    const r = await dialog.showSaveDialog(win, {
+      title: '스크립트 내보내기', defaultPath: (suggestName || 'remote-scripts') + '-' + stamp() + '.json',
+      filters: [{ name: 'RemoteManager 스크립트 (JSON)', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    return { count: scriptStore.exportTo(r.filePath, ids, store.list()), file: r.filePath };
+  });
+  handle('scripts:pickImport', async (file) => {
+    if (!file) {
+      const r = await dialog.showOpenDialog(win, {
+        title: '스크립트 가져오기', properties: ['openFile'],
+        filters: [
+          { name: '스크립트 (묶음 .json, .cmd .bat .ps1 .py .js .sh .vbs .txt)', extensions: ['json', 'cmd', 'bat', 'ps1', 'py', 'pyw', 'js', 'mjs', 'sh', 'vbs', 'txt'] },
+          { name: '모든 파일', extensions: ['*'] },
+        ],
+      });
+      if (r.canceled || !r.filePaths[0]) return null;
+      file = r.filePaths[0];
+    }
+    return scriptStore.peekImport(file);
+  });
+  handle('scripts:import', (file, opts) => scriptStore.importFrom(file, opts, store.list()));
+  handle('scripts:saveRaw', async (id) => {
+    const sc = scriptStore.list().find((x) => x.id === id);
+    if (!sc) throw new Error('스크립트가 없습니다.');
+    const ext = scriptStore.rawExt(id);
+    const base = String(sc.name || 'script').replace(/[\\/:*?"<>|]/g, '_').replace(/\.(cmd|bat|ps1|py|js|sh|vbs|txt)$/i, '');
+    const r = await dialog.showSaveDialog(win, { title: '스크립트를 파일로 저장', defaultPath: base + ext, filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }, { name: '모든 파일', extensions: ['*'] }] });
+    if (r.canceled || !r.filePath) return null;
+    return scriptStore.saveRaw(id, r.filePath);
+  });
   handle('knownhosts:list', () => knownHosts.map);
   handle('knownhosts:remove', (hp) => knownHosts.remove(hp));
 
