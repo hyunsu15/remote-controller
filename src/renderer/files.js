@@ -1,0 +1,808 @@
+'use strict';
+/* 파일 관리자 탭: 왼쪽 로컬 / 오른쪽 원격 (SFTP/FTP), 드래그앤드롭 전송 */
+
+const FilesRegistry = new Map(); // fsId → FilesTab
+const DND_TYPE = 'application/x-remotemanager';
+let tabUidSeq = 0;
+
+class Pane {
+  constructor(tab, side) {
+    this.tab = tab;
+    this.side = side; // 'local' | 'remote'
+    this.cwd = '';
+    this.entries = [];
+    this.view = [];
+    this.sel = new Set();
+    this.anchor = null;
+    this.history = [];
+    const saved = JSON.parse(localStorage.getItem('sort_' + side) || 'null');
+    this.sort = saved || { key: 'name', dir: 1 };
+    const h = localStorage.getItem('hidden_' + side);
+    this.showHidden = h ? h === 'yes' : side === 'remote'; // 기본: 원격은 숨김파일 표시, 로컬은 숨김
+    this.build();
+  }
+
+  get isRemote() { return this.side === 'remote'; }
+  get posixPaths() { return this.isRemote; }
+
+  join(dir, name) {
+    if (this.isRemote) return (dir.endsWith('/') ? dir : dir + '/') + name;
+    if (dir === '::drives') return name;
+    return dir.endsWith('\\') ? dir + name : dir + '\\' + name;
+  }
+
+  build() {
+    this.pathInput = el('input.path-input', {
+      spellcheck: false,
+      onkeydown: (e) => { if (e.key === 'Enter') this.go(this.pathInput.value.trim()); if (e.key === 'Escape') this.pathInput.value = this.displayPath(); },
+    });
+    this.filterInput = el('input.filter-input', { placeholder: '필터', oninput: () => this.renderList() });
+    const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
+    this.encSel = this.isRemote ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
+    const hiddenBtn = B('◐', '숨김 파일 표시 전환', () => {
+      this.showHidden = !this.showHidden;
+      localStorage.setItem('hidden_' + this.side, this.showHidden ? 'yes' : 'no');
+      this.renderList();
+    });
+    this.head = el('div.pane-head',
+      el('div.pane-title', this.isRemote ? '원격' : '로컬'),
+      B('←', '뒤로 (Alt+←)', () => this.back()),
+      B('↑', '상위 폴더 (Backspace)', () => this.up()),
+      B('⌂', '홈 폴더', () => this.home()),
+      B('⟳', '새로고침 (F5)', () => this.refresh()),
+      this.pathInput,
+      B('★', '즐겨찾기 / 최근 폴더', (e) => this.bookmarkMenu(e)),
+      B('🔍', '빠른 찾기 (Ctrl+P) — 하위 폴더 전체에서 파일/폴더 이름으로 찾아 바로 이동', () => QuickOpen.open(this)),
+      !this.isRemote ? B('…', '폴더 선택', async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); }) : null,
+      this.encSel);
+    this.tools = el('div.pane-tools',
+      el('button.btn.small', { onclick: () => this.mkdir(), title: 'F7' }, '＋ 새 폴더'),
+      el('button.btn.small', { onclick: () => this.rename(), title: 'F2' }, '이름 변경'),
+      el('button.btn.small', { onclick: () => this.remove(), title: 'Delete' }, this.isRemote ? '삭제' : '휴지통'),
+      this.isRemote ? el('button.btn.small', { onclick: () => this.chmod() }, '권한') : null,
+      this.isRemote
+        ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
+        : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 원격 현재 폴더로 (F6)' }, '업로드 ▶'),
+      el('span.spacer'),
+      hiddenBtn,
+      this.filterInput);
+
+    const cols = [['name', '이름'], ['size', '크기'], ['mtime', '수정한 날짜'], ...(this.isRemote ? [['perm', '권한'], ['owner', '소유자']] : [])];
+    this.thead = el('div.frow.fhead', cols.map(([k, label]) => el('div.fc.c-' + k, {
+      onclick: () => { this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : 1 }; localStorage.setItem('sort_' + this.side, JSON.stringify(this.sort)); this.renderList(); },
+    }, label, el('span.sort-ind'))));
+    this.listEl = el('div.flist', { tabIndex: 0 });
+    this.status = el('div.pane-status');
+    this.overlay = el('div.pane-overlay.hidden');
+    this.el = el('div.pane.' + this.side, this.head, this.tools, el('div.ftable', this.thead, this.listEl), this.status, this.overlay);
+
+    this.listEl.addEventListener('keydown', (e) => this.onKey(e));
+    this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
+    this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.menu(e); });
+    this.setupDrop(this.listEl, null);
+  }
+
+  displayPath() { return this.cwd === '::drives' ? '내 PC' : this.cwd; }
+
+  setBusy(text) {
+    if (text) { this.overlay.textContent = text; this.overlay.classList.remove('hidden'); }
+    else this.overlay.classList.add('hidden');
+  }
+
+  async fetchList(p) {
+    return this.isRemote ? api.call('fs:list', this.tab.fsId, p) : api.call('local:list', p);
+  }
+
+  async go(p, { keepSel = false, noHistory = false } = {}) {
+    if (!p) return;
+    if (!this.isRemote && (p === '내 PC')) p = '::drives';
+    if (this.isRemote && !this.tab.fsId) return;
+    this.setBusy('불러오는 중…');
+    try {
+      const entries = await this.fetchList(p);
+      if (!noHistory && this.cwd && this.cwd !== p) { this.history.push(this.cwd); if (this.history.length > 100) this.history.shift(); }
+      const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
+      this.cwd = p;
+      this.entries = entries;
+      this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
+      this.pathInput.value = this.displayPath();
+      this.renderList();
+      if (this.isRemote) {
+        this.tab.lastRemote = p;
+        if (Settings.get('rememberLastDir') && !this.tab.profile.temp) localStorage.setItem('lastDir_' + this.tab.profile.id, p);
+      } else this.tab.lastLocal = p;
+      this.requestCompact();
+    } catch (e) {
+      toast(`${this.isRemote ? '원격' : '로컬'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
+      this.pathInput.value = this.displayPath();
+    } finally {
+      this.setBusy(null);
+    }
+  }
+
+  refresh() { return this.go(this.cwd, { keepSel: true, noHistory: true }); }
+  back() { const p = this.history.pop(); if (p) this.go(p, { noHistory: true }); }
+
+  async up() {
+    if (this.isRemote) {
+      if (this.cwd === '/') return;
+      const parts = this.cwd.split('/'); parts.pop();
+      const parent = parts.join('/') || '/';
+      const from = this.cwd;
+      await this.go(parent);
+      this.selectByPath(from);
+    } else {
+      const parent = await api.call('local:parent', this.cwd);
+      if (parent === this.cwd) return;
+      const from = this.cwd;
+      await this.go(parent);
+      this.selectByPath(from);
+    }
+  }
+
+  home() {
+    if (this.isRemote) this.go(this.tab.remoteHome || '/');
+    else api.call('local:home').then((h) => this.go(h));
+  }
+
+  selectByPath(p) {
+    if (this.entries.some((e) => e.path === p)) {
+      this.sel = new Set([p]); this.anchor = p; this.paintSel();
+      const row = this.listEl.querySelector(`[data-path="${CSS.escape(p)}"]`);
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  sorted() {
+    const q = this.filterInput.value.trim().toLowerCase();
+    let v = this.entries.filter((e) => (this.showHidden || !e.name.startsWith('.')) && (!q || e.name.toLowerCase().includes(q)));
+    const { key, dir } = this.sort;
+    const coll = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
+    v.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      let r = 0;
+      if (key === 'size' || key === 'mtime') r = (a[key] || 0) - (b[key] || 0);
+      else r = coll.compare(String(a[key] || ''), String(b[key] || ''));
+      if (r === 0) r = coll.compare(a.name, b.name);
+      return r * dir;
+    });
+    return v;
+  }
+
+  /* ---------- IDE 방식 폴더 압축 표시 ---------- */
+  compactEnabled() {
+    const m = Settings.get('compactFolders');
+    if (m === 'off' || this.cwd === '::drives') return false;
+    if (!this.isRemote) return true;
+    return m === 'all' || this.tab.kind_ === 'sftp';
+  }
+
+  async requestCompact() {
+    if (!this.compactEnabled()) return;
+    const gen = (this.compactGen = (this.compactGen || 0) + 1);
+    const cwd = this.cwd;
+    const dirs = this.entries.filter((e) => e.isDir && !e.isLink && !e.compact).map((e) => e.path);
+    if (!dirs.length) return;
+    let res;
+    try {
+      res = this.isRemote ? await api.call('fs:compact', this.tab.fsId, dirs) : await api.call('local:compact', dirs);
+    } catch (_) { return; }
+    if (gen !== this.compactGen || cwd !== this.cwd) return;
+    let changed = false;
+    for (const e of this.entries) if (res[e.path]) { e.compact = res[e.path]; changed = true; }
+    if (changed) {
+      const st = this.listEl.scrollTop;
+      this.renderList();
+      this.listEl.scrollTop = st;
+    }
+  }
+
+  /* ---------- 즐겨찾기 ---------- */
+  bookmarks() {
+    if (!this.isRemote) return JSON.parse(localStorage.getItem('localBookmarks') || '[]');
+    const p = Profiles.byId(this.tab.profile.id) || this.tab.profile;
+    return Array.isArray(p.bookmarks) ? p.bookmarks : [];
+  }
+
+  async setBookmarks(list) {
+    if (!this.isRemote) return localStorage.setItem('localBookmarks', JSON.stringify(list));
+    const p = Profiles.byId(this.tab.profile.id) || this.tab.profile;
+    p.bookmarks = list;
+    if (!p.temp) { await api.call('profiles:save', { id: p.id, bookmarks: list }); await Profiles.reload(); }
+  }
+
+  bookmarkMenu(e) {
+    const bm = this.bookmarks();
+    const has = bm.includes(this.cwd);
+    const recent = [...new Set([...this.history].reverse())].filter((x) => x !== this.cwd).slice(0, 10);
+    const r = e.target.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 2, [
+      this.cwd && this.cwd !== '::drives' && {
+        label: has ? '☆ 현재 폴더를 즐겨찾기에서 제거' : '★ 현재 폴더를 즐겨찾기에 추가',
+        action: () => this.setBookmarks(has ? bm.filter((x) => x !== this.cwd) : [...bm, this.cwd]),
+      },
+      { label: '즐겨찾기', header: true },
+      ...(bm.length ? bm.map((x) => ({ label: '★ ' + x, action: () => this.go(x) })) : [{ label: '(없음)', disabled: true, action: () => {} }]),
+      recent.length && '-',
+      recent.length && { label: '최근 폴더', header: true },
+      ...recent.map((x) => ({ label: '↺ ' + x, action: () => this.go(x) })),
+    ].filter(Boolean));
+  }
+
+  renderList() {
+    this.view = this.sorted();
+    for (const c of this.thead.children) {
+      const k = [...c.classList].find((x) => x.startsWith('c-')).slice(2);
+      c.querySelector('.sort-ind').textContent = this.sort.key === k ? (this.sort.dir > 0 ? ' ▲' : ' ▼') : '';
+    }
+    const frag = document.createDocumentFragment();
+    const parentRow = this.cwd !== '/' && this.cwd !== '::drives'
+      ? el('div.frow.parent', { ondblclick: () => this.up() }, el('div.fc.c-name', el('span.ficon', '↰'), '..'))
+      : null;
+    if (parentRow) {
+      this.setupDrop(parentRow, '..');
+      frag.append(parentRow);
+    }
+    for (const e of this.view) frag.append(this.renderRow(e));
+    this.listEl.innerHTML = '';
+    this.listEl.append(frag);
+    this.paintSel();
+  }
+
+  icon(e) {
+    if (this.cwd === '::drives') return '💽';
+    if (e.isDir) return e.isLink ? '📂' : '📁';
+    const ext = (e.name.split('.').pop() || '').toLowerCase();
+    if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'ico'].includes(ext)) return '🖼';
+    if (['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war'].includes(ext)) return '🗜';
+    if (['sh', 'bash', 'py', 'js', 'ts', 'java', 'c', 'cpp', 'h', 'go', 'rb', 'php', 'pl', 'sql'].includes(ext)) return '📜';
+    if (['log', 'txt', 'md', 'conf', 'cfg', 'ini', 'yml', 'yaml', 'json', 'xml', 'properties', 'csv'].includes(ext)) return '📄';
+    return e.isLink ? '🔗' : '📃';
+  }
+
+  renderRow(e) {
+    const cells = [
+      el('div.fc.c-name', { title: e.badName ? '⚠ 현재 인코딩으로 해석할 수 없는 파일명입니다. 인코딩을 바꿔보세요.' : e.name },
+        el('span.ficon', this.icon(e)),
+        e.compact
+          ? el('span.fname', { title: `→ ${e.compact.path}\n(하위 폴더가 하나뿐인 폴더를 한 줄로 표시. 더블클릭하면 맨 안쪽으로 이동)` },
+            e.name, el('span.cmp-seg', e.compact.label.slice(e.compact.label.indexOf('/'))))
+          : el('span.fname', e.name),
+        e.isLink ? el('span.link-mark', ' →') : null),
+      el('div.fc.c-size', e.isDir ? '' : fmtSize(e.size)),
+      el('div.fc.c-mtime', fmtDate(e.mtime)),
+    ];
+    if (this.isRemote) cells.push(el('div.fc.c-perm.mono', e.perm || ''), el('div.fc.c-owner', e.owner ? `${e.owner}${e.group ? ':' + e.group : ''}` : ''));
+    const row = el('div.frow' + (e.isDir ? '.dir' : '') + (e.badName ? '.bad' : ''), {
+      dataset: { path: e.path }, draggable: this.cwd !== '::drives',
+      onmousedown: (ev) => this.onRowDown(ev, e),
+      ondblclick: () => this.open(e),
+      oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); } this.menu(ev); },
+      ondragstart: (ev) => this.onDragStart(ev, e),
+    }, cells);
+    if (e.isDir) this.setupDrop(row, e);
+    return row;
+  }
+
+  onRowDown(ev, e) {
+    this.tab.activePane = this;
+    if (ev.button === 2) return;
+    if (ev.shiftKey && this.anchor) {
+      const ia = this.view.findIndex((x) => x.path === this.anchor);
+      const ib = this.view.findIndex((x) => x.path === e.path);
+      if (ia >= 0 && ib >= 0) {
+        if (!ev.ctrlKey) this.sel.clear();
+        for (let i = Math.min(ia, ib); i <= Math.max(ia, ib); i++) this.sel.add(this.view[i].path);
+      }
+    } else if (ev.ctrlKey) {
+      if (this.sel.has(e.path)) this.sel.delete(e.path); else this.sel.add(e.path);
+      this.anchor = e.path;
+    } else if (!this.sel.has(e.path)) {
+      this.sel = new Set([e.path]);
+      this.anchor = e.path;
+    } else {
+      // 이미 선택된 항목을 클릭: 드래그 가능하도록 유지, 마우스 업에서 단일 선택
+      const once = () => { if (!this._dragging) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); } document.removeEventListener('mouseup', once); };
+      document.addEventListener('mouseup', once);
+    }
+    this.paintSel();
+    this.listEl.focus({ preventScroll: true });
+  }
+
+  paintSel() {
+    for (const r of this.listEl.children) {
+      if (r.dataset.path) r.classList.toggle('sel', this.sel.has(r.dataset.path));
+    }
+    const selected = this.selected();
+    const total = this.view.length;
+    const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
+    this.status.textContent = selected.length
+      ? `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`
+      : `${total}개 항목` + (this.entries.length !== total ? ` (숨김/필터 ${this.entries.length - total}개)` : '');
+  }
+
+  selected() { return this.view.filter((e) => this.sel.has(e.path)); }
+
+  current() {
+    const s = this.selected();
+    return s.length ? s[0] : null;
+  }
+
+  onKey(e) {
+    const k = e.key;
+    if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End' || k === 'PageDown' || k === 'PageUp') {
+      e.preventDefault();
+      if (!this.view.length) return;
+      let i = this.view.findIndex((x) => x.path === this.anchor);
+      const page = Math.max(1, Math.floor(this.listEl.clientHeight / 24) - 1);
+      if (k === 'ArrowDown') i = Math.min(this.view.length - 1, i + 1);
+      if (k === 'ArrowUp') i = Math.max(0, i - 1);
+      if (k === 'PageDown') i = Math.min(this.view.length - 1, i + page);
+      if (k === 'PageUp') i = Math.max(0, i - page);
+      if (k === 'Home') i = 0;
+      if (k === 'End') i = this.view.length - 1;
+      const p = this.view[i].path;
+      if (e.shiftKey && this.anchor) {
+        const ia = this.view.findIndex((x) => x.path === this._shiftBase || x.path === this.anchor);
+        this._shiftBase = this._shiftBase || this.anchor;
+        const ib = this.view.findIndex((x) => x.path === this._shiftBase);
+        this.sel.clear();
+        for (let j = Math.min(ib, i); j <= Math.max(ib, i); j++) this.sel.add(this.view[j].path);
+        this.anchor = p;
+        void ia;
+      } else { this._shiftBase = null; this.sel = new Set([p]); this.anchor = p; }
+      this.paintSel();
+      const row = this.listEl.querySelector(`[data-path="${CSS.escape(p)}"]`);
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    } else if (k === 'Enter') { const c = this.current(); if (c) this.open(c); }
+    else if (k === 'Backspace' || (e.altKey && k === 'ArrowUp')) { e.preventDefault(); this.up(); }
+    else if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); this.back(); }
+    else if (k === 'Delete') this.remove();
+    else if (k === 'F2') this.rename();
+    else if (k === 'F5') { e.preventDefault(); this.refresh(); }
+    else if (k === 'F6') this.transferSelected();
+    else if (k === 'F7') this.mkdir();
+    else if (e.ctrlKey && k.toLowerCase() === 'p') { e.preventDefault(); QuickOpen.open(this); }
+    else if (k === 'Tab') { e.preventDefault(); this.tab.otherPane(this).listEl.focus(); this.tab.activePane = this.tab.otherPane(this); }
+    else if (e.ctrlKey && k.toLowerCase() === 'a') { e.preventDefault(); this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); }
+    else if (e.ctrlKey && k.toLowerCase() === 'f') { e.preventDefault(); this.filterInput.focus(); }
+  }
+
+  async open(e) {
+    if (e.isDir) return this.go(e.compact ? e.compact.path : e.path);
+    if (this.isRemote) {
+      if (e.isLink) {
+        // 링크 대상이 폴더인지 모르는 경우(FTP) 먼저 폴더로 시도
+        try { const l = await api.call('fs:list', this.tab.fsId, e.path); if (l) return this.go(e.path); } catch (_) {}
+      }
+      return this.tab.editRemote(e);
+    }
+    try { await api.call('local:open', e.path); } catch (err) { toast(err.message, 'error'); }
+  }
+
+  menu(ev) {
+    const s = this.selected();
+    const one = s.length === 1 ? s[0] : null;
+    const items = this.isRemote ? [
+      one && !one.isDir && { label: '열기 / 편집 (저장 시 자동 업로드)', key: 'Enter', action: () => this.tab.editRemote(one) },
+      one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
+      s.length && { label: '◀ 다운로드', key: 'F6', action: () => this.transferSelected() },
+      s.length && { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
+      '-',
+      { label: '🔍 빠른 찾기', key: 'Ctrl+P', action: () => QuickOpen.open(this) },
+      { label: '★ 즐겨찾기에 현재 폴더 추가', action: () => { const b = this.bookmarks(); if (!b.includes(this.cwd)) this.setBookmarks([...b, this.cwd]); } },
+      '-',
+      { label: '새 폴더', key: 'F7', action: () => this.mkdir() },
+      one && { label: '이름 바꾸기', key: 'F2', action: () => this.rename() },
+      s.length && { label: '권한 변경 (chmod)', action: () => this.chmod() },
+      s.length && { label: '삭제', key: 'Del', danger: true, action: () => this.remove() },
+      '-',
+      { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
+      this.tab.isSSH && { label: '이 폴더에서 터미널 열기', action: () => this.tab.openTerminalHere(this.cwd) },
+      { label: '새로고침', key: 'F5', action: () => this.refresh() },
+    ] : [
+      one && { label: '열기', key: 'Enter', action: () => this.open(one) },
+      s.length && { label: '원격으로 업로드 ▶', key: 'F6', action: () => this.transferSelected() },
+      '-',
+      { label: '새 폴더', key: 'F7', action: () => this.mkdir() },
+      one && { label: '이름 바꾸기', key: 'F2', action: () => this.rename() },
+      s.length && { label: '휴지통으로 이동', key: 'Del', danger: true, action: () => this.remove() },
+      '-',
+      { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
+      { label: '탐색기에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
+      { label: '새로고침', key: 'F5', action: () => this.refresh() },
+    ];
+    showMenu(ev.clientX, ev.clientY, items.filter((x, i, a) => x && !(x === '-' && (i === 0 || a[i - 1] === '-'))));
+  }
+
+  async mkdir() {
+    if (this.cwd === '::drives') return;
+    const name = await promptText('새 폴더', '폴더 이름', '새 폴더');
+    if (!name) return;
+    if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
+    const p = this.join(this.cwd, name);
+    try {
+      await (this.isRemote ? api.call('fs:mkdir', this.tab.fsId, p) : api.call('local:mkdir', p));
+      await this.refresh();
+      this.selectByPath(p);
+    } catch (e) { toast('폴더 생성 실패: ' + e.message, 'error'); }
+  }
+
+  async rename() {
+    const e = this.current();
+    if (!e || this.cwd === '::drives') return;
+    const input = el('input.input', { value: e.name });
+    const name = await modal({
+      title: '이름 바꾸기', body: el('div', el('div.field-label', e.name + ' →'), input),
+      buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, value: () => input.value.trim() }],
+      onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
+    });
+    if (!name || name === e.name) return;
+    if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
+    const to = this.join(this.cwd, name);
+    try {
+      await (this.isRemote ? api.call('fs:rename', this.tab.fsId, e.path, to) : api.call('local:rename', e.path, to));
+      await this.refresh();
+      this.selectByPath(to);
+    } catch (err) { toast('이름 변경 실패: ' + err.message, 'error'); }
+  }
+
+  async remove() {
+    const s = this.selected();
+    if (!s.length || this.cwd === '::drives') return;
+    const names = s.slice(0, 12).map((x) => (x.isDir ? '📁 ' : '   ') + x.name).join('\n') + (s.length > 12 ? `\n… 외 ${s.length - 12}개` : '');
+    const dirs = s.filter((x) => x.isDir && !x.isLink).length;
+    const msg = this.isRemote
+      ? `원격 서버에서 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
+      : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
+    if (!(await confirmBox(this.isRemote ? '원격 삭제' : '휴지통으로 이동', msg, { ok: '삭제', danger: true }))) return;
+    this.setBusy('삭제 중…');
+    try {
+      if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
+      else await api.call('local:trash', s.map((x) => x.path));
+    } catch (e) { toast('삭제 실패: ' + e.message, 'error', 6000); }
+    this.setBusy(null);
+    await this.refresh();
+  }
+
+  async chmod() {
+    const s = this.selected();
+    if (!s.length || !this.isRemote) return;
+    const init = s[0].mode != null ? s[0].mode & 0o777 : 0o644;
+    const octal = el('input.input.mono', { value: init.toString(8).padStart(3, '0'), maxLength: 4, style: { width: '80px' } });
+    const boxes = [];
+    const grid = el('div.chmod-grid', el('div'), el('b', '읽기'), el('b', '쓰기'), el('b', '실행'));
+    [['소유자', 6], ['그룹', 3], ['기타', 0]].forEach(([label, shift]) => {
+      grid.append(el('b', label));
+      [4, 2, 1].forEach((bit) => {
+        const cb = el('input', { type: 'checkbox', checked: !!(init & (bit << shift)) });
+        cb.addEventListener('change', () => { octal.value = calc().toString(8).padStart(3, '0'); });
+        boxes.push([cb, bit << shift]);
+        grid.append(el('div', cb));
+      });
+    });
+    const calc = () => boxes.reduce((a, [cb, v]) => a | (cb.checked ? v : 0), 0);
+    octal.addEventListener('input', () => {
+      const v = parseInt(octal.value, 8);
+      if (!isNaN(v)) boxes.forEach(([cb, b]) => (cb.checked = !!(v & b)));
+    });
+    const mode = await modal({
+      title: `권한 변경 (${s.length}개)`,
+      body: el('div', grid, el('div.inline', el('span', '8진수'), octal)),
+      buttons: [{ label: '취소', value: null }, { label: '적용', primary: true, value: () => parseInt(octal.value, 8) }],
+    });
+    if (mode == null || isNaN(mode)) return;
+    try {
+      for (const e of s) await api.call('fs:chmod', this.tab.fsId, e.path, mode);
+      await this.refresh();
+    } catch (e) { toast('권한 변경 실패: ' + e.message, 'error'); }
+  }
+
+  /* ---------- 전송 / 드래그앤드롭 ---------- */
+  async transferSelected(askDir) {
+    const s = this.selected();
+    if (!s.length) return toast('전송할 항목을 선택하세요.', 'info');
+    const other = this.tab.otherPane(this);
+    if (!this.isRemote) return this.tab.transfer('up', s, other.cwd);
+    const dest = askDir ? await api.call('dialog:openDir') : await Settings.downloadTarget(other.cwd);
+    if (!dest) return;
+    if (dest !== other.cwd) toast(`다운로드 위치: ${dest}`, 'info', 2500);
+    this.tab.transfer('down', s, dest);
+  }
+
+  onDragStart(ev, e) {
+    if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); }
+    const items = this.selected().map((x) => ({ path: x.path, name: x.name, isDir: x.isDir, isLink: x.isLink, size: x.size, mtime: x.mtime }));
+    this._dragging = true;
+    setTimeout(() => (this._dragging = false), 0);
+    ev.dataTransfer.effectAllowed = 'copyMove';
+    ev.dataTransfer.setData(DND_TYPE, JSON.stringify({ tabUid: this.tab.uid, side: this.side, items }));
+    ev.dataTransfer.setData('text/plain', items.map((x) => x.path).join('\n'));
+    const ghost = el('div.drag-ghost', items.length === 1 ? items[0].name : `${items.length}개 항목`);
+    document.body.append(ghost);
+    ev.dataTransfer.setDragImage(ghost, -10, -10);
+    setTimeout(() => ghost.remove(), 0);
+  }
+
+  /** target: null(현재 폴더) | '..'(상위) | 폴더 entry */
+  setupDrop(node, target) {
+    const accept = (ev) => {
+      const t = ev.dataTransfer.types;
+      return t.includes(DND_TYPE) || (t.includes('Files') && this.isRemote);
+    };
+    node.addEventListener('dragover', (ev) => {
+      if (!accept(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.dataTransfer.dropEffect = 'copy';
+      node.classList.add('drop-hover');
+    });
+    node.addEventListener('dragleave', (ev) => { if (!node.contains(ev.relatedTarget)) node.classList.remove('drop-hover'); });
+    node.addEventListener('drop', async (ev) => {
+      node.classList.remove('drop-hover');
+      if (!accept(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      let destDir = this.cwd;
+      if (target === '..') {
+        destDir = this.isRemote ? (this.cwd.split('/').slice(0, -1).join('/') || '/') : await api.call('local:parent', this.cwd);
+      } else if (target) destDir = target.compact ? target.compact.path : target.path;
+      if (destDir === '::drives') return toast('드라이브 목록에는 놓을 수 없습니다.', 'error');
+
+      const raw = ev.dataTransfer.getData(DND_TYPE);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (d.tabUid !== this.tab.uid) return toast('다른 탭 사이의 직접 전송은 지원하지 않습니다. 로컬을 거쳐 전송하세요.', 'error', 5000);
+        if (d.side === this.side) return this.moveInto(d.items, destDir);
+        return this.tab.transfer(this.isRemote ? 'up' : 'down', d.items, destDir);
+      }
+      // Windows 탐색기에서 끌어온 파일/폴더 → 업로드
+      const paths = [...ev.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+      if (!paths.length) return;
+      const items = await api.call('local:statMany', paths);
+      this.tab.transfer('up', items, destDir);
+    });
+  }
+
+  /** 같은 패널 안에서 폴더 위로 끌어 놓기 → 이동 */
+  async moveInto(items, destDir) {
+    if (destDir === this.cwd) return;
+    const moving = items.filter((x) => x.path !== destDir && !(destDir + (this.isRemote ? '/' : '\\')).startsWith(x.path + (this.isRemote ? '/' : '\\')));
+    if (!moving.length) return;
+    const ok = await confirmBox('이동', `${moving.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' });
+    if (!ok) return;
+    for (const x of moving) {
+      const to = this.join(destDir, x.name);
+      try { await (this.isRemote ? api.call('fs:rename', this.tab.fsId, x.path, to) : api.call('local:rename', x.path, to)); }
+      catch (e) { toast(`이동 실패 (${x.name}): ${e.message}`, 'error'); }
+    }
+    this.refresh();
+  }
+}
+
+class FilesTab {
+  constructor(profile, { remoteDir } = {}) {
+    this.kind = 'files';
+    this.uid = 'ft' + (++tabUidSeq);
+    this.profile = profile;
+    this.title = '🗂 ' + (profile.name || profile.host);
+    this.color = profile.color;
+    this.encoding = profile.encoding || 'utf8';
+    this.fsId = null;
+    this.state = 'connecting';
+    this.initialRemote = remoteDir;
+    this.isSSH = Profiles.isSSH(profile);
+    this.build();
+    this.initConv();
+  }
+
+  build() {
+    this.local = new Pane(this, 'local');
+    this.remote = new Pane(this, 'remote');
+    this.activePane = this.remote;
+    this.statusEl = el('span.status.connecting', '연결 중…');
+    const split = el('div.splitter-v.inner');
+    this.body = el('div.files-body', this.local.el, split, this.remote.el);
+    const ratio = parseFloat(localStorage.getItem('filesSplit') || '0.5');
+    this.local.el.style.flexBasis = ratio * 100 + '%';
+    makeSplitter(split, {
+      cursor: 'col-resize',
+      onMove: (_dx, _dy, ev) => {
+        const r = this.body.getBoundingClientRect();
+        const v = Math.min(0.85, Math.max(0.15, (ev.clientX - r.left) / r.width));
+        this.local.el.style.flexBasis = v * 100 + '%';
+        localStorage.setItem('filesSplit', String(v));
+      },
+    });
+    this.el = el('div.tabview.files-view',
+      el('div.toolbar',
+        this.statusEl,
+        el('span.spacer'),
+        el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 빠른 찾기'),
+        this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e) }),
+        this.isSSH ? el('button.btn.small', { onclick: () => this.openTerminalHere(this.remote.cwd) }, '⌨ 터미널') : null,
+        el('button.btn.small', { onclick: () => this.reconnect() }, '⟳ 재연결')),
+      this.body);
+  }
+
+  otherPane(p) { return p === this.local ? this.remote : this.local; }
+
+  /* ---------- 내용 인코딩 변환 ---------- */
+  initConv() {
+    const p = this.profile;
+    this.conv = {
+      remote: p.convRemote || (p.encoding && p.encoding !== 'utf8' ? p.encoding : 'euc-kr'),
+      local: p.convLocal || 'utf8',
+      exts: p.convExts || '',
+    };
+    this.convOn = !!p.convEnabled;
+    this.drawConv();
+  }
+
+  drawConv() {
+    const L = (e) => (State.encodings.find((x) => x.id === e) || { label: e }).label.replace(' (MS949)', '');
+    this.convBtn.textContent = this.convOn ? `⇄ 내용 변환: ${L(this.conv.remote)}→${L(this.conv.local)}` : '⇄ 내용 변환: 끔';
+    this.convBtn.classList.toggle('on', this.convOn);
+    this.convBtn.title = '다운로드/업로드/편집할 때 텍스트 파일 내용의 인코딩을 변환합니다.\n(서버 인코딩 → 이 PC 인코딩, 올릴 때는 반대로)\n바이너리·이미 변환된 파일은 자동으로 건너뜁니다.';
+  }
+
+  convMenu(e) {
+    const r = e.target.getBoundingClientRect();
+    const pairs = [['euc-kr', 'utf8'], ['cp949', 'utf8'], ['utf8', 'cp949'], ['utf8', 'euc-kr']];
+    const L = (x) => (State.encodings.find((y) => y.id === x) || { label: x }).label;
+    showMenu(r.left, r.bottom + 2, [
+      { label: this.convOn ? '☑ 변환 켜짐 (클릭하면 끔)' : '☐ 변환 꺼짐 (클릭하면 켬)', action: () => { this.convOn = !this.convOn; this.drawConv(); } },
+      '-',
+      { label: '서버 → 이 PC', header: true },
+      ...pairs.map(([a, b]) => ({
+        label: `${this.conv.remote === a && this.conv.local === b ? '● ' : '○ '}서버 ${L(a)} → PC ${L(b)}`,
+        action: () => { this.conv.remote = a; this.conv.local = b; this.convOn = true; this.drawConv(); },
+      })),
+      '-',
+      { label: '대상 확장자 설정…', action: async () => {
+        const v = await promptText('변환할 파일 확장자', '쉼표로 구분. 비우면 기본 목록, * 는 모든 텍스트 파일', this.conv.exts, { hint: '기본: ' + State.info.defaultConvExts });
+        if (v != null) this.conv.exts = v.trim();
+      } },
+      !this.profile.temp && { label: '현재 설정을 프로파일에 저장', action: async () => {
+        await api.call('profiles:save', { id: this.profile.id, convEnabled: this.convOn, convRemote: this.conv.remote, convLocal: this.conv.local, convExts: this.conv.exts });
+        await Profiles.reload();
+        toast('프로파일에 저장했습니다.', 'ok', 1500);
+      } },
+    ].filter(Boolean));
+  }
+
+  convertOpt() { return this.convOn && this.conv.remote !== this.conv.local ? { ...this.conv } : null; }
+
+  onShow() {
+    if (!this.started) { this.started = true; this.connect(); }
+    setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
+  }
+
+  setStatus(state, text) {
+    this.state = state;
+    this.statusEl.className = 'status ' + state;
+    this.statusEl.textContent = text;
+    App.updateTab(this);
+  }
+
+  async connect() {
+    const p = Profiles.byId(this.profile.id) || this.profile;
+    this.profile = p;
+    // 로컬 패널 먼저
+    if (!this.local.cwd) {
+      let ld = p.localDir;
+      if (!ld || !(await api.call('local:exists', ld))) ld = await api.call('local:home');
+      this.local.go(ld);
+    }
+    const override = await Profiles.credentialsFor(p);
+    if (override == null) { this.setStatus('closed', '취소됨'); return; }
+    this.setStatus('connecting', `${p.host}:${p.port} 연결 중…`);
+    this.remote.setBusy('연결 중…');
+    try {
+      let r;
+      try {
+        r = await api.call('fs:open', p.id, override);
+      } catch (e) {
+        if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
+        this.remote.setBusy(null);
+        const ov = await Profiles.askAfterAuthFail(p, e.message);
+        if (!ov) throw e;
+        this.remote.setBusy('다시 연결 중…');
+        r = await api.call('fs:open', p.id, ov);
+      }
+      this.kind_ = r.kind;
+      this.fsId = r.id;
+      FilesRegistry.set(r.id, this);
+      this.remoteHome = r.home;
+      this.kindLabel = r.kind.toUpperCase();
+      if (this.encoding !== r.encoding) await api.call('fs:setEncoding', r.id, this.encoding);
+      this.setStatus('open', `● ${this.kindLabel}  ${p.username ? p.username + '@' : ''}${p.host}`);
+      this.remote.setBusy(null);
+      let start = this.lastRemote || this.initialRemote;
+      if (!start && !p.remoteDir && Settings.get('rememberLastDir') && !p.temp) {
+        const last = localStorage.getItem('lastDir_' + p.id);
+        if (last) { try { await api.call('fs:list', r.id, last); start = last; } catch (_) {} }
+      }
+      await this.remote.go(start || r.start || r.home, { noHistory: true });
+    } catch (e) {
+      this.remote.setBusy(null);
+      this.setStatus('closed', '연결 실패');
+      this.remote.overlay.classList.remove('hidden');
+      this.remote.overlay.textContent = '연결 실패: ' + e.message;
+      toast('연결 실패: ' + e.message, 'error', 6000);
+    }
+  }
+
+  async reconnect() {
+    if (this.fsId) {
+      FilesRegistry.delete(this.fsId);
+      await api.call('fs:close', this.fsId).catch(() => {});
+      this.fsId = null;
+    }
+    this.connect();
+  }
+
+  onClosed() {
+    FilesRegistry.delete(this.fsId);
+    this.fsId = null;
+    this.setStatus('closed', '연결 끊김 — 재연결 버튼을 누르세요');
+  }
+
+  async setEncoding(v) {
+    this.encoding = v;
+    if (this.fsId) {
+      await api.call('fs:setEncoding', this.fsId, v);
+      await this.remote.refresh();
+      toast(`원격 파일명 인코딩: ${v.toUpperCase()}`, 'info', 1500);
+    }
+  }
+
+  openTerminalHere(dir) {
+    const t = App.openTerminal(this.profile);
+    if (dir) {
+      const q = "'" + dir.replace(/'/g, "'\\''") + "'";
+      const tryCd = () => { if (t.state === 'open') setTimeout(() => t.sendText(`cd ${q}\r`), 300); else if (t.state === 'connecting') setTimeout(tryCd, 300); };
+      setTimeout(tryCd, 300);
+    }
+  }
+
+  async transfer(direction, items, destDir) {
+    if (!this.fsId) return toast('원격 서버에 연결되어 있지 않습니다.', 'error');
+    if (!destDir || destDir === '::drives') return toast('대상 폴더를 먼저 여세요.', 'error');
+    items = items.filter((x) => x.name && x.name !== '..');
+    if (!items.length) return;
+    try {
+      await api.call('xfer:enqueue', {
+        sessId: this.fsId, label: this.profile.name || this.profile.host,
+        direction, items, destDir,
+        convert: this.convertOpt(),
+      });
+      Transfers.expand();
+    } catch (e) { toast('전송 시작 실패: ' + e.message, 'error'); }
+  }
+
+  async editRemote(e) {
+    if (e.size > 50 * 1024 * 1024 && !(await confirmBox('큰 파일 열기', `${e.name} (${fmtSize(e.size)}) 은 큰 파일입니다. 내려받아 열까요?`))) return;
+    this.remote.setBusy(`${e.name} 내려받는 중…`);
+    try {
+      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt());
+      toast(`${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
+    } catch (err) { toast('열기 실패: ' + err.message, 'error'); }
+    this.remote.setBusy(null);
+  }
+
+  async onClose() {
+    if (this.fsId) {
+      FilesRegistry.delete(this.fsId);
+      await api.call('fs:close', this.fsId).catch(() => {});
+    }
+    return true;
+  }
+}
+
+api.on('fs:closed', (id) => { const t = FilesRegistry.get(id); if (t) t.onClosed(); });
+api.on('xfer:finished', ({ sessId, direction }) => {
+  const t = FilesRegistry.get(sessId);
+  if (!t) return;
+  (direction === 'up' ? t.remote : t.local).refresh();
+});

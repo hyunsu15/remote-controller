@@ -1,0 +1,141 @@
+'use strict';
+/* 전송 대기열 패널 */
+
+const Transfers = {
+  jobs: new Map(),
+  rows: new Map(),
+  speed: new Map(), // id → {t, bytes, bps}
+
+  init() {
+    const pol = localStorage.getItem('xferPolicy') || 'ask';
+    $('#xferPolicy').value = pol;
+    api.call('xfer:policy', pol);
+    $('#xferPolicy').addEventListener('change', (e) => {
+      localStorage.setItem('xferPolicy', e.target.value);
+      api.call('xfer:policy', e.target.value);
+    });
+    $('#btnXferClear').addEventListener('click', async () => {
+      await api.call('xfer:clear');
+      for (const [id, j] of this.jobs) if (!['queued', 'running'].includes(j.status)) { this.jobs.delete(id); this.rows.get(id)?.remove(); this.rows.delete(id); }
+      this.summary();
+    });
+    $('#btnXferToggle').addEventListener('click', () => this.toggle());
+    const h = parseInt(localStorage.getItem('xferHeight') || '170', 10);
+    $('#xferPanel').style.height = h + 'px';
+    if (localStorage.getItem('xferCollapsed') === 'yes') this.collapse(true);
+    makeSplitter($('#splitter-xfer'), {
+      cursor: 'row-resize',
+      onMove: (_dx, _dy, ev) => {
+        const main = $('#main').getBoundingClientRect();
+        const nh = Math.max(60, Math.min(main.height - 200, main.bottom - ev.clientY));
+        $('#xferPanel').style.height = nh + 'px';
+        localStorage.setItem('xferHeight', String(nh));
+        if ($('#xferPanel').classList.contains('collapsed')) this.collapse(false);
+      },
+    });
+    api.on('xfer:update', (j) => this.update(j));
+    api.on('xfer:ask', (q) => this.ask(q));
+    this.summary();
+  },
+
+  toggle() { this.collapse(!$('#xferPanel').classList.contains('collapsed')); },
+  collapse(c) {
+    $('#xferPanel').classList.toggle('collapsed', c);
+    $('#btnXferToggle').textContent = c ? '▴' : '▾';
+    localStorage.setItem('xferCollapsed', c ? 'yes' : 'no');
+    window.dispatchEvent(new Event('resize'));
+  },
+  expand() { if ($('#xferPanel').classList.contains('collapsed')) this.collapse(false); },
+
+  update(j) {
+    this.jobs.set(j.id, j);
+    // 속도 계산 (이동 평균)
+    const now = Date.now();
+    const sp = this.speed.get(j.id);
+    if (j.status === 'running') {
+      if (!sp) this.speed.set(j.id, { t: now, bytes: j.doneBytes, bps: 0 });
+      else if (now - sp.t >= 500) {
+        const inst = ((j.doneBytes - sp.bytes) * 1000) / (now - sp.t);
+        sp.bps = sp.bps ? sp.bps * 0.6 + inst * 0.4 : inst;
+        sp.t = now; sp.bytes = j.doneBytes;
+      }
+    }
+    let row = this.rows.get(j.id);
+    if (!row) {
+      row = el('div.xrow');
+      this.rows.set(j.id, row);
+      $('#xferList').prepend(row);
+    }
+    const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : (j.status === 'done' ? 100 : 0);
+    const statusText = {
+      queued: '대기', running: '전송 중', done: '완료', error: '오류', cancelled: '취소됨', skipped: '건너뜀',
+    }[j.status];
+    const s = this.speed.get(j.id);
+    const bps = s ? s.bps : 0;
+    const eta = j.status === 'running' && bps > 0 && j.totalBytes ? fmtDuration((j.totalBytes - j.doneBytes) / bps) : '';
+    const elapsed = j.endedAt && j.startedAt ? (j.endedAt - j.startedAt) / 1000 : 0;
+    const avg = elapsed > 0 ? j.doneBytes / elapsed : 0;
+    row.className = 'xrow ' + j.status;
+    row.innerHTML = '';
+    row.append(
+      el('span.xdir', { title: j.direction === 'up' ? '업로드' : '다운로드' }, j.direction === 'up' ? '⬆' : '⬇'),
+      el('div.xname', { title: `${j.src}\n→ ${j.destDir}` },
+        el('div', (j.isDir ? '📁 ' : '') + j.name, el('span.muted', `  ${j.label}`)),
+        el('div.xsub.muted', j.status === 'error' ? el('span.err', j.error) :
+          j.status === 'running' && j.current ? j.current : `→ ${j.destDir}`)),
+      el('div.xprog', el('div.bar', el('div.fill', { style: { width: pct.toFixed(1) + '%' } })),
+        el('div.xnums.muted', `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}` +
+          (j.files > 1 || j.isDir ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
+          (j.skipped ? `  ·  건너뜀 ${j.skipped}` : '') +
+          (j.converted ? `  ·  변환 ${j.converted}` : '') +
+          (j.convert ? `  (${j.convert.remote.toUpperCase()}⇄${j.convert.local.toUpperCase()})` : ''))),
+      el('div.xspeed.muted', j.status === 'running' ? `${fmtSize(bps)}/s ${eta ? '· ' + eta : ''}` : (j.status === 'done' && avg ? `평균 ${fmtSize(avg)}/s` : '')),
+      el('div.xstatus', statusText),
+      ['queued', 'running'].includes(j.status)
+        ? el('button.icon-btn.tiny', { title: '취소', onclick: () => api.call('xfer:cancel', j.id) }, '✕')
+        : el('span.xbtn-ph'));
+    if (j.status !== 'running') this.speed.delete(j.id);
+    if (j.status === 'error') toastOnce(j.id, `전송 실패: ${j.name} — ${j.error}`);
+    this.summary();
+  },
+
+  summary() {
+    const all = [...this.jobs.values()];
+    const run = all.filter((j) => j.status === 'running').length;
+    const q = all.filter((j) => j.status === 'queued').length;
+    const err = all.filter((j) => j.status === 'error').length;
+    $('#xferSummary').textContent = all.length ? `진행 ${run} · 대기 ${q} · 완료 ${all.filter((j) => j.status === 'done').length}${err ? ` · 오류 ${err}` : ''}` : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
+  },
+
+  async ask(q) {
+    const applyAll = el('input', { type: 'checkbox' });
+    const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
+    const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
+    const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : dt > 0 ? '보낼 파일이 더 최신' : '기존 파일이 더 최신') : '';
+    const r = await modal({
+      title: '같은 이름의 파일이 있습니다',
+      width: 560,
+      dismissable: false,
+      body: el('div',
+        el('div.mono.small.break', q.dst),
+        el('div.cmp', line('보낼 파일', q.src), line('기존 파일', q.existing)),
+        newer ? el('div.muted', newer) : null,
+        el('label.check', applyAll, ' 이 작업의 나머지 파일에도 같은 선택 적용')),
+      buttons: [
+        { label: '작업 취소', value: { action: 'cancel' } },
+        { label: '건너뛰기', value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
+        { label: '새 이름으로', value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
+        { label: '다르면 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
+        { label: '덮어쓰기', primary: true, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+      ],
+    });
+    await api.call('xfer:answer', q.askId, r || { action: 'skip' });
+  },
+};
+
+const _toasted = new Set();
+function toastOnce(key, text) {
+  if (_toasted.has(key)) return;
+  _toasted.add(key);
+  toast(text, 'error', 6000);
+}
