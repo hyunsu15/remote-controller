@@ -146,6 +146,24 @@ app.on('browser-window-created', (_e, win) => {
       await js(`Profiles.edit(Profiles.byId('p5')); true`);
       await wait(600);
       await shot('12-profile-pwlist');
+      // 목록 "모두 보기"
+      await js(`[...document.querySelectorAll('.modal button')].find(b=>b.textContent.includes('모두 보기')).click(); true`);
+      await wait(600);
+      logs.push('list reveal: ' + await js(`JSON.stringify([...document.querySelectorAll('.pw-val')].map(i=>i.type+':'+i.value))`));
+      await shot('12b-profile-pwlist-revealed');
+      const upd1 = JSON.parse(fs.readFileSync(path.join(ud, 'profiles.json'), 'utf8')).profiles.find((x) => x.id === 'p5').pwList.map((x) => x.updatedAt || 0).join(',');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='저장').click(); true`);
+      await wait(600);
+      const upd2 = JSON.parse(fs.readFileSync(path.join(ud, 'profiles.json'), 'utf8')).profiles.find((x) => x.id === 'p5').pwList.map((x) => x.updatedAt || 0).join(',');
+      logs.push('list unchanged after reveal+save: ' + (upd1 === upd2));
+
+      // 단일 비밀번호 보기
+      await js(`Profiles.edit(Profiles.byId('p1')); true`);
+      await wait(600);
+      await js(`document.querySelector('.modal .pw-field .icon-btn').click(); true`);
+      await wait(500);
+      logs.push('single reveal: ' + await js(`(() => { const i = document.querySelector('.modal .pw-field input'); return i.type + ':' + i.value; })()`));
+      await shot('12c-profile-single-revealed');
       await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
       await wait(300);
 

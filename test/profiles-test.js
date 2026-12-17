@@ -43,6 +43,10 @@ app.whenReady().then(() => {
     full = s.getFull(m.id);
     assert.deepStrictEqual(full.candidates.map((c) => c.password), ['q2', 'q1', 'q3']);
     assert.strictEqual(s.revealPw(m.id, ids[2]), 'q2');
+    const r1 = s.save({ name: 'r', host: 'r', password: '단일보기', passphrase: '키암호' });
+    assert.strictEqual(s.revealPw(r1.id, 'profile'), '단일보기');
+    assert.strictEqual(s.revealPw(r1.id, 'passphrase'), '키암호');
+    assert.strictEqual(s.revealPw('없는id', 'profile'), '');
     s.addPw(m.id, { label: '4분기', password: 'q4' });
     s.addPw(m.id, { label: '중복', password: 'q4' });
     assert.strictEqual(s.getFull(m.id).candidates.length, 4, '같은 비밀번호는 한 번만');

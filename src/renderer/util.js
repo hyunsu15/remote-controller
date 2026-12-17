@@ -130,16 +130,28 @@ function alertBox(title, text) {
 }
 
 /* ---------------- 컨텍스트 메뉴 ---------------- */
-/** 비밀번호 입력칸 + 👁 보기/숨기기 버튼 (누르고 있는 동안이 아니라 토글) */
-function pwField(input, extraBtn) {
-  const eye = el('button.icon-btn.tiny', { type: 'button', title: '비밀번호 보기 / 숨기기', tabIndex: -1 }, '👁');
-  eye.addEventListener('click', () => {
-    const show = input.type === 'password';
+/**
+ * 비밀번호 입력칸 + 👁 보기/숨기기 버튼 (토글)
+ * opts.reveal: 칸이 비어 있을 때 저장된 값을 가져오는 async 함수 (저장된 비밀번호 보기)
+ * 반환된 요소의 .setShown(bool) 로 바깥에서 보이기/숨기기 가능
+ */
+function pwField(input, opts = {}) {
+  const eye = el('button.icon-btn.tiny', { type: 'button', title: opts.reveal ? '저장된 비밀번호 보기 / 숨기기' : '비밀번호 보기 / 숨기기', tabIndex: -1 }, '👁');
+  const wrap = el('div.inline.pw-field', input, eye, opts.extra || null);
+  wrap.setShown = async (show) => {
+    if (show && !input.value && opts.reveal) {
+      try { const v = await opts.reveal(); if (v) { input.value = v; input.dispatchEvent(new Event('input')); } } catch (e) { toast(e.message, 'error'); }
+    }
     input.type = show ? 'text' : 'password';
     eye.textContent = show ? '🙈' : '👁';
+  };
+  wrap.isShown = () => input.type === 'text';
+  eye.addEventListener('click', async () => {
+    await wrap.setShown(input.type === 'password');
+    if (opts.onToggle) opts.onToggle(wrap.isShown());
     input.focus();
   });
-  return el('div.inline.pw-field', input, eye, extraBtn || null);
+  return wrap;
 }
 
 function showMenu(x, y, items) {

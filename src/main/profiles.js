@@ -226,10 +226,16 @@ class ProfileStore {
     return this.save({ id, pwMode: 'multi' });
   }
 
-  /** 목록 비밀번호 보기 (편집 화면의 👁 버튼) */
+  /**
+   * 저장된 비밀번호 보기 (편집 화면의 👁 버튼, 사용자가 누를 때만)
+   * entryId: 목록 항목 id | 'profile'(단일 비밀번호) | 'passphrase'(키 암호)
+   */
   revealPw(id, entryId) {
     const p = this.find(id);
-    const e = p && (p.pwList || []).find((x) => x.id === entryId);
+    if (!p) return '';
+    if (entryId === 'profile') return p._password != null ? p._password : this.unseal(p.passwordEnc);
+    if (entryId === 'passphrase') return p._passphrase != null ? p._passphrase : this.unseal(p.passphraseEnc);
+    const e = (p.pwList || []).find((x) => x.id === entryId);
     return e ? this.unseal(e.secretEnc) : '';
   }
 
