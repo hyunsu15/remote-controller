@@ -282,7 +282,8 @@ const App = {
     const deadCount = this.tabs.filter((t) => t.state === 'closed').length;
     showMenu(e.clientX, e.clientY, [
       tab.profile && { label: '같은 연결 새 탭', action: () => (tab.kind === 'term' ? this.openTerminal(tab.profile) : this.openFiles(tab.profile)) },
-      tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 열기', action: () => this.openFiles(tab.profile) },
+      tab.kind === 'term' && { label: tab.filesShown ? '아래 파일 관리자 숨기기' : '아래에 파일 관리자 붙이기', key: 'Ctrl+`', action: () => tab.toggleFiles() },
+      tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 열기', action: () => this.openTerminal(tab.profile) },
       tab.profile && !tab.profile.temp && { label: '프로파일 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
       tab.profile && tab.profile.temp && { label: '💾 프로파일로 저장…', action: () => saveTempProfile(tab.profile) },
@@ -484,6 +485,7 @@ async function init() {
     else if (e.ctrlKey && e.shiftKey && k === 't') { e.preventDefault(); App.reopenClosed(); }
     else if (e.ctrlKey && (e.key === '\\' || e.code === 'Backslash') && (e.shiftKey || !inTerm)) { e.preventDefault(); if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); }
     else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote') && App.active && App.active.kind === 'files' && App.active.isSSH) { e.preventDefault(); e.stopPropagation(); App.active.toggleTerm(); }
+    else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote') && App.active && App.active.kind === 'term') { e.preventDefault(); e.stopPropagation(); App.active.toggleFiles(); }
   }, true);
 
   // 기본 드롭 동작(파일을 창에 놓으면 페이지 이동) 방지

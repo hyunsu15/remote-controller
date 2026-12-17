@@ -228,6 +228,9 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .files-term { flex: none; display: flex; flex-direction: column; min-height: 90px; border-top: 1px solid var(--line); }
 .files-term.hidden, .term-split.hidden { display: none; }
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.term-files { flex: none; display: flex; flex-direction: column; min-height: 160px; border-top: 1px solid var(--line); }
+.term-files.hidden { display: none; }
+.files-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .toolbar.compact { padding: 2px 6px; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
 .toolbar.compact .btn.small { padding: 1px 7px; }
 .toolbar.compact .panel-title { font-weight: 600; font-size: .85rem; color: var(--fg2, var(--muted)); }
@@ -235,6 +238,19 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .splitter-h.term-split { background: var(--line); height: 4px; }
 .btn.connected::after { content: ' ●'; color: var(--ok, #3fb950); font-size: .7em; }
 .splitter-v.inner { background: var(--line); width: 3px; }
+.files-body.vertical { flex-direction: column; }
+.files-body.vertical > .splitter-v.inner { width: auto; height: 3px; cursor: row-resize; }
+.files-body.vertical > .pane { min-height: 0; }
+/* 아래 패널(터미널/파일)을 위로: 툴바를 끌어 놓거나 ⇅ */
+.dock-top > .files-term, .dock-top > .term-files { order: -2; border-top: 0; border-bottom: 1px solid var(--line); }
+.dock-top > .term-split { order: -1; }
+.has-dock > .toolbar, .toolbar.compact { cursor: grab; }
+.has-dock > .toolbar .btn, .toolbar.compact .btn, .toolbar select { cursor: pointer; }
+.toolbar.compact .panel-title { cursor: grab; user-select: none; }
+.dock-ghost { position: absolute; left: 0; right: 0; height: 50%; z-index: 60; pointer-events: none; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--accent) 18%, transparent); border: 2px dashed var(--accent); color: var(--strong); font-weight: 600; font-size: 1.05rem; }
+.dock-ghost.top { top: 0; }
+.dock-ghost.bottom { bottom: 0; }
 .pane { display: flex; flex-direction: column; min-width: 0; flex: 1 1 50%; position: relative; }
 .pane.local { flex-grow: 0; flex-shrink: 0; }
 .pane-head { display: flex; align-items: center; gap: 2px; padding: 5px 6px; background: var(--bg2); }

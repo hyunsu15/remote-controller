@@ -194,7 +194,7 @@ function makeSplitter(handle, { onMove, cursor }) {
   handle.addEventListener('mousedown', (e) => {
     e.preventDefault();
     const start = { x: e.clientX, y: e.clientY };
-    document.body.style.cursor = cursor;
+    document.body.style.cursor = typeof cursor === 'function' ? cursor() : cursor;
     document.body.classList.add('dragging');
     const move = (ev) => onMove(ev.clientX - start.x, ev.clientY - start.y, ev);
     const up = () => {
@@ -207,5 +207,44 @@ function makeSplitter(handle, { onMove, cursor }) {
     document.addEventListener('mousemove', move);
     document.addEventListener('mouseup', up);
     handle._start = true;
+  });
+}
+
+/**
+ * 위/아래로 붙은 두 영역의 자리 바꾸기: handle(툴바)을 끌어 container 의 위쪽/아래쪽 절반에 놓으면 onDrop('top'|'bottom').
+ * 버튼·입력칸을 누른 것은 무시. canDrag() 가 false 면 끌기 안 함.
+ */
+function makeDockDrag(handle, container, onDrop, canDrag) {
+  handle.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, select, input, textarea, a')) return;
+    if (canDrag && !canDrag()) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY;
+    let ghost = null, zone = null;
+    const move = (ev) => {
+      if (!ghost) {
+        if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 6) return;
+        ghost = el('div.dock-ghost');
+        container.append(ghost);
+        document.body.classList.add('dragging');
+        document.body.style.cursor = 'grabbing';
+      }
+      const r = container.getBoundingClientRect();
+      zone = ev.clientY < r.top + r.height / 2 ? 'top' : 'bottom';
+      ghost.className = 'dock-ghost ' + zone;
+      ghost.textContent = zone === 'top' ? '여기에 놓으면 위로' : '여기에 놓으면 아래로';
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      if (!ghost) return;
+      ghost.remove();
+      document.body.classList.remove('dragging');
+      document.body.style.cursor = '';
+      onDrop(zone);
+      window.dispatchEvent(new Event('resize'));
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
   });
 }

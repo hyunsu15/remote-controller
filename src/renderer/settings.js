@@ -24,6 +24,7 @@ const Settings = {
     rememberLastDir: true,
     confirmCloseTerm: true,
     filesTermAuto: false,   // 파일 탭을 열 때 아래 터미널도 같이 열기 (SSH)
+    filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
   },
   data: {},
   listeners: [],
@@ -118,6 +119,7 @@ const Settings = {
       row('다운로드 위치', seg('downloadMode', [['pane', '로컬 패널의 현재 폴더'], ['fixed', '지정한 폴더'], ['ask', '매번 묻기']]),
         '◀ 다운로드 버튼·F6·우클릭 다운로드에 적용됩니다. 로컬 패널로 끌어다 놓으면 놓은 곳으로 받습니다.'),
       dlRow,
+      row('로컬/원격 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '파일 창 툴바의 ⇆/⇅ 버튼으로도 바꿀 수 있습니다.'),
       row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·로컬'], ['all', 'FTP 포함 모두'], ['off', '끄기']]),
         'IDE처럼 하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여주고, 더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP는 느려질 수 있습니다.'),
       row('', el('label.check', remember, ' 프로파일별 마지막 원격 폴더 기억 (원격 시작 폴더가 비어 있을 때)')),
@@ -145,7 +147,7 @@ const Settings = {
     d.confirmCloseTerm = confirmTerm.checked;
     d.filesTermAuto = filesTerm.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "로컬 패널의 현재 폴더"로 설정했습니다.', 'info'); }
-    for (const k of ['termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'filesTermAuto', 'downloadMode', 'compactFolders', 'theme']) this.data[k] = d[k];
+    for (const k of ['termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'filesTermAuto', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     toast('설정을 저장했습니다.', 'ok', 1500);

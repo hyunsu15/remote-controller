@@ -259,6 +259,50 @@ app.on('browser-window-created', (_e, win) => {
       await shot('15h-profile-menu-bookmarks');
       await js(`hideMenu(); true`);
 
+      // ---- 터미널 탭 아래 파일 패널 (새 탭 없이) ----
+      {
+        const tabsBefore = await js(`App.tabs.length`);
+        await js(`App.activate(__t1); __t1.toggleFiles(); true`);
+        await wait(2500);
+        const t1Text = `(() => { const b = __t1.term.buffer.active; let s=''; for (let i=Math.max(0,b.length-15);i<b.length;i++){ s += b.getLine(i).translateToString(true) + '|'; } return s.replace(/[|]+/g,'|'); })()`;
+        logs.push('term files: tabs ' + tabsBefore + '->' + await js(`App.tabs.length`) + ' shown=' + await js(`__t1.filesShown`) + ' state=' + await js(`__t1.files.state`) + ' remote=' + await js(`__t1.files.remote.cwd`) + ' btnConnected=' + await js(`__t1.filesBtn.classList.contains('connected')`));
+        await js(`__t1.files.remote.go('/deep-proj'); true`);
+        await wait(800);
+        await js(`__t1.files.termCd(__t1.files.remote.cwd); true`);
+        await wait(800);
+        logs.push('term files after cd: ' + await js(t1Text));
+        await shot('15b2-terminal-files-panel');
+        // 파일 패널 툴바를 끌어 위쪽에 놓기 → 자리 바꿈
+        const dragTo = (sel, yFrac) => `(() => { const h = ${sel}; const r = h.getBoundingClientRect(); const c = __t1.el.getBoundingClientRect();
+          const o = (t, x, y, tgt) => (tgt || document).dispatchEvent(new MouseEvent(t, { clientX: x, clientY: y, button: 0, bubbles: true }));
+          o('mousedown', r.left + 20, r.top + 8, h); o('mousemove', c.left + 200, c.top + c.height * ${yFrac}); o('mousemove', c.left + 210, c.top + c.height * ${yFrac} + 2); o('mouseup', 0, 0); return true; })()`;
+        await js(dragTo(`__t1.files.el.querySelector('.panel-title')`, 0.2));
+        await wait(500);
+        const order = `(() => { const a = __t1.box.getBoundingClientRect().top, b = __t1.filesWrap.getBoundingClientRect().top; return (b < a ? 'files-top' : 'files-bottom') + ' pos=' + __t1.filesPos; })()`;
+        logs.push('term files drag panel to top: ' + await js(order));
+        await shot('15b3-terminal-files-swapped');
+        // 터미널 툴바를 끌어 위로 → 원래대로
+        await js(dragTo(`__t1.status`, 0.1));
+        await wait(500);
+        logs.push('term files drag terminal toolbar to top: ' + await js(order));
+        // 로컬/원격 위/아래 배치
+        await js(`Settings.set('filesLayout', 'v'); true`);
+        await wait(500);
+        logs.push('files layout v: ' + await js(`(() => { const l = __t1.files.local.el.getBoundingClientRect(), r = __t1.files.remote.el.getBoundingClientRect(); return 'vertical=' + __t1.files.vertical + ' remoteBelow=' + (r.top >= l.bottom - 1) + ' btn=' + __t1.files.layoutBtn.textContent; })()`));
+        await js(`App.activate(__f3); true`);
+        await wait(500);
+        logs.push('files tab layout v: ' + await js(`(() => { const l = __f3.local.el.getBoundingClientRect(), r = __f3.remote.el.getBoundingClientRect(); return 'remoteBelow=' + (r.top >= l.bottom - 1) + ' lh=' + Math.round(l.height) + ' rh=' + Math.round(r.height); })()`));
+        await js(`__f3.toggleTerm(true); __f3.setTermPos('top'); true`);
+        await wait(600);
+        logs.push('files tab term top: ' + await js(`(() => __f3.termWrap.getBoundingClientRect().top < __f3.body.getBoundingClientRect().top)()`));
+        await shot('15b4-files-vertical-term-top');
+        await js(`__f3.setTermPos('bottom'); __f3.toggleTerm(false); Settings.set('filesLayout', 'h'); App.activate(__t1); true`);
+        await wait(500);
+        await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'\`', code:'Backquote', ctrlKey:true, bubbles:true})); true`);
+        await wait(300);
+        logs.push('term files ctrl+` hides keeps session: shown=' + await js(`__t1.filesShown`) + ' state=' + await js(`__t1.files.state`));
+      }
+
       // ---- 좌우 분할 + 동시 입력 ----
       const termTabs = await js(`App.tabs.filter(t=>t.kind==='term' && t.state==='open').length`);
       await js(`(() => { const ts = App.tabs.filter(t=>t.kind==='term' && t.state==='open'); App.activate(ts[0]); App.splitWith(ts[1]); App.setBroadcast([ts[0], ts[1]]); window.__bc = ts; })(); true`);

@@ -103,7 +103,7 @@ const Transfers = {
   },
 
   async retry(j) {
-    const tab = App.tabs.find((t) => t.kind === 'files' && t.uid === j.tabUid);
+    const tab = App.tabs.flatMap((t) => [t, t.files]).find((t) => t && t.kind === 'files' && t.uid === j.tabUid);
     if (!tab) return toast('이 전송을 시작한 파일 탭이 닫혀 있어 다시 시도할 수 없습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).', 'error', 6000);
     if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 재연결 후 다시 시도하세요.', 'error');
     try {
