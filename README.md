@@ -13,11 +13,13 @@ Electron + ssh2 + basic-ftp + xterm.js 로 만들었습니다.
 
 ### 릴리스
 
-`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 exe 를 빌드해 Releases 에 올립니다. 릴리스 노트는 이전 태그 이후의 커밋 메시지로 채워집니다.
+`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 exe 를 빌드해 Releases 에 올립니다. 릴리스 본문은 **태그 메시지**를 그대로 씁니다 (바뀐 점을 짧게). 태그 메시지가 없으면 이전 태그 이후 커밋 제목 목록으로 채웁니다.
 
 ```
 npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0 (큰 변경이면 major)
-git commit -am "chore: v1.2.0" && git tag v1.2.0 && git push origin main v1.2.0
+git commit -am "chore: v1.2.0"
+git tag -a --cleanup=verbatim v1.2.0 -F 릴리스노트.md   # "## 바뀐 점" + 한 줄짜리 항목 몇 개 (verbatim: # 줄 유지)
+git push origin main v1.2.0
 ```
 
 ## 주요 기능

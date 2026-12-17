@@ -36,15 +36,20 @@ jobs:
       - name: exe 빌드
         run: npx electron-builder --win portable --publish never
 
-      - name: 릴리스 노트 (이전 태그 이후 커밋 메시지)
+      # 릴리스 본문 = 태그 메시지 (git tag -a v1.2.0 -F 노트.md 로 짧게 써 둔 것)
+      # 태그 메시지가 비었거나 한 줄뿐이면 이전 태그 이후 커밋 제목 목록으로 대신한다
+      - name: 릴리스 노트
         shell: bash
         run: |
-          PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          RANGE=${PREV:+$PREV..}$GITHUB_REF_NAME
-          {
-            git log --no-merges --format='## %s%n%n%b' "$RANGE" | grep -v '^Co-Authored-By:'
-            if [ -n "$PREV" ]; then echo; echo "**변경 전체:** https://github.com/$GITHUB_REPOSITORY/compare/$PREV...$GITHUB_REF_NAME"; fi
-          } > notes.md
+          # checkout 은 태그를 가벼운 태그로 덮어써서 메시지가 사라지므로 다시 받는다
+          git fetch --force origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          MSG=$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents)' | sed '/-----BEGIN PGP SIGNATURE-----/,$d')
+          if [ "$(printf '%s\n' "$MSG" | grep -c .)" -ge 2 ]; then
+            printf '%s\n' "$MSG" > notes.md
+          else
+            PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            { echo '## 바뀐 점'; git log --no-merges --format='- %s' "${PREV:+$PREV..}$GITHUB_REF_NAME"; } > notes.md
+          fi
           cat notes.md
 
       - uses: softprops/action-gh-release@v2
