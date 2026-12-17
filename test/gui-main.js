@@ -213,6 +213,67 @@ app.on('browser-window-created', (_e, win) => {
       await wait(400);
       logs.push('ctrl+backquote shows: ' + await js(`__f3.termShown`));
 
+      // ---- 미리보기 (Space) ----
+      await js(`__f3.remote.go('/'); true`);
+      await wait(800);
+      await js(`__f3.remote.selectByPath('/보고서_2026.txt'); __f3.remote.listEl.focus(); __f3.remote.listEl.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true})); true`);
+      await wait(1200);
+      logs.push('preview text: ' + JSON.stringify(await js(`(document.querySelector('.pv-text')||{}).textContent`)) + ' info=' + await js(`document.querySelector('.pv-head .muted')?.textContent`));
+      await shot('15c-preview');
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true})); true`);
+      await wait(300);
+      logs.push('preview closed by space: ' + await js(`!document.querySelector('.pv')`));
+
+      // ---- 내용 검색 (서버 grep) + 결과 미리보기 ----
+      await js(`ContentSearch.open(__f3.remote, '/'); true`);
+      await wait(500);
+      await js(`(() => { const q = document.querySelector('.sr-form input'); q.value = '테스트'; [...document.querySelectorAll('.sr-form button')].find(b=>b.textContent.includes('검색')).click(); })(); true`);
+      await wait(2000);
+      logs.push('search: ' + await js(`document.querySelector('.sr > .inline .muted.small')?.textContent`) + ' rows=' + await js(`document.querySelectorAll('.sr-row').length`) + ' first=' + await js(`document.querySelector('.sr-row')?.textContent`));
+      await shot('15d-content-search');
+      await js(`document.querySelector('.sr-row')?.click(); true`);
+      await wait(1200);
+      logs.push('search preview highlight: ' + await js(`!!document.querySelector('.pv-hl')`) + ' modals=' + await js(`document.querySelectorAll('.modal-back').length`));
+      await shot('15e-search-preview');
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); true`);
+      await wait(300);
+      logs.push('esc closes only top: ' + await js(`document.querySelectorAll('.modal-back').length`));
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); true`);
+      await wait(300);
+
+      // ---- 즐겨찾기 (이름 + 로컬 폴더 짝) ----
+      await js(`__f3.remote.setBookmarks([{ path: '/한글폴더', label: '한글 자료', local: ${JSON.stringify(os.tmpdir())} }, '/english']); true`);
+      await wait(800);
+      await js(`(() => { const b = [...document.querySelectorAll('.tabview.active .pane.remote .icon-btn')].find(x=>x.textContent==='★'); b.click(); })(); true`);
+      await wait(300);
+      await shot('15f-bookmark-menu');
+      await js(`[...document.querySelectorAll('.ctx-item')].find(x=>x.textContent.includes('한글 자료'))?.click(); true`);
+      await wait(1500);
+      logs.push('bookmark go: remote=' + await js(`__f3.remote.cwd`) + ' local=' + await js(`__f3.local.cwd`));
+      await js(`hideMenu(); Bookmarks.manage(__f3.remote); true`);
+      await wait(400);
+      await shot('15g-bookmark-manage');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
+      await js(`Profiles.menu(Profiles.byId('p1'), 300, 150); true`);
+      await wait(300);
+      await shot('15h-profile-menu-bookmarks');
+      await js(`hideMenu(); true`);
+
+      // ---- 좌우 분할 + 동시 입력 ----
+      const termTabs = await js(`App.tabs.filter(t=>t.kind==='term' && t.state==='open').length`);
+      await js(`(() => { const ts = App.tabs.filter(t=>t.kind==='term' && t.state==='open'); App.activate(ts[0]); App.splitWith(ts[1]); App.setBroadcast([ts[0], ts[1]]); window.__bc = ts; })(); true`);
+      await wait(800);
+      await js(`__bc[0].term.paste('whoami'); true`);
+      await wait(200);
+      await js(`__bc[0].term.paste('\\r'); true`);
+      await wait(1000);
+      const bufOf = (i) => `(() => { const b = __bc[${i}].term.buffer.active; let s=''; for (let k=Math.max(0,b.length-12);k<b.length;k++){ s += b.getLine(k).translateToString(true) + '|'; } return s; })()`;
+      logs.push('split: terms=' + termTabs + ' visible=' + await js(`App.tabs.filter(t=>App.isVisible(t)).length`) + ' broadcast both got whoami=' + await js(`[0,1].map(i => { const b = __bc[i].term.buffer.active; let s=''; for (let k=0;k<b.length;k++) s += b.getLine(k).translateToString(true); return s.includes('입력한 명령: whoami'); }).join(',')`));
+      await shot('15i-split-broadcast');
+      await js(`App.setBroadcast([]); App.unsplit(); true`);
+      await wait(300);
+      logs.push('unsplit: visible=' + await js(`App.tabs.filter(t=>App.isVisible(t)).length`));
+
       // 밝은 테마 + 큰 글자
       await js(`Settings.set('theme','light'); Settings.set('uiFontSize', 15); true`);
       await wait(600);
@@ -237,6 +298,23 @@ app.on('browser-window-created', (_e, win) => {
       await wait(3500);
       await shot('19-scripts-local');
       logs.push('local out: ' + await js(`(() => { const t = App.active; const b = t.term.buffer.active; let s=''; for (let i=0;i<b.length;i++){ s += b.getLine(i).translateToString(true) + '|'; } return s.replace(/[|]+/g,'|'); })()`));
+
+      // ---- 예약 실행 ----
+      const schId = await js(`api.call('scripts:save', { name: '예약 점검', kind: 'remote', content: 'uptime', useDefault: true, responders: [], targets: ['p1'], schedule: { enabled: true, type: 'weekly', time: '09:00', days: [1,3,5], notify: 'never' } }).then(x => x.id)`);
+      await js(`App.active.reload(${JSON.stringify(schId)}); true`);
+      await wait(800);
+      await js(`[...document.querySelectorAll('.sch button')].find(b=>b.textContent.includes('지금 백그라운드'))?.click(); true`);
+      await wait(4000);
+      logs.push('schedule hist: ' + await js(`[...document.querySelectorAll('.sch-row')].map(r=>r.textContent).join(' / ')`) + ' next=' + await js(`document.querySelector('.sch .muted.small')?.textContent`) + ' listMark=' + await js(`!!document.querySelector('.sc-item .sc-sched')`));
+      await js(`document.querySelector('.sch')?.scrollIntoView(); true`);
+      await shot('20d-schedule');
+      await js(`[...document.querySelectorAll('.sch-row button')][0]?.click(); true`);
+      await wait(500);
+      logs.push('schedule output: ' + JSON.stringify((await js(`document.querySelector('.sch-pre')?.textContent || ''`)).slice(0, 120)));
+      await shot('20e-schedule-output');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='닫기')?.click(); true`);
+      await js(`api.call('scripts:delete', ${JSON.stringify(schId)}).then(() => App.active.reload()); true`);
+      await wait(500);
 
       // ---- 스크립트 내보내기 / 가져오기 ----
       await js(`App.active.exportScripts(); true`);

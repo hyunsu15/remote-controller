@@ -5,8 +5,10 @@ const App = {
   tabs: [],
   active: null,
   closedStack: [], // 닫은 탭 다시 열기 (Ctrl+Shift+T)
+  split: null,      // 좌우 분할: { left, right, ratio }
+  broadcast: new Set(), // 동시 입력 중인 터미널 탭
 
-  addTab(tab) {
+  addTab(tab, { activate = true } = {}) {
     this.tabs.push(tab);
     tab.btn = el('div.tab', {
       draggable: true,
@@ -22,9 +24,109 @@ const App = {
     this.setupDrag(tab);
     $('#tabbar').append(tab.btn);
     $('#tabviews').append(tab.el);
-    this.activate(tab);
+    // 분할 화면에서 패널 안을 클릭하면 그쪽이 활성 탭
+    tab.el.addEventListener('mousedown', () => { if (this.split && this.active !== tab && this.isVisible(tab)) this.focusTab(tab); }, true);
+    if (activate) this.activate(tab);
     this.updateTab(tab);
     return tab;
+  },
+
+  /* ---------- 좌우 분할 ---------- */
+  isVisible(tab) { return this.split ? tab === this.split.left || tab === this.split.right : tab === this.active; },
+
+  /** 분할 상태에서 보이는 탭끼리 포커스만 옮김 */
+  focusTab(tab) {
+    this.active = tab;
+    this.layout();
+  },
+
+  layout() {
+    const sp = this.split;
+    const tv = $('#tabviews');
+    tv.classList.toggle('split', !!sp);
+    if (sp) tv.style.setProperty('--split', (sp.ratio * 100).toFixed(2) + '%');
+    for (const t of this.tabs) {
+      const vis = this.isVisible(t);
+      t.el.classList.toggle('active', vis);
+      t.el.classList.toggle('split-l', !!sp && t === sp.left);
+      t.el.classList.toggle('split-r', !!sp && t === sp.right);
+      t.el.classList.toggle('split-focus', !!sp && t === this.active);
+      t.btn.classList.toggle('active', t === this.active);
+      t.btn.classList.toggle('visible', !!sp && vis && t !== this.active);
+      t.btn.classList.toggle('in-split', !!sp && vis);
+    }
+    $('#splitHandle').classList.toggle('hidden', !sp);
+  },
+
+  /** tab 을 오른쪽에 나란히. 왼쪽은 현재 탭 (tab 이 현재 탭이면 바로 앞에 보던 탭) */
+  splitWith(tab) {
+    let left = this.active && this.active !== tab ? this.active : this.tabs.find((t) => t !== tab);
+    if (!left) return toast('나란히 볼 다른 탭이 없습니다.', 'info');
+    if (this.split && (tab === this.split.left)) left = this.split.right;
+    this.split = { left, right: tab, ratio: (this.split && this.split.ratio) || parseFloat(localStorage.getItem('splitRatio') || '0.5') };
+    this.active = tab;
+    this.layout();
+    left.onShow && left.onShow();
+    tab.onShow && tab.onShow();
+  },
+
+  /** 같은 연결로 새 탭을 열어 오른쪽에 */
+  splitNew(tab) {
+    if (!tab || !tab.profile) return;
+    const t = tab.kind === 'files' ? new FilesTab(tab.profile, { remoteDir: tab.lastRemote }) : new TerminalTab(tab.profile);
+    this.addTab(t, { activate: false });
+    this.active = tab;
+    this.splitWith(t);
+  },
+
+  unsplit() {
+    if (!this.split) return;
+    this.split = null;
+    this.layout();
+    if (this.active && this.active.onShow) this.active.onShow();
+  },
+
+  swapSplit() {
+    if (!this.split) return;
+    const { left, right } = this.split;
+    this.split.left = right; this.split.right = left;
+    this.layout();
+  },
+
+  /* ---------- 동시 입력 (터미널 여러 개에 같은 키 입력) ---------- */
+  setBroadcast(tabs) {
+    for (const t of this.broadcast) t.setBroadcast && t.setBroadcast(false);
+    this.broadcast = new Set(tabs.filter((t) => t.kind === 'term'));
+    if (this.broadcast.size < 2) this.broadcast.clear();
+    for (const t of this.broadcast) t.setBroadcast(true, this.broadcast.size);
+    for (const t of this.tabs) t.btn.classList.toggle('broadcast', this.broadcast.has(t));
+    if (tabs.length && !this.broadcast.size) toast('동시 입력은 연결된 터미널이 2개 이상일 때 쓸 수 있습니다.', 'info');
+    else if (this.broadcast.size) toast(`📡 터미널 ${this.broadcast.size}개에 동시 입력합니다. 한 곳에 치면 모두에 입력됩니다.`, 'info', 3000);
+  },
+
+  toggleBroadcast(tab) {
+    const set = new Set(this.broadcast);
+    if (set.has(tab)) set.delete(tab); else set.add(tab);
+    if (set.size === 1 && !this.broadcast.size) {
+      // 처음 켤 때: 분할로 보이는 다른 터미널이 있으면 같이
+      const other = this.split && [this.split.left, this.split.right].find((t) => t !== tab && t.kind === 'term');
+      if (other) set.add(other);
+    }
+    this.setBroadcast([...set]);
+  },
+
+  broadcastMenu(tab, x, y) {
+    const terms = this.tabs.filter((t) => t.kind === 'term' && t.state === 'open');
+    const visTerms = this.split ? [this.split.left, this.split.right].filter((t) => t.kind === 'term') : [];
+    showMenu(x, y, [
+      { label: '📡 동시 입력', header: true },
+      { label: this.broadcast.has(tab) ? '☑ 이 터미널 (클릭하면 빼기)' : '☐ 이 터미널 넣기', action: () => this.toggleBroadcast(tab) },
+      visTerms.length === 2 && { label: '나란히 보이는 터미널 2개', action: () => this.setBroadcast(visTerms) },
+      { label: `연결된 터미널 모두 (${terms.length}개)`, disabled: terms.length < 2, action: () => this.setBroadcast(terms) },
+      tab.profile && tab.profile.group && { label: `"${tab.profile.group}" 그룹 터미널 모두`, action: () => this.setBroadcast(terms.filter((t) => t.profile && t.profile.group === tab.profile.group)) },
+      '-',
+      { label: '동시 입력 끄기', disabled: !this.broadcast.size, action: () => this.setBroadcast([]) },
+    ].filter(Boolean));
   },
 
   /* ---- 탭 끌어서 순서 바꾸기 ---- */
@@ -137,11 +239,12 @@ const App = {
 
   activate(tab) {
     if (this.active === tab) return;
-    this.active = tab;
-    for (const t of this.tabs) {
-      t.btn.classList.toggle('active', t === tab);
-      t.el.classList.toggle('active', t === tab);
+    if (this.split && !this.isVisible(tab)) {
+      // 분할 중: 지금 활성인 쪽에 새 탭을 보여줌
+      if (this.active === this.split.left) this.split.left = tab; else this.split.right = tab;
     }
+    this.active = tab;
+    this.layout();
     $('#welcome').style.display = 'none';
     tab.onShow && tab.onShow();
   },
@@ -155,10 +258,17 @@ const App = {
     if (!this.tabs.includes(tab)) return;
     if (tab.onClose && !(await tab.onClose(noConfirm))) return;
     this.rememberClosed(tab);
+    if (this.broadcast.has(tab)) { this.broadcast.delete(tab); this.setBroadcast([...this.broadcast]); }
+    let keep = null;
+    if (this.split && (tab === this.split.left || tab === this.split.right)) {
+      keep = tab === this.split.left ? this.split.right : this.split.left;
+      this.split = null;
+    }
     const i = this.tabs.indexOf(tab);
     this.tabs.splice(i, 1);
     tab.btn.remove();
     tab.el.remove();
+    if (keep) { this.active = null; this.activate(keep); this.layout(); return; }
     if (this.active === tab) {
       this.active = null;
       const next = this.tabs[Math.min(i, this.tabs.length - 1)];
@@ -177,6 +287,12 @@ const App = {
       tab.profile && !tab.profile.temp && { label: '프로파일 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
       tab.profile && tab.profile.temp && { label: '💾 프로파일로 저장…', action: () => saveTempProfile(tab.profile) },
       tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
+      '-',
+      tab.profile && { label: '⫿ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
+      this.tabs.length > 1 && !(this.split && this.isVisible(tab) && tab === this.split.right) && { label: '⫿ 오른쪽에 나란히 보기', action: () => this.splitWith(tab) },
+      this.split && { label: '좌우 바꾸기', action: () => this.swapSplit() },
+      this.split && { label: '분할 해제', action: () => this.unsplit() },
+      tab.kind === 'term' && { label: this.broadcast.has(tab) ? '📡 동시 입력에서 빼기' : '📡 동시 입력…', action: () => { const r = tab.btn.getBoundingClientRect(); this.broadcastMenu(tab, r.left, r.bottom); } },
       tab.profile && { label: '주소 복사', action: () => { const p = tab.profile; api.call('clip:write', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`); toast('복사됨', 'info', 900); } },
       '-',
       { label: tab.pinned ? '📌 고정 해제' : '📌 탭 고정', action: () => this.togglePin(tab) },
@@ -283,6 +399,16 @@ async function init() {
   $('#btnScripts').addEventListener('click', () => App.openScripts());
   $('#btnSettings').addEventListener('click', () => Settings.open());
   $('#btnTabList').addEventListener('click', (e) => App.tabList(e));
+  makeSplitter($('#splitHandle'), {
+    cursor: 'col-resize',
+    onMove: (_dx, _dy, ev) => {
+      if (!App.split) return;
+      const r = $('#tabviews').getBoundingClientRect();
+      App.split.ratio = Math.min(0.85, Math.max(0.15, (ev.clientX - r.left) / r.width));
+      localStorage.setItem('splitRatio', String(App.split.ratio));
+      $('#tabviews').style.setProperty('--split', (App.split.ratio * 100).toFixed(2) + '%');
+    },
+  });
   // 탭 표시줄: 휠로 가로 스크롤, 빈 곳 더블클릭 → 닫은 탭 다시 열기
   $('#tabbar').addEventListener('wheel', (e) => { if (e.deltaY) { e.preventDefault(); $('#tabbar').scrollLeft += e.deltaY; } }, { passive: false });
   $('#tabbar').addEventListener('dblclick', (e) => { if (e.target.id === 'tabbar') App.reopenClosed(); });
@@ -356,6 +482,7 @@ async function init() {
     }
     else if (e.ctrlKey && e.shiftKey && k === 'p') { e.preventDefault(); $('#profileSearch').focus(); }
     else if (e.ctrlKey && e.shiftKey && k === 't') { e.preventDefault(); App.reopenClosed(); }
+    else if (e.ctrlKey && (e.key === '\\' || e.code === 'Backslash') && (e.shiftKey || !inTerm)) { e.preventDefault(); if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); }
     else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote') && App.active && App.active.kind === 'files' && App.active.isSSH) { e.preventDefault(); e.stopPropagation(); App.active.toggleTerm(); }
   }, true);
 

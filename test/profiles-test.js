@@ -110,6 +110,14 @@ app.whenReady().then(() => {
     assert.strictEqual(io.getFull(a1.id).password, 'pa', '비밀번호 없는 파일이면 기존 유지');
     assert.throws(() => io.exportTo(fy, false, '', ['없음']), /없습니다/);
 
+    // ---- 즐겨찾기(이름·로컬 폴더 짝) 가 내보내기/가져오기에 함께 ----
+    const bmP = io.save({ name: 'BM', host: 'hbm', username: 'u', bookmarks: ['/old/string', { path: '/var/log', label: '로그', local: 'D:\\logs' }] });
+    const fbm = path.join(ud, 'bm.json');
+    io.exportTo(fbm, false, '', [bmP.id]);
+    const ioB = new ProfileStore(path.join(ud, 'io-b.json'));
+    ioB.importFrom(fbm, '', null, 'new');
+    assert.deepStrictEqual(ioB.list()[0].bookmarks, ['/old/string', { path: '/var/log', label: '로그', local: 'D:\\logs' }]);
+
     // ---- 스크립트 내보내기 / 가져오기 ----
     const { ScriptStore } = require('../src/main/scripts');
     const iconv = require('iconv-lite');
@@ -117,6 +125,8 @@ app.whenReady().then(() => {
     const profs = io.list();
     const s1 = ss.save({ name: '원격1', kind: 'remote', content: 'whoami', targets: [a1.id, a2.id] });
     const s2 = ss.save({ name: '로컬1', kind: 'local', interp: 'cmd', content: '@echo off\necho 한글', target: a1.id });
+    ss.save({ id: s1.id, schedule: { enabled: true, type: 'daily', time: '09:00' } });
+    assert.ok(ss.list().find((x) => x.id === s1.id).schedule.since, '예약 기준 시각');
     const fs1 = path.join(ud, 'sc.json');
     assert.strictEqual(ss.exportTo(fs1, [s1.id, s2.id], profs), 2);
     const exp = JSON.parse(fs.readFileSync(fs1, 'utf8'));
@@ -134,6 +144,9 @@ app.whenReady().then(() => {
     assert.strictEqual(ir.unmatched, 1, 'hb 는 없음');
     const g1 = ss2.list().find((x) => x.id === ir.ids[0]);
     assert.deepStrictEqual(g1.targets, ['P-HA']);
+    assert.strictEqual(g1.schedule.enabled, false, '가져온 예약은 꺼짐');
+    assert.strictEqual(g1.schedule.time, '09:00');
+    assert.ok(!exp.scripts[0].schedule.since, '실행 기록은 내보내지 않음');
     assert.strictEqual(ss2.list().find((x) => x.id === ir.ids[1]).target, 'P-HA');
     ss2.importFrom(fs1, { indices: [0] }, other);
     assert.ok(ss2.list().some((x) => x.name === '원격1 (2)'), '같은 이름은 (2)');

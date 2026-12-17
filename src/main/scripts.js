@@ -28,6 +28,14 @@ class ScriptStore {
   save(s) {
     let it = s.id ? this.items.find((x) => x.id === s.id) : null;
     if (!it) { it = { id: crypto.randomUUID(), createdAt: Date.now() }; this.items.push(it); }
+    if (s.schedule) {
+      // 예약 시각을 바꾸면 기준 시각을 새로, 그대로면 마지막 실행 기록 유지
+      const o = it.schedule || {};
+      const key = (x) => JSON.stringify([!!x.enabled, x.type, x.time, x.days, x.every, x.at]);
+      s = key(o) !== key(s.schedule)
+        ? { ...s, schedule: { ...s.schedule, since: Date.now(), lastRun: undefined, lastSkipped: undefined } }
+        : { ...s, schedule: { ...s.schedule, since: o.since, lastRun: o.lastRun, lastSkipped: o.lastSkipped } };
+    }
     Object.assign(it, s, { id: it.id, updatedAt: Date.now() });
     this.persist();
     return it;
@@ -51,6 +59,7 @@ class ScriptStore {
       scripts: sel.map((sc) => {
         const { id, createdAt, updatedAt, targets, target, ...rest } = sc;
         const o = { ...rest };
+        if (o.schedule) { const { lastRun, since, lastSkipped, ...sch } = o.schedule; o.schedule = sch; }
         if (Array.isArray(targets)) o.targetRefs = targets.map(ref).filter(Boolean);
         if (target) o.targetRef = ref(target);
         return o;
@@ -106,6 +115,7 @@ class ScriptStore {
         if (pick && !pick.has(idx)) return;
         const { targetRefs, targetRef, id, ...rest } = sc;
         const o = { ...rest, name: uniq(sc.name), kind: sc.kind === 'local' ? 'local' : 'remote' };
+        if (o.schedule) o.schedule = { ...o.schedule, enabled: false }; // 가져온 예약은 꺼진 상태로 (확인 후 켜기)
         if (Array.isArray(targetRefs)) {
           o.targets = targetRefs.map(match).filter(Boolean);
           unmatched += targetRefs.length - o.targets.length;

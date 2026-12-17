@@ -1,7 +1,7 @@
 'use strict';
 require('./ssh2-patch'); // ssh2 보다 먼저 로드되어야 함
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -15,9 +15,10 @@ const { TransferManager } = require('./transfer');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
 const { ScriptStore, Automation, LocalRun, makeResolver, INTERP } = require('./scripts');
+const { Scheduler } = require('./scheduler');
 
 let win = null;
-let store, knownHosts, transfers, scriptStore;
+let store, knownHosts, transfers, scriptStore, scheduler;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession
 const fsSess = new Map();  // id → RemoteFS
@@ -168,7 +169,7 @@ function registerIpc() {
     }
     return scriptStore.peekImport(file);
   });
-  handle('scripts:import', (file, opts) => scriptStore.importFrom(file, opts, store.list()));
+  handle('scripts:import', (file, opts) => { const r = scriptStore.importFrom(file, opts, store.list()); scheduler.refresh(); return r; });
   handle('scripts:saveRaw', async (id) => {
     const sc = scriptStore.list().find((x) => x.id === id);
     if (!sc) throw new Error('스크립트가 없습니다.');
@@ -361,8 +362,18 @@ function registerIpc() {
 
   /* ---- 스크립트 ---- */
   handle('scripts:list', () => scriptStore.list());
-  handle('scripts:save', (sc) => scriptStore.save(sc));
-  handle('scripts:delete', (id) => scriptStore.remove(id));
+  handle('scripts:save', (sc) => { const r = scriptStore.save(sc); scheduler.refresh(); return r; });
+  handle('scripts:delete', (id) => { scriptStore.remove(id); scheduler.refresh(); });
+
+  /* ---- 예약 실행 ---- */
+  handle('schedule:next', () => scheduler.nextMap());
+  handle('schedule:history', (scriptId, limit) => scheduler.history(scriptId, limit));
+  handle('schedule:clear', (scriptId) => scheduler.clearHistory(scriptId));
+  handle('schedule:runNow', async (scriptId) => {
+    const sc = scriptStore.list().find((x) => x.id === scriptId);
+    if (!sc) throw new Error('스크립트가 없습니다.');
+    return scheduler.summary(await scheduler.run(sc, 'manual'));
+  });
 
   /** 열린 터미널에서 원격 자동화 스크립트 실행 */
   handle('term:runScript', (termId, script) => {
@@ -431,15 +442,23 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  if (process.platform === 'win32') app.setAppUserModelId('local.remote-manager'); // Windows 알림 표시용
   app.whenReady().then(() => {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     transfers = new TransferManager(send);
     scriptStore = new ScriptStore(path.join(app.getPath('userData'), 'scripts.json'));
+    scheduler = new Scheduler({
+      scriptStore, store, send, sshCtx,
+      logFile: path.join(app.getPath('userData'), 'schedule-log.json'),
+      notify: (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch (_) {} },
+    });
+    scheduler.start();
     registerIpc();
     createWindow();
   });
   app.on('window-all-closed', () => {
+    if (scheduler) scheduler.stop();
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();
     for (const f of fsSess.values()) f.close();

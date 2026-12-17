@@ -434,11 +434,11 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .pv-textbox { display: flex; position: relative; min-width: max-content; }
 .pv-content.wrap .pv-textbox { min-width: 0; }
 .pv-gutter, .pv-text { margin: 0; padding: 6px 8px; font-family: var(--mono, Consolas, monospace); font-size: .88rem; line-height: 1.45; }
-.pv-gutter { color: var(--fg2); text-align: right; user-select: none; border-right: 1px solid var(--line); background: var(--bg2); position: sticky; left: 0; z-index: 1; }
-.pv-text { white-space: pre; tab-size: 4; flex: 1; }
+.pv-gutter { color: var(--fg2); text-align: right; user-select: none; border-right: 1px solid var(--line); background: var(--bg2); position: sticky; left: 0; z-index: 2; }
+.pv-text { white-space: pre; tab-size: 4; flex: 1; position: relative; z-index: 1; }
 .pv-content.wrap .pv-text { white-space: pre-wrap; word-break: break-all; }
 .pv-content.wrap .pv-gutter { display: none; }
-.pv-hl { position: absolute; left: 0; right: 0; margin-top: 6px; background: var(--accent-soft); pointer-events: none; }
+.pv-hl { position: absolute; left: 0; right: 0; margin-top: 6px; background: color-mix(in srgb, var(--accent) 30%, transparent); pointer-events: none; z-index: 0; }
 .pv-hex { margin: 0; padding: 6px 8px; font-family: var(--mono, Consolas, monospace); font-size: .85rem; }
 .pv-msg { padding: 12px; color: var(--fg2); }
 .pv-imgwrap { display: flex; align-items: center; justify-content: center; min-height: 100%; padding: 8px; background: repeating-conic-gradient(var(--bg2) 0 25%, var(--bg) 0 50%) 0 0 / 16px 16px; }
@@ -459,3 +459,43 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .sr-ln { color: var(--fg2); min-width: 3.2em; text-align: right; font-family: var(--mono); flex: none; }
 .sr-text { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; }
 .sr-text mark { background: #d7a52266; color: inherit; border-radius: 2px; }
+
+/* ---------- 즐겨찾기 편집 ---------- */
+.bm-list { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
+.bm-item { display: flex; flex-direction: column; gap: 3px; padding: 5px; border: 1px solid var(--line); border-radius: 4px; }
+.bm-item .inline { flex-wrap: nowrap; }
+.bm-label { width: 30%; flex: none; }
+.bm-path, .bm-local { flex: 1; min-width: 0; }
+.bm-line2 { padding-left: 4px; }
+
+/* ---------- 좌우 분할 / 동시 입력 ---------- */
+#tabviews.split .tabview.split-l { right: calc(100% - var(--split, 50%) + 2px); }
+#tabviews.split .tabview.split-r { left: calc(var(--split, 50%) + 2px); }
+#tabviews.split .tabview.split-focus > .toolbar:first-child { box-shadow: inset 0 2px 0 var(--accent); }
+.split-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--split, 50%) - 2px); width: 4px; background: var(--line); cursor: col-resize; z-index: 5; }
+.split-handle:hover { background: var(--accent2); }
+.split-handle.hidden { display: none; }
+.tab.visible { background: var(--bg3); color: var(--fg); }
+.tab.in-split .tab-title::before { content: '⫿ '; color: var(--fg2); }
+.tab.broadcast .tab-title::after { content: ' 📡'; }
+.term-view.broadcasting .term-box { box-shadow: inset 0 0 0 2px var(--warn); }
+.term-view.broadcasting > .toolbar { background: color-mix(in srgb, var(--warn) 14%, var(--bg)); }
+
+/* ---------- 예약 실행 ---------- */
+.sch { display: flex; flex-direction: column; gap: 4px; }
+.sch .inline { flex-wrap: wrap; }
+.sch-days label { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; }
+.sch-hist { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 4px; max-height: 180px; overflow: auto; }
+.sch-row { display: flex; align-items: center; gap: 8px; padding: 2px 8px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.sch-row .sch-msg { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.sch-row.ok .sch-st { color: var(--ok); }
+.sch-row.err .sch-st, .sch-row.err .sch-msg { color: var(--err); }
+.sc-sched { margin-left: auto; font-size: .85rem; }
+.sch-out { max-height: 70vh; overflow: auto; }
+.sch-out-head { font-weight: 600; margin: 8px 0 4px; }
+.sch-out-head.ok { color: var(--ok); }
+.sch-out-head.err { color: var(--err); }
+.sch-pre { margin: 0; padding: 8px; background: var(--term-bg); color: var(--fg); border-radius: 4px; font-family: var(--mono); font-size: .85rem; white-space: pre-wrap; word-break: break-all; max-height: 50vh; overflow: auto; }
+.sch select.input, .sch input.input { width: auto !important; flex: none; }
+.sch input[type=time] { min-width: 8.5rem; }
+.sch input[type=number] { width: 5.5rem !important; }

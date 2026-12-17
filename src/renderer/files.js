@@ -200,30 +200,32 @@ class Pane {
 
   /* ---------- 즐겨찾기 ---------- */
   bookmarks() {
-    if (!this.isRemote) return JSON.parse(localStorage.getItem('localBookmarks') || '[]');
+    if (!this.isRemote) return Bookmarks.norm(JSON.parse(localStorage.getItem('localBookmarks') || '[]'));
     const p = Profiles.byId(this.tab.profile.id) || this.tab.profile;
-    return Array.isArray(p.bookmarks) ? p.bookmarks : [];
+    return Bookmarks.norm(p.bookmarks);
   }
 
   async setBookmarks(list) {
+    list = Bookmarks.clean(list);
     if (!this.isRemote) return localStorage.setItem('localBookmarks', JSON.stringify(list));
     const p = Profiles.byId(this.tab.profile.id) || this.tab.profile;
     p.bookmarks = list;
+    this.tab.profile.bookmarks = list;
     if (!p.temp) { await api.call('profiles:save', { id: p.id, bookmarks: list }); await Profiles.reload(); }
   }
 
   bookmarkMenu(e) {
     const bm = this.bookmarks();
-    const has = bm.includes(this.cwd);
+    const has = bm.some((b) => b.path === this.cwd);
     const recent = [...new Set([...this.history].reverse())].filter((x) => x !== this.cwd).slice(0, 10);
     const r = e.target.getBoundingClientRect();
     showMenu(r.left, r.bottom + 2, [
-      this.cwd && this.cwd !== '::drives' && {
-        label: has ? '☆ 현재 폴더를 즐겨찾기에서 제거' : '★ 현재 폴더를 즐겨찾기에 추가',
-        action: () => this.setBookmarks(has ? bm.filter((x) => x !== this.cwd) : [...bm, this.cwd]),
-      },
+      this.cwd && this.cwd !== '::drives' && (has
+        ? { label: '☆ 현재 폴더를 즐겨찾기에서 제거', action: () => this.setBookmarks(bm.filter((b) => b.path !== this.cwd)) }
+        : { label: '★ 현재 폴더를 즐겨찾기에 추가…', action: () => Bookmarks.add(this) }),
+      { label: '즐겨찾기 관리…', action: () => Bookmarks.manage(this) },
       { label: '즐겨찾기', header: true },
-      ...(bm.length ? bm.map((x) => ({ label: '★ ' + x, action: () => this.go(x) })) : [{ label: '(없음)', disabled: true, action: () => {} }]),
+      ...(bm.length ? bm.map((b) => ({ label: '★ ' + Bookmarks.label(b), action: () => Bookmarks.go(this, b) })) : [{ label: '(없음)', disabled: true, action: () => {} }]),
       recent.length && '-',
       recent.length && { label: '최근 폴더', header: true },
       ...recent.map((x) => ({ label: '↺ ' + x, action: () => this.go(x) })),
@@ -395,7 +397,7 @@ class Pane {
       '-',
       { label: '🔍 빠른 찾기', key: 'Ctrl+P', action: () => QuickOpen.open(this) },
       this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: 'Ctrl+Shift+F', action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
-      { label: '★ 즐겨찾기에 현재 폴더 추가', action: () => { const b = this.bookmarks(); if (!b.includes(this.cwd)) this.setBookmarks([...b, this.cwd]); } },
+      { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
       '-',
       { label: '새 폴더', key: 'F7', action: () => this.mkdir() },
       one && { label: '이름 바꾸기', key: 'F2', action: () => this.rename() },
@@ -589,7 +591,7 @@ class Pane {
 }
 
 class FilesTab {
-  constructor(profile, { remoteDir } = {}) {
+  constructor(profile, { remoteDir, localDir } = {}) {
     this.kind = 'files';
     this.uid = 'ft' + (++tabUidSeq);
     this.profile = profile;
@@ -599,6 +601,7 @@ class FilesTab {
     this.fsId = null;
     this.state = 'connecting';
     this.initialRemote = remoteDir;
+    this.initialLocal = localDir;
     this.isSSH = Profiles.isSSH(profile);
     this.build();
     this.initConv();
@@ -796,7 +799,7 @@ class FilesTab {
     this.profile = p;
     // 로컬 패널 먼저
     if (!this.local.cwd) {
-      let ld = p.localDir;
+      let ld = this.initialLocal || p.localDir;
       if (!ld || !(await api.call('local:exists', ld))) ld = await api.call('local:home');
       this.local.go(ld);
     }

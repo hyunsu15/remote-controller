@@ -165,6 +165,84 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
     assert.ok(fs.readFileSync(path.join(dst, 'it3', 'big.bin')).equals(bigBuf));
   });
 
+  console.log('\n[예약 실행]');
+  const { Scheduler, nextRun } = require('../src/main/scheduler');
+  await t('다음 실행 시각 계산 (매일/요일/n분마다/한 번)', async () => {
+    const base = new Date(2026, 11, 17, 10, 30).getTime(); // 2026-12-17 목요일 10:30
+    assert.strictEqual(nextRun({ enabled: true, type: 'daily', time: '09:00' }, base), new Date(2026, 11, 18, 9, 0).getTime());
+    assert.strictEqual(nextRun({ enabled: true, type: 'daily', time: '11:00' }, base), new Date(2026, 11, 17, 11, 0).getTime());
+    assert.strictEqual(nextRun({ enabled: true, type: 'weekly', time: '09:00', days: [1] }, base), new Date(2026, 11, 21, 9, 0).getTime()); // 다음 월요일
+    assert.strictEqual(nextRun({ enabled: true, type: 'interval', every: 30, since: base - 45 * 60000 }, base), base + 15 * 60000);
+    assert.strictEqual(nextRun({ enabled: true, type: 'once', at: '2026-12-17T12:00' }, base), new Date(2026, 11, 17, 12, 0).getTime());
+    assert.strictEqual(nextRun({ enabled: true, type: 'once', at: '2026-12-17T12:00', lastRun: base + 999999999 }, base), null);
+    assert.strictEqual(nextRun({ enabled: false, type: 'daily', time: '09:00' }, base), null);
+    assert.strictEqual(nextRun({ enabled: true, type: 'weekly', time: '09:00', days: [] }, base), null);
+  });
+  const mkSched = (items, profiles) => {
+    const scriptStore = { items, list() { return this.items; }, persist() {} };
+    const store = { getFull: (id) => { const p = profiles[id]; if (!p) throw new Error('없음'); return { ...p, candidates: [{ key: 'profile', password: PASS }] }; } };
+    const sent = [];
+    const notes = [];
+    const sc = new Scheduler({ scriptStore, store, send: (ch, x) => sent.push([ch, x]), notify: (a, b) => notes.push(a + ' ' + b), sshCtx: () => ({ ...ctx }), logFile: path.join(TMP, 'slog-' + Math.random() + '.json') });
+    return { sc, sent, notes };
+  };
+  await t('원격 스크립트를 백그라운드로 실행하고 출력/결과 기록 (서버 2곳)', async () => {
+    const items = [{ id: 's1', name: '점검', kind: 'remote', content: 'uptime\nwhoami', useDefault: true, responders: [], targets: ['a', 'b'], schedule: { enabled: true, type: 'daily', time: '03:00', notify: 'always' } }];
+    const { sc, notes } = mkSched(items, { a: P(2222, 'ssh', 'utf8'), b: P(2223, 'ssh', 'euc-kr') });
+    const e = await sc.run(items[0], 'manual');
+    assert.strictEqual(e.status, 'ok', JSON.stringify(e.runs.map((r) => r.message)));
+    assert.strictEqual(e.runs.length, 2);
+    assert.ok(e.runs[0].output.includes('입력한 명령: uptime'), e.runs[0].output);
+    assert.ok(e.runs[1].output.includes('한글 출력 테스트'), e.runs[1].output); // EUC-KR 서버 출력도 한글로
+    assert.strictEqual(sc.history('s1').length, 1);
+    assert.ok(notes[0].includes('점검'));
+  });
+  await t('예약 시각이 되면 실행, 한 번짜리는 실행 후 꺼짐', async () => {
+    const items = [{ id: 's2', name: '한번', kind: 'remote', content: 'whoami', useDefault: true, responders: [], targets: ['a'], schedule: { enabled: true, type: 'once', at: new Date(Date.now() - 60000).toISOString().slice(0, 16) } }];
+    const { sc, sent } = mkSched(items, { a: P(2222, 'ssh', 'utf8') });
+    sc.refresh();
+    const due = sc.next.get('s2');
+    assert.ok(due, 'next');
+    sc.tick(due + 1000);
+    for (let i = 0; i < 100 && !sent.some(([ch]) => ch === 'schedule:ran'); i++) await new Promise((r) => setTimeout(r, 100));
+    const ran = sent.find(([ch]) => ch === 'schedule:ran');
+    assert.ok(ran && ran[1].status === 'ok', JSON.stringify(ran));
+    assert.strictEqual(items[0].schedule.enabled, false);
+    assert.ok(!sc.next.has('s2'));
+  });
+  await t('1시간 넘게 놓친 예약은 건너뜀', async () => {
+    const items = [{ id: 's3', name: '놓침', kind: 'remote', content: 'x', targets: ['a'], schedule: { enabled: true, type: 'daily', time: '00:00' } }];
+    const { sc, sent } = mkSched(items, {});
+    sc.next.set('s3', Date.now() - 2 * 3600000);
+    sc.tick();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(!sent.some(([ch]) => ch === 'schedule:started'));
+    assert.ok(items[0].schedule.lastSkipped);
+    assert.ok(sc.next.get('s3') > Date.now(), '다음 날로');
+  });
+  await t('로컬 스크립트 백그라운드 실행 + 실패/시간 초과 기록', async () => {
+    const items = [
+      { id: 'l1', name: '로컬', kind: 'local', interp: 'cmd', content: '@echo off\necho 예약 한글 출력', useDefault: false, schedule: { timeoutMin: 1 } },
+      { id: 'l2', name: '실패', kind: 'local', interp: 'cmd', content: '@echo off\nexit /b 3', useDefault: false },
+    ];
+    const { sc } = mkSched(items, {});
+    const e1 = await sc.run(items[0]);
+    assert.strictEqual(e1.status, 'ok', e1.runs[0].message);
+    assert.ok(e1.runs[0].output.includes('예약 한글 출력'), e1.runs[0].output);
+    const e2 = await sc.run(items[1]);
+    assert.strictEqual(e2.status, 'error');
+    assert.strictEqual(e2.runs[0].code, 3);
+  });
+  await t('처음 보는 호스트 키는 예약 실행에서 거부 (대화상자로 멈추지 않음)', async () => {
+    const items = [{ id: 's4', name: '새서버', kind: 'remote', content: 'whoami', targets: ['a'] }];
+    const fresh = { knownHosts: new KnownHosts(path.join(TMP, 'kh-empty.json')), askHostKey: async () => { throw new Error('대화상자가 뜨면 안 됨'); } };
+    const scriptStore = { items, list() { return this.items; }, persist() {} };
+    const s = new Scheduler({ scriptStore, store: { getFull: () => ({ ...P(2222, 'ssh', 'utf8') }) }, sshCtx: () => ({ ...fresh }), logFile: path.join(TMP, 'slog-x.json') });
+    const e = await s.run(items[0], 'schedule');
+    assert.strictEqual(e.status, 'error');
+    assert.ok(/호스트 키|host key/i.test(e.runs[0].message), e.runs[0].message);
+  });
+
   su.close(); sk.close(); fk.close();
   for (const r of [ROOT_U, ROOT_K, FTP_K]) fs.rmSync(path.join(r, 'it3'), { recursive: true, force: true });
   fs.rmSync(TMP, { recursive: true, force: true });

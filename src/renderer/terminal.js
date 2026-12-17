@@ -57,6 +57,8 @@ class TerminalTab {
         el('button.btn.small', { title: '글자 크게 (Ctrl+=)', onclick: () => this.zoom(1) }, 'A+'),
         E ? null : el('button.btn.small', { title: '같은 서버의 파일 관리자 열기', onclick: () => App.openFiles(this.profile) }, '🗂 파일'),
         E ? null : el('button.btn.small', { title: '같은 서버로 새 터미널', onclick: () => App.openTerminal(this.profile) }, '＋ 복제'),
+        E ? null : el('button.btn.small', { title: '같은 서버 터미널을 오른쪽에 나란히 (Ctrl+Shift+\\)', onclick: () => App.splitNew(this) }, '⫿ 분할'),
+        E ? null : (this.bcBtn = el('button.btn.small', { title: '여러 터미널에 같은 입력 보내기', onclick: (e) => { const r = e.target.getBoundingClientRect(); App.broadcastMenu(this, r.left, r.bottom + 2); } }, '📡 동시 입력')),
         el('button.btn.small', { title: '재연결', onclick: () => this.reconnect() }, E ? '⟳' : '⟳ 재연결'),
         ...(E && this.opts.tailTools ? this.opts.tailTools : [])),
       this.box = el('div.term-box'));
@@ -74,6 +76,10 @@ class TerminalTab {
     this.term.loadAddon(this.fit);
     this.term.onData((d) => {
       if (this.state === 'closed') { if (d === '\r') this.reconnect(); return; }
+      if (!this.embedded && App.broadcast.has(this)) {
+        for (const t of App.broadcast) if (t.termId && t.state === 'open') api.termWrite(t.termId, d);
+        return;
+      }
       if (this.termId) api.termWrite(this.termId, d);
     });
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
@@ -276,6 +282,11 @@ class TerminalTab {
     if (this.termId) { TermRegistry.delete(this.termId); await api.call('term:close', this.termId).catch(() => {}); }
     this.term.dispose();
     return true;
+  }
+
+  setBroadcast(on, n) {
+    this.el.classList.toggle('broadcasting', !!on);
+    if (this.bcBtn) { this.bcBtn.classList.toggle('on', !!on); this.bcBtn.textContent = on ? `📡 동시 입력 ${n}개` : '📡 동시 입력'; }
   }
 
   /** 일괄 명령/스니펫 등에서 입력 전송 */

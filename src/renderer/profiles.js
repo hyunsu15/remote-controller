@@ -81,6 +81,11 @@ const Profiles = {
       this.isSSH(p) && { label: '⌨  터미널 열기', action: () => App.openTerminal(p) },
       { label: '🗂  파일 관리자 열기', action: () => App.openFiles(p) },
       this.isSSH(p) && { label: '⧉  터미널 + 파일 관리자', action: () => { App.openTerminal(p); App.openFiles(p); } },
+      ...(Bookmarks.norm(p.bookmarks).length ? [
+        '-',
+        { label: '📁 즐겨찾기 폴더로 열기', header: true },
+        ...Bookmarks.norm(p.bookmarks).slice(0, 15).map((b) => ({ label: '★ ' + Bookmarks.label(b), action: () => App.openFiles(p, { remoteDir: b.path, localDir: b.local }) })),
+      ] : []),
       '-',
       { label: '편집', key: 'F2', action: () => this.edit(p) },
       { label: '복제', action: () => this.duplicate(p) },
@@ -286,6 +291,7 @@ const Profiles = {
     const scRow = row('접속 후 명령', f.startupCmd); sshOnly.push(scRow);
     const insRow = row('', el('label.check', f.ftpsInsecure, ' 서버 인증서 검증 안 함 (자체 서명 인증서)')); ftpsOnly.push(insRow);
 
+    const bmEd = Bookmarks.editor(p.bookmarks, { remote: true });
     const body = el('div.form', groupList,
       row('빠른 입력', f.addr),
       row('이름', f.name),
@@ -301,6 +307,7 @@ const Profiles = {
       keyRow, ppRow,
       row('인코딩', f.encoding, '서버의 한글 인코딩. 글자가 깨지면 EUC-KR 또는 CP949 로 바꿔보세요. (탭에서도 즉시 변경 가능)'),
       row('원격 시작 폴더', f.remoteDir),
+      row('즐겨찾기 폴더', bmEd.el, '파일 관리자 ★ 메뉴와 프로파일 우클릭 메뉴에 나옵니다. 로컬 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 프로파일을 내보내면 함께 들어갑니다.'),
       row('파일 내용 변환', el('div',
         el('label.check', { style: { marginTop: '5px' } }, f.convEnabled, ' 다운로드/업로드/편집 시 텍스트 파일 내용의 인코딩 변환'),
         el('div.inline', { style: { marginTop: '6px' } }, el('span.muted', '서버'), f.convRemote, el('span', '⇄'), el('span.muted', '이 PC'), f.convLocal),
@@ -361,6 +368,7 @@ const Profiles = {
         convRemote: f.convRemote.value,
         convLocal: f.convLocal.value,
         convExts: f.convExts.value.trim(),
+        bookmarks: bmEd.get(),
       };
       if (!f.pwMulti.checked) {
         if (f.clearPw.checked && !f.password.value) out.password = '';

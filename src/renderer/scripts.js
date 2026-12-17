@@ -140,7 +140,8 @@ class ScriptsTab {
             { label: '삭제', danger: true, action: () => this.remove(sc) },
           ]);
         },
-      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span.sc-name', sc.name)));
+      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span.sc-name', sc.name),
+      sc.schedule && sc.schedule.enabled ? el('span.sc-sched', { title: Schedule.describe(sc.schedule) + (Schedule.next[sc.id] ? '\n다음 실행: ' + fmtDate(Schedule.next[sc.id]) : '') }, '⏰') : null));
     }
   }
 
@@ -337,6 +338,8 @@ class ScriptsTab {
         row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
         row('', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP))));
     }
+    const sched = Schedule.editor(sc, () => this.save(true));
+    parts.push(row('⏰ 예약 실행', sched.el));
     parts.push(el('div.inline', { style: { marginTop: '10px' } },
       el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행'),
       el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),
@@ -346,7 +349,7 @@ class ScriptsTab {
 
     this.collect = () => {
       const o = { ...sc, name: f.name.value.trim() || '이름 없음', content: f.content.value, useDefault: f.useDefault.checked,
-        responders: rules.filter((r) => r.pattern) };
+        responders: rules.filter((r) => r.pattern), schedule: sched.get() };
       if (sc.kind === 'local') Object.assign(o, { interp: f.interp.value, filePath: f.filePath.value.trim(), args: f.args.value, cwd: f.cwd.value.trim(), outEnc: f.outEnc.value, target: f.target.value, vaultEnv: f.vaultEnv.checked });
       else o.targets = [...targets];
       return o;
@@ -438,3 +441,125 @@ class ScriptsTab {
 api.on('local:data', (id, t) => { const tab = LocalRuns.get(id); if (tab) tab.onLocalData(t); });
 api.on('local:info', (id, m) => { const tab = LocalRuns.get(id); if (tab) tab.onLocalInfo(m); });
 api.on('local:exit', (id, c) => { const tab = LocalRuns.get(id); if (tab) { LocalRuns.delete(id); tab.onLocalExit(c); } });
+
+
+/* ---------- 예약 실행 ---------- */
+const Schedule = {
+  next: {}, // scriptId → 다음 실행 시각
+  DAYS: ['일', '월', '화', '수', '목', '금', '토'],
+
+  describe(s) {
+    if (!s || !s.enabled) return '예약 안 함';
+    if (s.type === 'interval') return `${s.every || 60}분마다`;
+    if (s.type === 'once') return `한 번: ${(s.at || '').replace('T', ' ')}`;
+    if (s.type === 'weekly') return `매주 ${(s.days || []).map((d) => this.DAYS[d]).join('·')} ${s.time || ''}`;
+    return `매일 ${s.time || ''}`;
+  },
+
+  /** 스크립트 편집기 안의 예약 설정 + 실행 기록 */
+  editor(sc, saveFn) {
+    const s = { enabled: false, type: 'daily', time: '09:00', days: [1, 2, 3, 4, 5], every: 60, at: '', timeoutMin: 10, notify: 'always', ...(sc.schedule || {}) };
+    const on = el('input', { type: 'checkbox', checked: !!s.enabled });
+    const type = el('select.input', { style: { width: 'auto' } }, [['daily', '매일'], ['weekly', '요일 지정'], ['interval', 'n분마다'], ['once', '한 번만']].map(([v, l]) => el('option', { value: v }, l)));
+    type.value = s.type;
+    const time = el('input.input', { type: 'time', value: s.time || '09:00', style: { width: '7.5rem' } });
+    const every = el('input.input', { type: 'number', min: 1, value: s.every || 60, style: { width: '6rem' } });
+    const at = el('input.input', { type: 'datetime-local', value: s.at || '', style: { width: '14rem' } });
+    const days = new Set(s.days || []);
+    const dayBox = el('span.inline.sch-days', this.DAYS.map((d, i) => {
+      const cb = el('input', { type: 'checkbox', checked: days.has(i) });
+      cb.addEventListener('change', () => { cb.checked ? days.add(i) : days.delete(i); });
+      return el('label', cb, d);
+    }));
+    const timeout = el('input.input', { type: 'number', min: 1, value: s.timeoutMin || 10, style: { width: '5rem' } });
+    const notify = el('select.input', { style: { width: 'auto' } }, [['always', '항상 알림'], ['error', '실패할 때만 알림'], ['never', '알림 안 함']].map(([v, l]) => el('option', { value: v }, l)));
+    notify.value = s.notify || 'always';
+    const nextEl = el('span.muted.small');
+    const timeWrap = el('span.inline', el('span.muted', '시각'), time);
+    const everyWrap = el('span.inline', every, el('span.muted', '분마다'));
+    const atWrap = el('span.inline', at);
+    const sync = () => {
+      const t = type.value;
+      timeWrap.style.display = t === 'daily' || t === 'weekly' ? '' : 'none';
+      dayBox.style.display = t === 'weekly' ? '' : 'none';
+      everyWrap.style.display = t === 'interval' ? '' : 'none';
+      atWrap.style.display = t === 'once' ? '' : 'none';
+      const n = this.next[sc.id];
+      nextEl.textContent = !sc.id ? '저장하면 예약됩니다.' : !(sc.schedule && sc.schedule.enabled) ? (on.checked ? '저장하면 예약됩니다.' : '') : n ? `다음 실행: ${fmtDate(n)}` : '다음 실행 시각 없음';
+    };
+    for (const x of [type, on]) x.addEventListener('change', sync);
+    sync();
+
+    const hist = el('div.sch-hist');
+    let histSeq = 0;
+    const drawHist = async () => {
+      const my = ++histSeq;
+      if (!sc.id) return;
+      const list = await api.call('schedule:history', sc.id, 20);
+      if (my !== histSeq) return; // 더 나중에 시작한 갱신이 있음
+      hist.innerHTML = '';
+      if (!list.length) { hist.append(el('div.muted.small', '실행 기록이 없습니다.')); return; }
+      for (const e of list) {
+        const bad = e.runs.filter((r) => r.status !== 'ok');
+        hist.append(el('div.sch-row' + (e.status === 'ok' ? '.ok' : '.err'),
+          el('span.sch-st', e.status === 'ok' ? '✔' : '✘'),
+          el('span', fmtDate(e.startedAt)),
+          el('span.muted.small', e.trigger === 'schedule' ? '예약' : '수동'),
+          el('span.sch-msg', e.status === 'ok' ? `완료 · ${e.runs.length}곳 · ${Math.round((e.endedAt - e.startedAt) / 1000)}초` : bad.map((r) => `${r.target}: ${r.message}`).join(' / ')),
+          el('button.btn.small', { type: 'button', onclick: () => this.showOutput(e) }, '출력 보기')));
+      }
+    };
+    drawHist();
+    const runNow = el('button.btn.small', { type: 'button', title: '예약 실행과 똑같이 (터미널 탭 없이 백그라운드로) 지금 한 번 실행해 봅니다' }, '⏵ 지금 백그라운드로 실행');
+    runNow.addEventListener('click', async () => {
+      const saved = await saveFn();
+      if (!saved || !saved.id) return;
+      runNow.disabled = true; runNow.textContent = '실행 중…';
+      try {
+        const e = await api.call('schedule:runNow', saved.id);
+        toast(e.status === 'ok' ? `✔ ${saved.name} 완료` : `✘ ${saved.name} 실패`, e.status === 'ok' ? 'ok' : 'error', 3000);
+      } catch (err) { toast('실행 실패: ' + err.message, 'error'); }
+      runNow.disabled = false; runNow.textContent = '⏵ 지금 백그라운드로 실행';
+      drawHist();
+    });
+
+    const box = el('div.sch',
+      el('div.inline', el('label.check', on, ' 예약 사용'), type, timeWrap, everyWrap, atWrap, nextEl),
+      el('div', dayBox),
+      el('div.inline', { style: { marginTop: '4px' } }, el('span.muted', '제한 시간'), timeout, el('span.muted', '분'), notify, el('span.spacer'), runNow),
+      el('div.hint', sc.kind === 'local'
+        ? '정한 시각에 이 PC에서 실행합니다. 프로그램이 켜져 있을 때만 실행되고, 1시간 넘게 놓친 예약은 건너뜁니다.'
+        : '정한 시각에 대상 서버마다 터미널 탭 없이 백그라운드로 접속해서 실행하고, 출력과 결과를 아래 기록에 남깁니다. 프로그램이 켜져 있을 때만 실행되고, 1시간 넘게 놓친 예약은 건너뜁니다. 처음 접속하는 서버는 호스트 키를 한 번 직접 신뢰해 두어야 합니다.'),
+      el('div.field-label', { style: { marginTop: '6px' } }, '실행 기록'),
+      hist);
+    this.refreshHist = (id) => { if (id === sc.id) drawHist(); };
+    return {
+      el: box,
+      get: () => ({
+        enabled: on.checked, type: type.value, time: time.value, days: [...days].sort(), every: Math.max(1, parseInt(every.value, 10) || 60),
+        at: at.value, timeoutMin: Math.max(1, parseFloat(timeout.value) || 10), notify: notify.value,
+      }),
+    };
+  },
+
+  async showOutput(e) {
+    const body = el('div.sch-out');
+    for (const r of e.runs) {
+      body.append(el('div.sch-out-head' + (r.status === 'ok' ? '.ok' : '.err'), `${r.status === 'ok' ? '✔' : '✘'} ${r.target} — ${r.message}`));
+      body.append(el('pre.sch-pre', r.output || '(출력 없음)'));
+    }
+    await modal({ title: `${e.name} — ${fmtDate(e.startedAt)} (${e.trigger === 'schedule' ? '예약' : '수동'})`, width: Math.min(1000, window.innerWidth - 80), body, buttons: [{ label: '닫기', value: null, primary: true }] });
+  },
+};
+
+api.on('schedule:next', (m) => {
+  Schedule.next = m || {};
+  const st = App.tabs.find((t) => t.kind === 'scripts');
+  if (st) st.renderList();
+});
+api.on('schedule:started', ({ name, trigger }) => { if (trigger === 'schedule') toast(`⏰ 예약 실행 시작: ${name}`, 'info', 2500); });
+api.on('schedule:ran', (e) => {
+  if (e.trigger === 'schedule') toast(`${e.status === 'ok' ? '✔' : '✘'} 예약 실행 ${e.status === 'ok' ? '완료' : '실패'}: ${e.name}`, e.status === 'ok' ? 'ok' : 'error', 5000);
+  if (Schedule.refreshHist) Schedule.refreshHist(e.scriptId);
+});
+api.call('schedule:next').then((m) => { Schedule.next = m || {}; }).catch(() => {});
