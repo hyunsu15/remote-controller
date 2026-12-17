@@ -1,0 +1,402 @@
+'use strict';
+/* 프로파일 목록(사이드바) + 편집 대화상자 + 가져오기/내보내기 */
+
+const Profiles = {
+  collapsed: new Set(JSON.parse(localStorage.getItem('collapsedGroups') || '[]')),
+
+  async reload() {
+    State.profiles = await api.call('profiles:list');
+    this.render();
+  },
+
+  temps: new Map(), // 빠른 연결 임시 프로파일
+
+  byId(id) { return State.profiles.find((p) => p.id === id) || this.temps.get(id); },
+
+  usesVault(p) { return p.pwMode === 'vault' && Vault.items.length > 0; },
+
+  isSSH(p) { return !p.protocol || p.protocol === 'ssh'; },
+
+  protoLabel(p) { return { ssh: 'SSH', ftp: 'FTP', ftps: 'FTPS' }[p.protocol || 'ssh']; },
+
+  render() {
+    const q = $('#profileSearch').value.trim().toLowerCase();
+    const list = $('#profileList');
+    list.innerHTML = '';
+    const items = State.profiles.filter((p) => !q ||
+      [p.name, p.host, p.group, p.username].some((s) => (s || '').toLowerCase().includes(q)));
+    const groups = new Map();
+    for (const p of items) {
+      const g = p.group || '';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(p);
+    }
+    const names = [...groups.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'ko')));
+    for (const g of names) {
+      const collapsed = this.collapsed.has(g) && !q;
+      if (g || names.length > 1) {
+        list.append(el('div.group-head', {
+          onclick: () => {
+            if (this.collapsed.has(g)) this.collapsed.delete(g); else this.collapsed.add(g);
+            localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
+            this.render();
+          },
+        }, el('span.caret', collapsed ? '▸' : '▾'), g || '(그룹 없음)', el('span.count', String(groups.get(g).length))));
+      }
+      if (collapsed) continue;
+      for (const p of groups.get(g)) list.append(this.renderItem(p));
+    }
+    if (!State.profiles.length) {
+      list.append(el('div.empty', '프로파일이 없습니다.', el('br'), '＋ 버튼으로 추가하세요.'));
+    }
+    $('#welcome') && ($('#btnWelcomeAdd').style.display = State.profiles.length ? 'none' : '');
+  },
+
+  renderItem(p) {
+    const item = el('div.profile', {
+      dataset: { id: p.id }, tabIndex: 0,
+      ondblclick: () => this.connectDefault(p),
+      onkeydown: (e) => { if (e.key === 'Enter') this.connectDefault(p); if (e.key === 'Delete') this.remove(p); if (e.key === 'F2') this.edit(p); },
+      oncontextmenu: (e) => { e.preventDefault(); this.menu(p, e.clientX, e.clientY); },
+    },
+    el('span.dot', { style: { background: p.color || '#5b8def' } }),
+    el('div.pinfo',
+      el('div.pname', p.name || p.host),
+      el('div.psub', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`)),
+    p.pwMode === 'vault' ? el('span.badge.vault', { title: '비밀번호 모음에서 자동 시도' }, '🔑') : null,
+    el('span.badge.' + (p.protocol || 'ssh'), this.protoLabel(p)),
+    el('div.pactions',
+      this.isSSH(p) ? el('button.icon-btn.tiny', { title: '터미널', onclick: (e) => { e.stopPropagation(); App.openTerminal(p); } }, '⌨') : null,
+      el('button.icon-btn.tiny', { title: '파일 관리자', onclick: (e) => { e.stopPropagation(); App.openFiles(p); } }, '🗂')));
+    return item;
+  },
+
+  connectDefault(p) {
+    if (this.isSSH(p)) App.openTerminal(p); else App.openFiles(p);
+  },
+
+  menu(p, x, y) {
+    showMenu(x, y, [
+      this.isSSH(p) && { label: '⌨  터미널 열기', action: () => App.openTerminal(p) },
+      { label: '🗂  파일 관리자 열기', action: () => App.openFiles(p) },
+      this.isSSH(p) && { label: '⧉  터미널 + 파일 관리자', action: () => { App.openTerminal(p); App.openFiles(p); } },
+      '-',
+      { label: '편집', key: 'F2', action: () => this.edit(p) },
+      { label: '복제', action: () => this.duplicate(p) },
+      { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
+    ]);
+  },
+
+  async duplicate(p) {
+    try { await api.call('profiles:duplicate', p.id); await this.reload(); } catch (e) { toast(e.message, 'error'); }
+  },
+
+  async remove(p) {
+    if (!(await confirmBox('프로파일 삭제', `"${p.name || p.host}" 프로파일을 삭제할까요?\n저장된 비밀번호도 함께 삭제됩니다.`, { ok: '삭제', danger: true }))) return;
+    await api.call('profiles:delete', p.id);
+    await this.reload();
+  },
+
+  /** 접속 직전: 비밀번호도 키도 없으면 물어본다. 반환: override 객체 | null(취소) */
+  async credentialsFor(p) {
+    if (p.has_password || p.keyPath || this.usesVault(p)) return {};
+    const pw = el('input.input', { type: 'password' });
+    const save = el('input', { type: 'checkbox' });
+    const v = await modal({
+      title: `${p.name || p.host} 비밀번호`,
+      body: el('div',
+        el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호`), pw,
+        el('label.check', save, ' 이 비밀번호를 프로파일에 저장 (암호화)')),
+      buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }) }],
+    });
+    if (!v) return null;
+    if (v.save) {
+      await api.call('profiles:save', { id: p.id, password: v.password });
+      await this.reload();
+    }
+    return { password: v.password };
+  },
+
+  /**
+   * 인증 실패 후 비밀번호를 직접 입력받아 재시도. 비밀번호 모음/프로파일에 저장할 수 있다.
+   * return override | null
+   */
+  async askAfterAuthFail(p, message) {
+    const pw = el('input.input', { type: 'password', placeholder: '새 비밀번호' });
+    const toVault = el('input', { type: 'checkbox', checked: p.pwMode === 'vault' || Vault.items.length > 0 });
+    const vLabel = el('input.input', { placeholder: '모음에 넣을 이름 (예: 2027년 1월)', value: `비밀번호 ${Vault.items.length + 1}` });
+    const toProfile = el('input', { type: 'checkbox' });
+    const isTemp = !!p.temp;
+    const v = await modal({
+      title: `${p.name || p.host} — 인증 실패`,
+      width: 520,
+      body: el('div',
+        el('div.err', message),
+        el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호를 입력하면 다시 시도합니다.`), pw,
+        el('label.check', toVault, ' 비밀번호 모음에 추가 (다른 프로파일도 자동으로 사용)'), vLabel,
+        !isTemp ? el('label.check', toProfile, ' 이 프로파일의 비밀번호로 저장') : null),
+      buttons: [{ label: '취소', value: null }, { label: '다시 연결', primary: true, value: () => ({ password: pw.value }),
+        validate: () => { if (!pw.value) { toast('비밀번호를 입력하세요.', 'error'); return false; } return true; } }],
+    });
+    if (!v) return null;
+    try {
+      if (toVault.checked) {
+        await Vault.add(v.password, vLabel.value.trim());
+        // 모음 방식이 아니던 프로파일은 모음 방식으로 전환
+        if (!isTemp && p.pwMode !== 'vault') await api.call('profiles:save', { id: p.id, pwMode: 'vault' });
+      }
+      if (toProfile.checked && !isTemp) await api.call('profiles:save', { id: p.id, password: v.password });
+      if (!isTemp) await this.reload();
+    } catch (e) { toast(e.message, 'error'); }
+    return { password: v.password };
+  },
+
+  /* ---------------- 편집 대화상자 ---------------- */
+  async edit(p) {
+    const isNew = !p || !p.id;
+    p = p || {};
+    const f = {};
+    const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
+    await Vault.reload();
+    f.addr = el('input.input.mono', { placeholder: 'user@host:port 한 줄로 입력 → 아래 칸 자동 채움 (ftp://… sftp://… 가능)' });
+    f.name = el('input.input', { value: p.name || '', placeholder: '예) 운영 웹서버 1' });
+    f.group = el('input.input', { value: p.group || '', placeholder: '예) 운영 / 개발', list: 'groupList' });
+    const groupList = el('datalist#groupList', [...new Set(State.profiles.map((x) => x.group).filter(Boolean))].map((g) => el('option', { value: g })));
+    f.protocol = el('select.input',
+      el('option', { value: 'ssh' }, 'SSH (터미널 + SFTP)'),
+      el('option', { value: 'ftp' }, 'FTP'),
+      el('option', { value: 'ftps' }, 'FTPS (FTP over TLS, explicit)'));
+    f.protocol.value = p.protocol || 'ssh';
+    f.host = el('input.input', { value: p.host || '', placeholder: '192.168.0.10 또는 example.com' });
+    f.port = el('input.input.port', { type: 'number', value: p.port || 22, min: 1, max: 65535 });
+    f.username = el('input.input', { value: p.username || '', placeholder: 'root' });
+    f.password = el('input.input', { type: 'password', placeholder: p.has_password ? '●●●● 저장됨 (바꾸려면 입력)' : '비워두면 접속 시 물어봄' });
+    f.clearPw = el('input', { type: 'checkbox' });
+    const showPw = el('button.icon-btn.tiny', { type: 'button', title: '보기', onclick: () => { f.password.type = f.password.type === 'password' ? 'text' : 'password'; } }, '👁');
+    f.keyPath = el('input.input', { value: p.keyPath || '', placeholder: '(선택) C:\\Users\\me\\.ssh\\id_rsa  — OpenSSH/PEM 형식' });
+    const pickKey = el('button.btn.small', { type: 'button', onclick: async () => {
+      const r = await api.call('dialog:openFile', { title: '개인키 선택' });
+      if (r) f.keyPath.value = r;
+    } }, '찾아보기');
+    f.passphrase = el('input.input', { type: 'password', placeholder: p.has_passphrase ? '●●●● 저장됨' : '(키에 암호가 있는 경우)' });
+    f.encoding = el('select.input', State.encodings.map((e) => el('option', { value: e.id }, e.label)));
+    f.encoding.value = p.encoding || 'utf8';
+    f.remoteDir = el('input.input', { value: p.remoteDir || '', placeholder: '(선택) /var/www  — 비우면 홈 폴더' });
+    f.localDir = el('input.input', { value: p.localDir || '', placeholder: '(선택) D:\\work — 비우면 사용자 폴더' });
+    const pickLocal = el('button.btn.small', { type: 'button', onclick: async () => {
+      const r = await api.call('dialog:openDir'); if (r) f.localDir.value = r;
+    } }, '찾아보기');
+    f.startupCmd = el('textarea.input', { rows: 2, placeholder: '(선택) 접속 후 자동 실행할 명령, 줄마다 하나\n예) export LANG=ko_KR.UTF-8' }, p.startupCmd || '');
+    f.ftpsInsecure = el('input', { type: 'checkbox', checked: !!p.ftpsInsecure });
+    // 비밀번호 방식
+    const pwModeName = 'pwm' + Math.random().toString(36).slice(2);
+    f.pwSingle = el('input', { type: 'radio', name: pwModeName, checked: p.pwMode !== 'vault' });
+    f.pwVault = el('input', { type: 'radio', name: pwModeName, checked: p.pwMode === 'vault' });
+    const selVault = new Set(p.vaultIds || []);
+    f.vaultBox = el('div.chip-list');
+    const drawVault = () => {
+      f.vaultBox.innerHTML = '';
+      if (!Vault.items.length) f.vaultBox.append(el('span.muted.small', '모음이 비어 있습니다 → '), el('button.btn.small', { type: 'button', onclick: async () => { await Vault.open(); drawVault(); } }, '모음 관리'));
+      for (const it of Vault.items) {
+        const cb = el('input', { type: 'checkbox', checked: selVault.has(it.id) });
+        cb.addEventListener('change', () => { cb.checked ? selVault.add(it.id) : selVault.delete(it.id); });
+        f.vaultBox.append(el('label', cb, it.label));
+      }
+      if (Vault.items.length) f.vaultBox.append(el('button.btn.small', { type: 'button', onclick: async () => { await Vault.open(); drawVault(); } }, '모음 관리…'));
+    };
+    drawVault();
+    // 내용 인코딩 변환
+    f.convEnabled = el('input', { type: 'checkbox', checked: !!p.convEnabled });
+    const encOpts = () => State.encodings.map((e) => el('option', { value: e.id }, e.label));
+    f.convRemote = el('select.input', { style: { width: 'auto' } }, encOpts());
+    f.convRemote.value = p.convRemote || (p.encoding && p.encoding !== 'utf8' ? p.encoding : 'euc-kr');
+    f.convLocal = el('select.input', { style: { width: 'auto' } }, encOpts());
+    f.convLocal.value = p.convLocal || 'utf8';
+    f.convExts = el('input.input.mono', { value: p.convExts || '', placeholder: '비우면 기본 텍스트 확장자 (txt, log, java, xml, sql, sh, properties …)  /  * = 모든 텍스트 파일' });
+    // 주소 한 줄 입력
+    const fillFromAddr = (str) => {
+      const a = parseAddress(str);
+      if (!a) return false;
+      if (a.protocol) { f.protocol.value = a.protocol; f.protocol.dispatchEvent(new Event('change')); }
+      f.host.value = a.host;
+      if (a.port) f.port.value = a.port;
+      if (a.username) f.username.value = a.username;
+      if (a.password) f.password.value = a.password;
+      if (a.path) f.remoteDir.value = a.path;
+      if (!f.name.value) f.name.value = a.host;
+      return true;
+    };
+    f.addr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (fillFromAddr(f.addr.value)) { f.addr.value = ''; f.password.focus(); } else toast('형식: user@host:port', 'error'); } });
+    f.addr.addEventListener('change', () => { if (fillFromAddr(f.addr.value)) f.addr.value = ''; });
+    // 호스트 칸에 user@host:port 를 붙여넣어도 자동 분리
+    f.host.addEventListener('change', () => { if (/[@:]/.test(f.host.value) && !/^[0-9a-f:]+$/i.test(f.host.value)) fillFromAddr(f.host.value); });
+    f.color = el('input', { type: 'color', value: p.color || '#5b8def' });
+
+    const sshOnly = [], ftpsOnly = [];
+    const vaultRow = row('사용할 모음', el('div', f.vaultBox, el('div.hint', '아무것도 고르지 않으면 모음 전체를 위에서부터 시도합니다. 위 "비밀번호"를 입력하면 그것을 가장 먼저 시도합니다. 성공한 비밀번호는 기억해 다음 접속 때 먼저 씁니다.')));
+    const syncPw = () => {
+      vaultRow.style.display = f.pwVault.checked ? '' : 'none';
+      if (!p.has_password) f.password.placeholder = f.pwVault.checked ? '(선택) 입력하면 모음보다 먼저 시도' : '비워두면 접속 시 물어봄';
+    };
+    f.pwSingle.addEventListener('change', syncPw);
+    f.pwVault.addEventListener('change', syncPw);
+    const keyRow = row('개인키', el('div.inline', f.keyPath, pickKey)); sshOnly.push(keyRow);
+    const ppRow = row('키 암호', f.passphrase); sshOnly.push(ppRow);
+    const scRow = row('접속 후 명령', f.startupCmd); sshOnly.push(scRow);
+    const insRow = row('', el('label.check', f.ftpsInsecure, ' 서버 인증서 검증 안 함 (자체 서명 인증서)')); ftpsOnly.push(insRow);
+
+    const body = el('div.form', groupList,
+      row('빠른 입력', f.addr),
+      row('이름', f.name),
+      row('그룹', el('div.inline', f.group, el('span.muted', '색상'), f.color)),
+      row('프로토콜', f.protocol),
+      row('호스트', el('div.inline', f.host, el('span.muted', '포트'), f.port)),
+      row('사용자', f.username),
+      row('비밀번호 방식', el('div.radio-row',
+        el('label', f.pwSingle, '이 프로파일 비밀번호'),
+        el('label', f.pwVault, '🔑 비밀번호 모음에서 자동 시도'))),
+      row('비밀번호', el('div.inline', f.password, showPw),
+        p.has_password ? el('label.check', f.clearPw, ' 저장된 비밀번호 삭제') : null),
+      vaultRow,
+      keyRow, ppRow,
+      row('인코딩', f.encoding, '서버의 한글 인코딩. 글자가 깨지면 EUC-KR 또는 CP949 로 바꿔보세요. (탭에서도 즉시 변경 가능)'),
+      row('원격 시작 폴더', f.remoteDir),
+      row('파일 내용 변환', el('div',
+        el('label.check', { style: { marginTop: '5px' } }, f.convEnabled, ' 다운로드/업로드/편집 시 텍스트 파일 내용의 인코딩 변환'),
+        el('div.inline', { style: { marginTop: '6px' } }, el('span.muted', '서버'), f.convRemote, el('span', '⇄'), el('span.muted', '이 PC'), f.convLocal),
+        el('div', { style: { marginTop: '6px' } }, f.convExts)),
+        '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. 파일 관리자 툴바에서도 켜고 끌 수 있습니다.'),
+      row('로컬 시작 폴더', el('div.inline', f.localDir, pickLocal)),
+      scRow, insRow,
+      State.info && !State.info.encryptAvailable ? el('div.warn', '⚠ 이 시스템에서 OS 암호화를 사용할 수 없어 비밀번호가 난독화만 된 상태로 저장됩니다.') : null);
+
+    let lastProto = f.protocol.value;
+    const syncProto = () => {
+      const v = f.protocol.value;
+      sshOnly.forEach((r) => (r.style.display = v === 'ssh' ? '' : 'none'));
+      ftpsOnly.forEach((r) => (r.style.display = v === 'ftps' ? '' : 'none'));
+      const defPort = (x) => (x === 'ssh' ? 22 : 21);
+      if (String(f.port.value) === String(defPort(lastProto)) || !f.port.value) f.port.value = defPort(v);
+      lastProto = v;
+    };
+    f.protocol.addEventListener('change', syncProto);
+    syncProto();
+    syncPw();
+
+    const result = await modal({
+      title: isNew ? '새 프로파일' : '프로파일 편집',
+      width: 620,
+      body,
+      buttons: [
+        { label: '취소', value: null },
+        !isNew && { label: '다른 이름으로 저장', value: () => collect(true) },
+        { label: '저장', primary: true, value: () => collect(false), validate: () => {
+          if (!f.host.value.trim()) { toast('호스트를 입력하세요.', 'error'); f.host.focus(); return false; }
+          return true;
+        } },
+      ].filter(Boolean),
+    });
+    function collect(asNew) {
+      const out = {
+        id: asNew ? undefined : p.id,
+        name: f.name.value.trim() || f.host.value.trim(),
+        group: f.group.value.trim(),
+        protocol: f.protocol.value,
+        host: f.host.value.trim(),
+        port: parseInt(f.port.value, 10),
+        username: f.username.value.trim(),
+        keyPath: f.keyPath.value.trim(),
+        encoding: f.encoding.value,
+        remoteDir: f.remoteDir.value.trim(),
+        localDir: f.localDir.value.trim(),
+        startupCmd: f.startupCmd.value,
+        ftpsInsecure: f.ftpsInsecure.checked,
+        color: f.color.value,
+        pwMode: f.pwVault.checked ? 'vault' : 'single',
+        vaultIds: [...selVault].filter((id) => Vault.items.some((v) => v.id === id)),
+        convEnabled: f.convEnabled.checked,
+        convRemote: f.convRemote.value,
+        convLocal: f.convLocal.value,
+        convExts: f.convExts.value.trim(),
+      };
+      if (f.password.value) out.password = f.password.value;
+      else if (f.clearPw.checked) out.password = '';
+      if (f.passphrase.value) out.passphrase = f.passphrase.value;
+      if (asNew && !f.password.value && p.has_password) out._copyFrom = p.id;
+      return out;
+    }
+    if (!result) return null;
+    try {
+      let saved;
+      if (result._copyFrom) {
+        // 다른 이름으로 저장 + 비밀번호 유지: 복제 후 수정
+        const dup = await api.call('profiles:duplicate', result._copyFrom);
+        delete result._copyFrom;
+        saved = await api.call('profiles:save', { ...result, id: dup.id });
+      } else {
+        saved = await api.call('profiles:save', result);
+      }
+      await this.reload();
+      toast('저장했습니다.', 'ok', 1500);
+      return saved;
+    } catch (e) {
+      toast('저장 실패: ' + e.message, 'error');
+      return null;
+    }
+  },
+
+  /* ---------------- 가져오기/내보내기 ---------------- */
+  async exportAll() {
+    const inc = el('input', { type: 'checkbox' });
+    const pass = el('input.input', { type: 'password', placeholder: '내보내기 파일 암호', disabled: true });
+    const pass2 = el('input.input', { type: 'password', placeholder: '암호 확인', disabled: true });
+    inc.addEventListener('change', () => { pass.disabled = pass2.disabled = !inc.checked; });
+    const r = await modal({
+      title: '프로파일 내보내기',
+      body: el('div',
+        el('div.hint', '다른 PC로 옮기거나 백업할 수 있습니다. 저장된 비밀번호는 이 PC의 Windows 계정에 묶여 있으므로, 함께 옮기려면 별도 암호로 다시 암호화합니다.'),
+        el('label.check', inc, ' 비밀번호 포함 (AES-256 암호화)'), pass, pass2),
+      buttons: [{ label: '취소', value: null }, { label: '파일로 저장…', primary: true, value: () => ({ inc: inc.checked, pass: pass.value }),
+        validate: () => {
+          if (inc.checked && (!pass.value || pass.value !== pass2.value)) { toast('암호가 비어 있거나 일치하지 않습니다.', 'error'); return false; }
+          return true;
+        } }],
+    });
+    if (!r) return;
+    try {
+      const res = await api.call('profiles:export', r.inc, r.pass);
+      if (res) toast(`${res.count}개 프로파일을 내보냈습니다.`, 'ok');
+    } catch (e) { toast(e.message, 'error'); }
+  },
+
+  async importFile() {
+    try {
+      const pick = await api.call('profiles:pickImport');
+      if (!pick) return;
+      let pass = '';
+      if (pick.encrypted) {
+        pass = await promptText('프로파일 가져오기', '이 파일은 암호로 보호되어 있습니다. 내보낼 때 지정한 암호를 입력하세요.', '', { password: true });
+        if (pass == null) return;
+      }
+      const n = await api.call('profiles:import', pick.file, pass);
+      await this.reload();
+      toast(`${n}개 프로파일을 가져왔습니다.`, 'ok');
+    } catch (e) { toast('가져오기 실패: ' + e.message, 'error'); }
+  },
+
+  async knownHosts() {
+    const map = await api.call('knownhosts:list');
+    const body = el('div.kh-list');
+    const draw = (m) => {
+      body.innerHTML = '';
+      const keys = Object.keys(m);
+      if (!keys.length) body.append(el('div.muted', '저장된 호스트 키가 없습니다.'));
+      for (const k of keys) {
+        body.append(el('div.kh-row', el('div', el('b', k), el('div.mono.small', m[k])),
+          el('button.btn.small.danger', { onclick: async () => { await api.call('knownhosts:remove', k); delete m[k]; draw(m); } }, '삭제')));
+      }
+    };
+    draw(map);
+    await modal({ title: '신뢰하는 호스트 키', width: 620, body, buttons: [{ label: '닫기', value: true, primary: true }] });
+  },
+};
