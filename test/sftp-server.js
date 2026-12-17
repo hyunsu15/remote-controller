@@ -95,6 +95,32 @@ function startServer(port, enc, root) {
             s.exit(0); s.end();
             return;
           }
+          const gm = /^grep (-[a-zA-Z]+) (-E|-F) (.*?)-e '((?:[^']|'\\'')*)' -- '((?:[^']|'\\'')*)'/.exec(info.command);
+          if (gm) {
+            // 내용 검색용 grep 흉내
+            const un = (x) => x.replace(/'\\''/g, "'");
+            const flags = gm[1], pat = un(gm[4]), dir = un(gm[5]);
+            const incs = [...gm[3].matchAll(/--include='((?:[^']|'\\'')*)'/g)].map((m) => new RegExp('^' + un(m[1]).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'));
+            const re = new RegExp(gm[2] === '-E' ? pat : pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags.includes('i') ? 'i' : '');
+            const out = [];
+            const base = dir === '/' ? '' : dir.replace(/\/+$/, '');
+            const walk = (rel) => {
+              for (const n of fs.readdirSync(path.join(root, rel))) {
+                if (['.git', 'node_modules'].includes(n)) continue;
+                const r = rel + '/' + n;
+                const full = path.join(root, r);
+                if (fs.statSync(full).isDirectory()) { walk(r); continue; }
+                if (incs.length && !incs.some((x) => x.test(n))) continue;
+                const buf = fs.readFileSync(full);
+                if (buf.includes(0)) continue;
+                iconv.decode(buf, enc).split(/\r?\n/).forEach((line, i) => { if (re.test(line)) out.push(r + (flags.includes('Z') ? '\0' : ':') + (i + 1) + ':' + line); });
+              }
+            };
+            try { walk(base); } catch (_) {}
+            s.write(iconv.encode(out.join('\n') + (out.length ? '\n' : ''), enc));
+            s.exit(0); s.end();
+            return;
+          }
           const out = `실행: ${info.command}\n결과: 안녕하세요 (${enc})\n`;
           s.write(iconv.encode(out, enc));
           if (/fail/.test(info.command)) { s.stderr.write(iconv.encode('오류 발생\n', enc)); s.exit(3); }

@@ -250,6 +250,29 @@ function registerIpc() {
   });
   handle('fs:setEncoding', (id, e) => getFs(id).setEncoding(e));
   handle('fs:index', (id, dir) => getFs(id).index(dir));
+  /** 미리보기: 앞부분만 읽어 base64 로 */
+  const headMax = (m) => Math.max(1024, Math.min(parseInt(m, 10) || 1024 * 1024, 20 * 1024 * 1024));
+  handle('fs:readHead', async (id, p, max) => {
+    max = headMax(max);
+    const r = await getFs(id).readHead(p, max);
+    return { data: r.buf.toString('base64'), size: r.size, truncated: r.size == null ? r.buf.length >= max : r.size > r.buf.length };
+  });
+  handle('fs:grep', (id, dir, opts) => getFs(id).grep(dir, opts));
+  handle('local:grep', (dir, opts) => {
+    if (!opts || !opts.pattern) throw new Error('검색어를 입력하세요.');
+    if (opts.regex) { try { new RegExp(opts.pattern); } catch (e) { throw new Error('정규식 오류: ' + e.message); } }
+    return require('./search').localGrep(dir, opts);
+  });
+  handle('local:readHead', async (p, max) => {
+    max = headMax(max);
+    const st = await fs.promises.stat(p);
+    const fh = await fs.promises.open(p, 'r');
+    try {
+      const buf = Buffer.alloc(Math.min(st.size, max));
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      return { data: buf.subarray(0, bytesRead).toString('base64'), size: st.size, truncated: st.size > bytesRead };
+    } finally { await fh.close(); }
+  });
   handle('fs:compact', (id, dirs) => getFs(id).compact(dirs));
   handle('local:index', (dir) => localfs.index(dir));
   handle('local:compact', (dirs) => localfs.compact(dirs));
@@ -330,6 +353,7 @@ function registerIpc() {
   /* ---- 전송 ---- */
   handle('xfer:enqueue', (opts) => transfers.enqueue(getFs(opts.sessId), opts));
   handle('xfer:cancel', (jid) => transfers.cancel(jid));
+  handle('xfer:retry', (jid, sessId) => transfers.retry(jid, getFs(sessId), sessId));
   handle('xfer:clear', () => transfers.clearFinished());
   handle('xfer:policy', (p) => transfers.setPolicy(p));
   handle('xfer:answer', (askId, resp) => transfers.answer(askId, resp));

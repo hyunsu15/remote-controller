@@ -9,9 +9,11 @@
  */
 const fs = require('fs');
 const posix = require('path').posix;
+const { Writable } = require('stream');
 const ftp = require('basic-ftp');
 const enc = require('./encoding');
 const { connectSSH } = require('./ssh');
+const search = require('./search');
 
 function permString(mode) {
   if (mode == null) return '';
@@ -249,6 +251,38 @@ class SftpFS extends BaseFS {
     return this.bfsIndex(dir, opts);
   }
 
+  /** SSH 로 grep 을 실행해 파일 내용 검색 */
+  async grep(dir, opts = {}) {
+    if (!opts.pattern) throw new Error('검색어를 입력하세요.');
+    const max = Math.min(opts.maxResults || 1000, 5000);
+    const rawDir = this.toRaw(normRemote(dir));
+    const rawPat = enc.strToRaw(opts.pattern, this.encoding);
+    const rawInc = search.parseInclude(opts.include).map((g) => enc.strToRaw(g, this.encoding));
+    const run = (compat) => new Promise((resolve, reject) => {
+      const cmd = search.grepCommand(rawDir, rawPat, rawInc, { ...opts, max, compat });
+      const timer = setTimeout(() => { try { stream && stream.close(); } catch (_) {} reject(new Error(`시간 초과 (${Math.round((opts.maxMs || 60000) / 1000)}초). 폴더를 좁히거나 파일 패턴을 지정하세요.`)); }, opts.maxMs || 60000);
+      let stream = null;
+      this.conn.exec(Buffer.from(cmd, 'latin1'), (err, s) => {
+        if (err) { clearTimeout(timer); return reject(err); }
+        stream = s;
+        const chunks = []; let size = 0; let errText = '';
+        s.on('data', (d) => { size += d.length; if (size < 32 * 1024 * 1024) chunks.push(d); });
+        s.stderr.on('data', (d) => { if (errText.length < 4000) errText += d.toString('latin1'); });
+        s.on('close', () => { clearTimeout(timer); resolve({ out: Buffer.concat(chunks).toString('latin1'), err: this.fromRaw(errText) }); });
+      });
+    });
+    let r = await run(false);
+    if (!r.out && /invalid|unrecognized|illegal|unknown|usage/i.test(r.err)) r = await run(true); // 오래된/busybox grep
+    if (!r.out && /not found|없습니다/i.test(r.err)) throw new Error('서버에서 grep 을 실행할 수 없습니다: ' + r.err.trim());
+    const rows = search.parseGrep(r.out, max);
+    const results = rows.slice(0, max).map((x) => {
+      const p = this.fromRaw(x.rawPath);
+      this.remember(p, x.rawPath);
+      return { path: p, line: x.line, text: this.fromRaw(x.rawText).slice(0, 400) };
+    });
+    return { results, truncated: rows.length > max, files: new Set(results.map((x) => x.path)).size, method: 'grep' };
+  }
+
   mkdir(p) { return sftpCall(this.sftp, 'mkdir', this.toRaw(p)).then(() => this.remember(p, this.toRaw(p))); }
   async xmkdir(p) {
     const s = await this._xchan();
@@ -277,8 +311,41 @@ class SftpFS extends BaseFS {
     onItem && onItem(p);
   }
 
-  async download(remote, local, onProgress, mtime) {
+  /** 미리보기용: 앞부분 max 바이트만 읽기 */
+  async readHead(p, max) {
+    const raw = this.toRaw(p);
+    const st = await sftpCall(this.sftp, 'stat', raw);
+    const want = Math.min(st.size, max);
+    const chunks = [];
+    if (want > 0) {
+      await new Promise((resolve, reject) => {
+        const rs = this.sftp.createReadStream(raw, { start: 0, end: want - 1 });
+        rs.on('data', (d) => chunks.push(d));
+        rs.on('error', (e) => reject(sftpErr(e)));
+        rs.on('close', resolve);
+        rs.on('end', resolve);
+      });
+    }
+    return { buf: Buffer.concat(chunks).subarray(0, want), size: st.size };
+  }
+
+  /** offset > 0 이면 이어받기 (로컬 파일의 offset 위치부터 이어 씀) */
+  async download(remote, local, onProgress, mtime, offset = 0) {
     const s = await this._xchan();
+    if (offset > 0) {
+      await this.cancellable(new Promise((resolve, reject) => {
+        const rs = s.createReadStream(this.toRaw(remote), { start: offset });
+        const ws = fs.createWriteStream(local, { flags: 'r+', start: offset });
+        let n = offset;
+        rs.on('data', (d) => { n += d.length; onProgress && onProgress(n); });
+        rs.on('error', (e) => { ws.destroy(); reject(sftpErr(e)); });
+        ws.on('error', (e) => { rs.destroy(); reject(e); });
+        ws.on('finish', resolve);
+        rs.pipe(ws);
+      }));
+      if (mtime) { try { fs.utimesSync(local, new Date(), new Date(mtime)); } catch (_) {} }
+      return;
+    }
     await this.cancellable(new Promise((resolve, reject) => {
       s.fastGet(this.toRaw(remote), local, {
         concurrency: 32, chunkSize: 32768,
@@ -288,10 +355,22 @@ class SftpFS extends BaseFS {
     if (mtime) { try { fs.utimesSync(local, new Date(), new Date(mtime)); } catch (_) {} }
   }
 
-  async upload(local, remote, onProgress, mtime) {
+  /** offset > 0 이면 이어 올리기 (원격 파일의 offset 위치부터 이어 씀) */
+  async upload(local, remote, onProgress, mtime, offset = 0) {
     const s = await this._xchan();
     const raw = this.toRaw(remote);
-    await this.cancellable(new Promise((resolve, reject) => {
+    if (offset > 0) {
+      await this.cancellable(new Promise((resolve, reject) => {
+        const rs = fs.createReadStream(local, { start: offset });
+        const ws = s.createWriteStream(raw, { flags: 'r+', start: offset });
+        let n = offset;
+        rs.on('data', (d) => { n += d.length; onProgress && onProgress(n); });
+        rs.on('error', (e) => { ws.destroy(); reject(e); });
+        ws.on('error', (e) => { rs.destroy(); reject(sftpErr(e)); });
+        ws.on('close', resolve);
+        rs.pipe(ws);
+      }));
+    } else await this.cancellable(new Promise((resolve, reject) => {
       s.fastPut(local, raw, {
         concurrency: 32, chunkSize: 32768,
         step: (total) => onProgress && onProgress(total),
@@ -430,6 +509,8 @@ class FtpFS extends BaseFS {
   list(dir) { return this.run((c) => this._list(c, dir)); }
   xlist(dir) { return this.xrun((c) => this._list(c, dir)); }
 
+  async grep() { throw new Error('FTP 는 서버에서 명령을 실행할 수 없어 내용 검색을 지원하지 않습니다. SSH(SFTP) 프로파일로 접속하세요.'); }
+
   mkdir(p) {
     return this.run(async (c) => {
       try { await c.send('MKD ' + this.toRaw(p)); } catch (e) { throw humanizeFtpError(e); }
@@ -467,19 +548,46 @@ class FtpFS extends BaseFS {
     });
   }
 
-  async download(remote, local, onProgress, mtime) {
+  /** 미리보기용: 앞부분 max 바이트만. 넘치면 전송 채널을 끊고 다음에 다시 로그인 */
+  readHead(p, max) {
+    return this.xrun(async (c) => {
+      const raw = this.toRaw(p);
+      let size = null;
+      try { size = await c.size(raw); } catch (_) {}
+      const chunks = [];
+      let got = 0, cut = false;
+      const w = new Writable({
+        write(chunk, _e, cb) {
+          chunks.push(chunk); got += chunk.length;
+          if (got >= max) { cut = true; cb(new Error('preview-cut')); } else cb();
+        },
+      });
+      try { await c.downloadTo(w, raw); } catch (e) {
+        if (!cut) throw humanizeFtpError(e);
+        try { c.close(); } catch (_) {}
+        this.xclient = null;
+      }
+      const buf = Buffer.concat(chunks).subarray(0, max);
+      return { buf, size: size != null ? size : (cut ? null : buf.length) };
+    });
+  }
+
+  async download(remote, local, onProgress, mtime, offset = 0) {
     await this.xrun(async (c) => {
-      c.trackProgress((info) => onProgress && onProgress(info.bytes));
-      try { await c.downloadTo(local, this.toRaw(remote)); } catch (e) { throw humanizeFtpError(e); }
+      c.trackProgress((info) => onProgress && onProgress(offset + info.bytes));
+      try { await c.downloadTo(local, this.toRaw(remote), offset > 0 ? offset : 0); } catch (e) { throw humanizeFtpError(e); }
       finally { c.trackProgress(); }
     });
     if (mtime) { try { fs.utimesSync(local, new Date(), new Date(mtime)); } catch (_) {} }
   }
 
-  upload(local, remote, onProgress) {
+  upload(local, remote, onProgress, _mtime, offset = 0) {
     return this.xrun(async (c) => {
-      c.trackProgress((info) => onProgress && onProgress(info.bytes));
-      try { await c.uploadFrom(local, this.toRaw(remote)); } catch (e) { throw humanizeFtpError(e); }
+      c.trackProgress((info) => onProgress && onProgress(offset + info.bytes));
+      try {
+        if (offset > 0) await c.appendFrom(local, this.toRaw(remote), { localStart: offset }); // APPE: 원격 파일 끝에 이어 붙임
+        else await c.uploadFrom(local, this.toRaw(remote));
+      } catch (e) { throw humanizeFtpError(e); }
       finally { c.trackProgress(); }
     });
   }

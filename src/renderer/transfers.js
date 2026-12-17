@@ -88,15 +88,29 @@ const Transfers = {
           (j.files > 1 || j.isDir ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
           (j.skipped ? `  ·  건너뜀 ${j.skipped}` : '') +
           (j.converted ? `  ·  변환 ${j.converted}` : '') +
+          (j.resumed ? `  ·  이어받기 ${j.resumed}` : '') +
           (j.convert ? `  (${j.convert.remote.toUpperCase()}⇄${j.convert.local.toUpperCase()})` : ''))),
       el('div.xspeed.muted', j.status === 'running' ? `${fmtSize(bps)}/s ${eta ? '· ' + eta : ''}` : (j.status === 'done' && avg ? `평균 ${fmtSize(avg)}/s` : '')),
       el('div.xstatus', statusText),
       ['queued', 'running'].includes(j.status)
         ? el('button.icon-btn.tiny', { title: '취소', onclick: () => api.call('xfer:cancel', j.id) }, '✕')
-        : el('span.xbtn-ph'));
+        : ['error', 'cancelled'].includes(j.status)
+          ? el('button.icon-btn.tiny', { title: '다시 시도 — 받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다', onclick: () => this.retry(j) }, '⟳')
+          : el('span.xbtn-ph'));
     if (j.status !== 'running') this.speed.delete(j.id);
     if (j.status === 'error') toastOnce(j.id, `전송 실패: ${j.name} — ${j.error}`);
     this.summary();
+  },
+
+  async retry(j) {
+    const tab = App.tabs.find((t) => t.kind === 'files' && t.uid === j.tabUid);
+    if (!tab) return toast('이 전송을 시작한 파일 탭이 닫혀 있어 다시 시도할 수 없습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).', 'error', 6000);
+    if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 재연결 후 다시 시도하세요.', 'error');
+    try {
+      await api.call('xfer:retry', j.id, tab.fsId);
+      this.rows.get(j.id)?.remove(); this.rows.delete(j.id); this.jobs.delete(j.id);
+      this.summary();
+    } catch (e) { toast('다시 시도 실패: ' + e.message, 'error'); }
   },
 
   summary() {
@@ -120,14 +134,16 @@ const Transfers = {
         el('div.mono.small.break', q.dst),
         el('div.cmp', line('보낼 파일', q.src), line('기존 파일', q.existing)),
         newer ? el('div.muted', newer) : null,
+        q.canResume ? el('div.hint', `기존 파일이 더 작습니다 — 중간에 끊긴 파일이면 "이어받기"로 ${fmtSize(q.existing.size)} 이후만 받을 수 있습니다.`) : null,
         el('label.check', applyAll, ' 이 작업의 나머지 파일에도 같은 선택 적용')),
       buttons: [
         { label: '작업 취소', value: { action: 'cancel' } },
         { label: '건너뛰기', value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
         { label: '새 이름으로', value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
         { label: '다르면 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
+        q.canResume && { label: '⏩ 이어받기', value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
         { label: '덮어쓰기', primary: true, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
-      ],
+      ].filter(Boolean),
     });
     await api.call('xfer:answer', q.askId, r || { action: 'skip' });
   },

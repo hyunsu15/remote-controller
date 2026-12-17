@@ -363,7 +363,9 @@ class Pane {
     else if (k === 'F5') { e.preventDefault(); this.refresh(); }
     else if (k === 'F6') this.transferSelected();
     else if (k === 'F7') this.mkdir();
+    else if ((k === ' ' || k === 'F3') && !e.ctrlKey) { e.preventDefault(); const c = this.current(); if (c && !c.isDir) Preview.openFromPane(this, c); }
     else if (e.ctrlKey && k.toLowerCase() === 'p') { e.preventDefault(); QuickOpen.open(this); }
+    else if (e.ctrlKey && e.shiftKey && k.toLowerCase() === 'f') { e.preventDefault(); ContentSearch.open(this); }
     else if (k === 'Tab') { e.preventDefault(); this.tab.otherPane(this).listEl.focus(); this.tab.activePane = this.tab.otherPane(this); }
     else if (e.ctrlKey && k.toLowerCase() === 'a') { e.preventDefault(); this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); }
     else if (e.ctrlKey && k.toLowerCase() === 'f') { e.preventDefault(); this.filterInput.focus(); }
@@ -385,12 +387,14 @@ class Pane {
     const s = this.selected();
     const one = s.length === 1 ? s[0] : null;
     const items = this.isRemote ? [
+      one && !one.isDir && { label: '👁 미리보기', key: 'Space', action: () => Preview.openFromPane(this, one) },
       one && !one.isDir && { label: '열기 / 편집 (저장 시 자동 업로드)', key: 'Enter', action: () => this.tab.editRemote(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       s.length && { label: '◀ 다운로드', key: 'F6', action: () => this.transferSelected() },
       s.length && { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
       '-',
       { label: '🔍 빠른 찾기', key: 'Ctrl+P', action: () => QuickOpen.open(this) },
+      this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: 'Ctrl+Shift+F', action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가', action: () => { const b = this.bookmarks(); if (!b.includes(this.cwd)) this.setBookmarks([...b, this.cwd]); } },
       '-',
       { label: '새 폴더', key: 'F7', action: () => this.mkdir() },
@@ -403,6 +407,7 @@ class Pane {
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: 'F5', action: () => this.refresh() },
     ] : [
+      one && !one.isDir && { label: '👁 미리보기', key: 'Space', action: () => Preview.openFromPane(this, one) },
       one && { label: '열기', key: 'Enter', action: () => this.open(one) },
       s.length && { label: '원격으로 업로드 ▶', key: 'F6', action: () => this.transferSelected() },
       '-',
@@ -412,6 +417,7 @@ class Pane {
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
       { label: '탐색기에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
+      { label: '🔎 이 폴더에서 내용 검색', key: 'Ctrl+Shift+F', action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
       { label: '새로고침', key: 'F5', action: () => this.refresh() },
     ];
     showMenu(ev.clientX, ev.clientY, items.filter((x, i, a) => x && !(x === '-' && (i === 0 || a[i - 1] === '-'))));
@@ -635,6 +641,7 @@ class FilesTab {
         this.statusEl,
         el('span.spacer'),
         el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 빠른 찾기'),
+        el('button.btn.small', { title: '파일 내용에서 찾기 (Ctrl+Shift+F)\n원격은 SSH 로 서버에서 grep 을 실행합니다', onclick: () => ContentSearch.open(this.activePane) }, '🔎 내용 검색'),
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e) }),
         this.isSSH ? (this.termBtn = el('button.btn.small', { title: 'IDE 처럼 아래에 같은 서버의 터미널을 붙이거나 숨깁니다 (Ctrl+`)\n숨겨도 연결은 유지됩니다.', onclick: () => this.toggleTerm() }, '⌨ 터미널')) : null,
         el('button.btn.small', { onclick: () => this.reconnect() }, '⟳ 재연결')),
@@ -872,7 +879,7 @@ class FilesTab {
     if (!items.length) return;
     try {
       await api.call('xfer:enqueue', {
-        sessId: this.fsId, label: this.profile.name || this.profile.host,
+        sessId: this.fsId, label: this.profile.name || this.profile.host, tabUid: this.uid,
         direction, items, destDir,
         convert: this.convertOpt(),
       });

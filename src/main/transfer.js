@@ -28,7 +28,7 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, cancelled, sticky, lastEmit, ...rest } = job;
+    const { fsys, cancelled, sticky, lastEmit, item, ...rest } = job;
     return rest;
   }
 
@@ -61,8 +61,10 @@ class TransferManager {
         srcMtime: it.mtime || 0,
         // 텍스트 파일 내용 변환 {remote, local, exts} | null
         convert: opts.convert && opts.convert.remote && opts.convert.local && conv.normPair(opts.convert) ? opts.convert : null,
-        converted: 0,
-        fsys, cancelled: false, sticky: null,
+        converted: 0, resumed: 0,
+        tabUid: opts.tabUid || null,
+        item: it,
+        fsys, cancelled: false, sticky: opts.resume ? 'resume' : null,
       };
       this.jobs.set(id, job);
       if (!this.queues.has(opts.sessId)) this.queues.set(opts.sessId, []);
@@ -111,6 +113,18 @@ class TransferManager {
     }
   }
 
+  /** 실패/취소된 작업 다시 하기: 받다 만 파일은 이어받고, 다 받은 파일은 건너뜀 */
+  retry(id, fsys, sessId) {
+    const job = this.jobs.get(id);
+    if (!job) throw new Error('작업이 없습니다.');
+    if (['queued', 'running'].includes(job.status)) throw new Error('아직 진행 중인 작업입니다.');
+    this.jobs.delete(id);
+    return this.enqueue(fsys, {
+      sessId, label: job.label, direction: job.direction, items: [job.item], destDir: job.destDir,
+      convert: job.convert, tabUid: job.tabUid, resume: true,
+    });
+  }
+
   cancelSession(sessId) {
     for (const j of this.jobs.values()) if (j.sessId === sessId && (j.status === 'queued' || j.status === 'running')) this.cancel(j.id);
   }
@@ -133,6 +147,11 @@ class TransferManager {
       const differs = existing.size !== src.size || (src.mtime && existing.mtime && Math.abs(existing.mtime - src.mtime) > 2000 && src.mtime > existing.mtime);
       return differs ? 'overwrite' : 'skip';
     }
+    if (pol === 'resume') {
+      // 받다 만(더 작은) 파일은 이어받기, 크기가 같으면 이미 끝난 것으로 보고 건너뜀, 더 크면 덮어쓰기
+      if ((existing.size || 0) < (src.size || 0)) return 'resume';
+      return existing.size === src.size ? 'skip' : 'overwrite';
+    }
     if (pol === 'overwrite' || pol === 'skip') return pol;
     if (pol === 'rename') return 'rename';
     // ask
@@ -142,11 +161,13 @@ class TransferManager {
       this.send('xfer:ask', {
         askId, jobId: job.id, direction: job.direction, dst,
         src: { size: src.size, mtime: src.mtime }, existing: { size: existing.size, mtime: existing.mtime },
+        canResume: (existing.size || 0) > 0 && existing.size < src.size,
       });
     });
     if (resp.action === 'cancel') { job.cancelled = true; throw new Error('cancelled'); }
     if (resp.applyAll) job.sticky = resp.action;
-    if (resp.action === 'newer') { job.sticky = 'newer'; return this.resolveConflict(job, src, dst, existing); }
+    if (resp.action === 'newer' || (resp.action === 'resume' && resp.applyAll)) { job.sticky = resp.action; return this.resolveConflict(job, src, dst, existing); }
+    if (resp.action === 'resume') return existing.size < src.size ? 'resume' : 'overwrite';
     return resp.action;
   }
 
@@ -189,17 +210,21 @@ class TransferManager {
       if (job.cancelled) throw new Error('cancelled');
       let dst = item.dst;
       let st = null;
+      let offset = 0;
       try { st = fs.statSync(dst); } catch (_) {}
+      const convertThis = job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts));
       if (st) {
         const r = await this.resolveConflict(job, item, dst, { size: st.size, mtime: st.mtimeMs });
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
         if (r === 'rename') dst = uniqueLocal(dst);
+        if (r === 'resume' && !convertThis && st.size < item.size) offset = st.size; // 변환 대상은 처음부터
       }
-      job.current = item.src;
+      job.current = item.src + (offset ? `  (이어받기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       const base = job.doneBytes;
       this.emit(job, true);
-      await f.download(item.src, dst, (n) => { job.doneBytes = base + n; this.emit(job); }, item.mtime);
-      if (job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts))) {
+      await f.download(item.src, dst, (n) => { job.doneBytes = base + n; this.emit(job); }, item.mtime, offset);
+      if (offset) job.resumed++;
+      if (convertThis) {
         try {
           const r = conv.convertFile(dst, dst, job.convert.remote, job.convert.local);
           if (r.changed) job.converted++;
@@ -263,22 +288,25 @@ class TransferManager {
     for (const item of plan) {
       if (job.cancelled) throw new Error('cancelled');
       let dst = item.dst;
+      let offset = 0;
+      const convertThis = job.convert && conv.isCandidate(item.src, conv.parseExts(job.convert.exts));
       const ex = await existingOf(dst);
       if (ex) {
         if (ex.isDir) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dst);
         const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtime });
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
+        if (r === 'resume' && !convertThis && ex.size < item.size) offset = ex.size;
         if (r === 'rename') {
           const names = listings.get(posix.dirname(dst));
           dst = uniqueName(dst, (n) => names.has(n), posix);
         }
       }
-      job.current = item.src;
+      job.current = item.src + (offset ? `  (이어 올리기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       const base = job.doneBytes;
       this.emit(job, true);
       let srcFile = item.src;
       let tmp = null;
-      if (job.convert && conv.isCandidate(item.src, conv.parseExts(job.convert.exts))) {
+      if (convertThis) {
         try {
           const r = conv.convertBuffer(fs.readFileSync(item.src), job.convert.local, job.convert.remote);
           if (r.changed) {
@@ -290,7 +318,8 @@ class TransferManager {
         } catch (_) { /* 변환 실패 시 원본 그대로 업로드 */ }
       }
       try {
-        await f.upload(srcFile, dst, (n) => { job.doneBytes = base + Math.min(n, item.size); this.emit(job); }, item.mtime);
+        await f.upload(srcFile, dst, (n) => { job.doneBytes = base + Math.min(n, item.size); this.emit(job); }, item.mtime, offset);
+        if (offset) job.resumed++;
       } finally {
         if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} }
       }

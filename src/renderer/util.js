@@ -93,6 +93,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
       onmousedown: (e) => { if (e.target === back && dismissable) close(null); },
     }, box);
     const onKey = (e) => {
+      if (root.lastElementChild !== back) return; // 위에 다른 창이 떠 있으면 그 창이 처리
       if (e.key === 'Escape' && dismissable) { e.stopPropagation(); close(null); }
       if (e.key === 'Enter' && !e.isComposing && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'BUTTON') {
         const prim = buttons.findIndex((b) => b.primary);
