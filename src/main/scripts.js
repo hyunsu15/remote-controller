@@ -45,7 +45,7 @@ function defaultScripts() {
         '# @expect 패턴 => 응답   : 출력에 패턴이 나오면 응답을 입력',
         '# @wait 패턴             : 출력에 패턴이 나올 때까지 기다림',
         '# @send 텍스트 / @type 텍스트(엔터 없이) / @sleep 초 / @timeout 초 / @key ctrl-c',
-        '# 치환: {password} {vault:모음이름} {user} {host} {port}',
+        '# 치환: {password} {pw:목록이름} {user} {host} {port}',
         '',
         '@expect (?i)password for .*: => {password}',
         'su - root',
@@ -71,14 +71,21 @@ function defaultScripts() {
 }
 
 /* ---------------- 치환 ---------------- */
-/** {password} {vault:라벨} {user} {host} {port} */
+/**
+ * {password} {pw:라벨} {user} {host} {port}
+ * {pw:라벨} 은 대상 프로파일의 비밀번호 목록에서 이름으로 찾는다. ({vault:라벨} 도 같은 뜻으로 허용)
+ */
 function makeResolver({ profile, password, store }) {
-  return (s) => String(s || '').replace(/\{(password|user|host|port|vault:[^}]+)\}/g, (m, k) => {
+  const byLabel = (label) => {
+    const c = profile && Array.isArray(profile.candidates) ? profile.candidates.find((x) => x.label === label) : null;
+    return c ? c.password : null;
+  };
+  return (s) => String(s || '').replace(/\{(password|user|host|port|(?:pw|vault):[^}]+)\}/g, (m, k) => {
     if (k === 'password') return password || '';
     if (k === 'user') return (profile && profile.username) || '';
     if (k === 'host') return (profile && profile.host) || '';
     if (k === 'port') return String((profile && profile.port) || '');
-    if (k.startsWith('vault:')) { const v = store.vaultByLabel(k.slice(6).trim()); return v == null ? m : v; }
+    if (/^(pw|vault):/.test(k)) { const v = byLabel(k.slice(k.indexOf(':') + 1).trim()); return v == null ? m : v; }
     return m;
   });
 }
@@ -365,8 +372,8 @@ class LocalRun {
       env.RM_HOST = p.host || ''; env.RM_PORT = String(p.port || ''); env.RM_USER = p.username || '';
       env.RM_PROTOCOL = p.protocol || 'ssh'; env.RM_PASSWORD = this.ctx.password || '';
     }
-    if (s.vaultEnv) {
-      this.ctx.store.vaultAll().forEach((v, i) => { env['RM_PW_' + (i + 1)] = v.password; env['RM_PW_' + (i + 1) + '_LABEL'] = v.label; });
+    if (s.vaultEnv && p && Array.isArray(p.candidates)) {
+      p.candidates.forEach((v, i) => { env['RM_PW_' + (i + 1)] = v.password; env['RM_PW_' + (i + 1) + '_LABEL'] = v.label; });
     }
     this.outEnc = enc.norm(s.outEnc || (INTERP[interp] || {}).outEnc || 'utf8');
     this.decOut = enc.streamDecoder(this.outEnc);

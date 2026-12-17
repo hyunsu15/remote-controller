@@ -1,11 +1,12 @@
 'use strict';
 /**
- * 접속 프로파일 + 비밀번호 모음(vault) 저장소.
+ * 접속 프로파일 저장소.
  * 비밀번호 / 키 암호는 Electron safeStorage(Windows: DPAPI, 현재 Windows 사용자 계정에 묶임)로 암호화하여 저장.
  * 내보내기 시에는 사용자가 지정한 암호로 AES-256-GCM 암호화한다.
  *
- * 비밀번호 모음: 자주 바뀌는 비밀번호 n개를 한 곳에 모아 두고, 프로파일이 "모음에서 자동 시도" 모드이면
- * 접속 시 후보를 차례로 시도한다. 성공한 항목은 기억해 다음 접속 때 가장 먼저 시도한다.
+ * 비밀번호 목록(pwList): 프로파일마다 자주 바뀌는 비밀번호 n개를 두고, pwMode 가 'multi' 이면
+ * 접속 시 차례로 시도한다. 성공한 항목은 기억해 다음 접속 때 가장 먼저 시도한다.
+ * (v2 까지 있던 앱 전체 공용 모음(vault)은 v3 에서 각 프로파일의 목록으로 옮겨진다)
  */
 const fs = require('fs');
 const path = require('path');
@@ -15,12 +16,12 @@ const { app, safeStorage } = require('electron');
 const SECRET_FIELDS = ['password', 'passphrase'];
 const PROFILE_FIELDS = ['name', 'group', 'protocol', 'host', 'port', 'username', 'keyPath', 'encoding',
   'remoteDir', 'localDir', 'startupCmd', 'ftpsInsecure', 'color',
-  'pwMode', 'vaultIds', 'convEnabled', 'convRemote', 'convLocal', 'convExts', 'bookmarks'];
+  'pwMode', 'convEnabled', 'convRemote', 'convLocal', 'convExts', 'bookmarks'];
 
 class ProfileStore {
   constructor(file) {
     this.file = file || path.join(app.getPath('userData'), 'profiles.json');
-    this.data = { version: 2, profiles: [], vault: [] };
+    this.data = { version: 3, profiles: [] };
     this.temps = new Map(); // 빠른 연결용 임시 프로파일 (저장 안 함, 비밀번호 평문은 메모리에만)
     this.load();
   }
@@ -29,11 +30,38 @@ class ProfileStore {
     try {
       if (fs.existsSync(this.file)) this.data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (!Array.isArray(this.data.profiles)) this.data.profiles = [];
-      if (!Array.isArray(this.data.vault)) this.data.vault = [];
     } catch (e) {
       try { fs.copyFileSync(this.file, this.file + '.broken-' + Date.now()); } catch (_) {}
-      this.data = { version: 2, profiles: [], vault: [] };
+      this.data = { version: 3, profiles: [] };
     }
+    this.migrateVault();
+  }
+
+  /** v2 공용 모음 → 각 프로파일의 비밀번호 목록 (원본 파일은 .before-v3 로 보관) */
+  migrateVault() {
+    const vault = Array.isArray(this.data.vault) ? this.data.vault : [];
+    const needs = vault.length || this.data.profiles.some((p) => p.pwMode === 'vault' || p.vaultIds);
+    if (!needs) { this.data.version = 3; return; }
+    try { if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.before-v3'); } catch (_) {}
+    for (const p of this.data.profiles) {
+      if (p.pwMode === 'vault') {
+        const ids = Array.isArray(p.vaultIds) && p.vaultIds.length ? p.vaultIds : null;
+        const list = Array.isArray(p.pwList) ? p.pwList : [];
+        for (const v of vault) {
+          if (ids && !ids.includes(v.id)) continue;
+          const e = { id: crypto.randomUUID(), label: v.label, secretEnc: v.secretEnc, updatedAt: v.updatedAt || Date.now() };
+          list.push(e);
+          if (p.lastPwKey === 'vault:' + v.id) p.lastPwKey = 'list:' + e.id;
+        }
+        p.pwList = list;
+        p.pwMode = 'multi';
+      }
+      if (p.lastPwKey && p.lastPwKey.startsWith('vault:')) delete p.lastPwKey;
+      delete p.vaultIds;
+    }
+    delete this.data.vault;
+    this.data.version = 3;
+    try { this.persist(); } catch (_) {}
   }
 
   persist() {
@@ -77,6 +105,8 @@ class ProfileStore {
       delete v[f + 'Enc'];
       delete v['_' + f];
     }
+    // 비밀번호 목록은 이름만 (비밀번호는 화면에 보내지 않음)
+    v.pwList = (p.pwList || []).map((e) => ({ id: e.id, label: e.label, updatedAt: e.updatedAt, lastOk: p.lastPwKey === 'list:' + e.id }));
     return v;
   }
 
@@ -94,23 +124,22 @@ class ProfileStore {
       delete full[f + 'Enc'];
       delete full['_' + f];
     }
-    full.candidates = this.candidates(full);
+    delete full.pwList;
+    full.candidates = this.candidates({ ...full, pwList: p.pwList });
     return full;
   }
 
   /**
    * 시도할 비밀번호 후보 목록. [{key, password, label}]
-   * 순서: (지난번 성공한 것) → 프로파일 자체 비밀번호 → 모음 항목 순서
+   * 순서: (지난번 성공한 것) → 프로파일 비밀번호 → 비밀번호 목록 순서
    */
   candidates(full) {
     const out = [];
     if (full.password) out.push({ key: 'profile', password: full.password, label: '프로파일 비밀번호' });
-    if (full.pwMode === 'vault') {
-      let v = this.data.vault;
-      if (Array.isArray(full.vaultIds) && full.vaultIds.length) v = v.filter((x) => full.vaultIds.includes(x.id));
-      for (const e of v) {
+    if (full.pwMode === 'multi') {
+      for (const e of full.pwList || []) {
         const pw = this.unseal(e.secretEnc);
-        if (pw && !out.some((o) => o.password === pw)) out.push({ key: 'vault:' + e.id, password: pw, label: e.label });
+        if (pw && !out.some((o) => o.password === pw)) out.push({ key: 'list:' + e.id, password: pw, label: e.label });
       }
     }
     const i = out.findIndex((o) => o.key === full.lastPwKey);
@@ -141,12 +170,67 @@ class ProfileStore {
     }
     for (const f of PROFILE_FIELDS) if (input[f] !== undefined) p[f] = input[f];
     p.port = parseInt(p.port, 10) || defaultPort(p.protocol);
+    if (p.pwMode === 'vault') p.pwMode = 'multi';
     for (const f of SECRET_FIELDS) {
       if (input[f] !== undefined) p[f + 'Enc'] = this.seal(input[f]);
+    }
+    if (Array.isArray(input.pwList)) this.applyPwList(p, input.pwList);
+    // 여러 개 모드로 바꾸면 기존 단일 비밀번호도 목록 맨 앞으로 옮김
+    if (p.pwMode === 'multi' && p.passwordEnc) {
+      const pw = this.unseal(p.passwordEnc);
+      p.pwList = p.pwList || [];
+      if (pw && !p.pwList.some((e) => this.unseal(e.secretEnc) === pw)) {
+        const e = { id: crypto.randomUUID(), label: '기존 비밀번호', secretEnc: p.passwordEnc, updatedAt: now };
+        p.pwList.unshift(e);
+        if (p.lastPwKey === 'profile') p.lastPwKey = 'list:' + e.id;
+      }
+      p.passwordEnc = '';
     }
     p.updatedAt = now;
     this.persist();
     return this.publicView(p);
+  }
+
+  /**
+   * 비밀번호 목록 갱신. list: [{id?, label, password?}] (화면 순서 그대로)
+   * id 가 있고 password 가 없으면 기존 비밀번호 유지. 목록에서 빠진 항목은 삭제.
+   */
+  applyPwList(p, list) {
+    const old = new Map((p.pwList || []).map((e) => [e.id, e]));
+    const out = [];
+    for (const it of list) {
+      if (!it) continue;
+      const ex = it.id ? old.get(it.id) : null;
+      const secretEnc = it.password ? this.seal(it.password) : ex && ex.secretEnc;
+      if (!secretEnc) continue;
+      out.push({
+        id: ex ? ex.id : crypto.randomUUID(),
+        label: String(it.label || '').trim() || `비밀번호 ${out.length + 1}`,
+        secretEnc,
+        updatedAt: it.password || !ex ? Date.now() : ex.updatedAt,
+      });
+    }
+    p.pwList = out;
+    if (p.lastPwKey && p.lastPwKey.startsWith('list:') && !out.some((e) => 'list:' + e.id === p.lastPwKey)) delete p.lastPwKey;
+  }
+
+  /** 프로파일 목록에 비밀번호 추가 (인증 실패 후 새 비밀번호 입력 시) */
+  addPw(id, { label, password }) {
+    const p = this.data.profiles.find((x) => x.id === id);
+    if (!p) throw new Error('프로파일을 찾을 수 없습니다.');
+    if (!password) throw new Error('비밀번호를 입력하세요.');
+    p.pwList = p.pwList || [];
+    if (!p.pwList.some((e) => this.unseal(e.secretEnc) === password)) {
+      p.pwList.push({ id: crypto.randomUUID(), label: label || `비밀번호 ${p.pwList.length + 1}`, secretEnc: this.seal(password), updatedAt: Date.now() });
+    }
+    return this.save({ id, pwMode: 'multi' });
+  }
+
+  /** 목록 비밀번호 보기 (편집 화면의 👁 버튼) */
+  revealPw(id, entryId) {
+    const p = this.find(id);
+    const e = p && (p.pwList || []).find((x) => x.id === entryId);
+    return e ? this.unseal(e.secretEnc) : '';
   }
 
   /** 빠른 연결: 저장하지 않는 임시 프로파일 */
@@ -157,7 +241,6 @@ class ProfileStore {
     p.port = parseInt(p.port, 10) || defaultPort(p.protocol);
     p.name = p.name || `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`;
     if (input.password) p._password = input.password;
-    if (!input.password && this.data.vault.length && !p.keyPath) p.pwMode = 'vault';
     this.temps.set(id, p);
     return this.publicView(p);
   }
@@ -200,63 +283,9 @@ class ProfileStore {
     this.persist();
   }
 
-  /* ---------------- 비밀번호 모음 ---------------- */
-  vaultList() {
-    return this.data.vault.map((e) => ({
-      id: e.id, label: e.label, updatedAt: e.updatedAt,
-      usedBy: this.data.profiles.filter((p) => p.pwMode === 'vault' && (!p.vaultIds || !p.vaultIds.length || p.vaultIds.includes(e.id))).length,
-      lastOk: this.data.profiles.filter((p) => p.lastPwKey === 'vault:' + e.id).length,
-    }));
-  }
-
-  vaultSave({ id, label, password }) {
-    let e = id ? this.data.vault.find((x) => x.id === id) : null;
-    if (!e) {
-      if (!password) throw new Error('비밀번호를 입력하세요.');
-      e = { id: crypto.randomUUID(), createdAt: Date.now() };
-      this.data.vault.push(e);
-    }
-    if (label !== undefined) e.label = label || '(이름 없음)';
-    if (password) e.secretEnc = this.seal(password);
-    e.updatedAt = Date.now();
-    this.persist();
-    return { id: e.id, label: e.label };
-  }
-
-  vaultDelete(id) {
-    this.data.vault = this.data.vault.filter((x) => x.id !== id);
-    for (const p of this.data.profiles) {
-      if (Array.isArray(p.vaultIds)) p.vaultIds = p.vaultIds.filter((v) => v !== id);
-      if (p.lastPwKey === 'vault:' + id) delete p.lastPwKey;
-    }
-    this.persist();
-  }
-
-  vaultReorder(ids) {
-    const map = new Map(this.data.vault.map((e) => [e.id, e]));
-    const out = ids.map((i) => map.get(i)).filter(Boolean);
-    for (const e of this.data.vault) if (!ids.includes(e.id)) out.push(e);
-    this.data.vault = out;
-    this.persist();
-  }
-
-  vaultReveal(id) {
-    const e = this.data.vault.find((x) => x.id === id);
-    return e ? this.unseal(e.secretEnc) : '';
-  }
-
-  vaultByLabel(label) {
-    const e = this.data.vault.find((x) => x.label === label);
-    return e ? this.unseal(e.secretEnc) : null;
-  }
-
-  vaultAll() {
-    return this.data.vault.map((e) => ({ label: e.label, password: this.unseal(e.secretEnc) }));
-  }
-
   /* ---------------- 내보내기 / 가져오기 ---------------- */
   exportTo(file, includeSecrets, exportPass) {
-    const out = { app: 'RemoteManager', version: 2, exportedAt: new Date().toISOString(), profiles: [], vault: [] };
+    const out = { app: 'RemoteManager', version: 3, exportedAt: new Date().toISOString(), profiles: [] };
     let key = null;
     if (includeSecrets) {
       if (!exportPass) throw new Error('내보내기 암호가 필요합니다.');
@@ -272,16 +301,17 @@ class ProfileStore {
         delete e[f];
         if (includeSecrets && full[f]) e[f + 'Gcm'] = gcmEncrypt(key, full[f]);
       }
+      e.pwList = (p.pwList || []).map((x) => ({
+        id: x.id, label: x.label,
+        passwordGcm: includeSecrets ? gcmEncrypt(key, this.unseal(x.secretEnc)) : undefined,
+      }));
       out.profiles.push(e);
-    }
-    if (includeSecrets) {
-      out.vault = this.data.vault.map((e) => ({ id: e.id, label: e.label, passwordGcm: gcmEncrypt(key, this.unseal(e.secretEnc)) }));
     }
     fs.writeFileSync(file, JSON.stringify(out, null, 2), 'utf8');
     return out.profiles.length;
   }
 
-  /** 가져오기: 항상 새 항목으로 추가 (모음은 같은 이름+비밀번호면 건너뜀) */
+  /** 가져오기: 항상 새 항목으로 추가. v2 파일(공용 모음)은 각 프로파일 목록으로 변환 */
   importFrom(file, importPass) {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Array.isArray(data.profiles)) throw new Error('올바른 프로파일 파일이 아닙니다.');
@@ -290,24 +320,34 @@ class ProfileStore {
       if (!importPass) throw new Error('이 파일은 암호로 보호되어 있습니다. 암호를 입력하세요.');
       key = crypto.scryptSync(importPass, Buffer.from(data.kdf.salt, 'base64'), 32);
     }
-    const vaultMap = new Map();
-    for (const v of data.vault || []) {
-      if (!key || !v.passwordGcm) continue;
-      const pw = gcmDecrypt(key, v.passwordGcm);
-      const ex = this.data.vault.find((x) => x.label === v.label && this.unseal(x.secretEnc) === pw);
-      vaultMap.set(v.id, ex ? ex.id : this.vaultSave({ label: v.label, password: pw }).id);
-    }
+    const dec = (g) => (key && g ? gcmDecrypt(key, g) : '');
     let n = 0;
     for (const e of data.profiles) {
       const input = { ...e, id: undefined };
+      delete input.lastPwKey; delete input.vaultIds; delete input.candidates;
       for (const f of SECRET_FIELDS) {
         delete input[f + 'Gcm'];
         if (e[f + 'Gcm'] && key) input[f] = gcmDecrypt(key, e[f + 'Gcm']);
       }
-      if (Array.isArray(input.vaultIds)) input.vaultIds = input.vaultIds.map((v) => vaultMap.get(v)).filter(Boolean);
+      // 비밀번호 목록 (v3) 또는 공용 모음 (v2)
+      let list = [];
+      let lastIdx = -1;
+      if (Array.isArray(e.pwList)) {
+        list = e.pwList.map((x) => ({ label: x.label, password: dec(x.passwordGcm) }));
+        lastIdx = e.pwList.findIndex((x) => e.lastPwKey === 'list:' + x.id);
+      } else if (e.pwMode === 'vault' && Array.isArray(data.vault)) {
+        const ids = Array.isArray(e.vaultIds) && e.vaultIds.length ? e.vaultIds : null;
+        const vs = data.vault.filter((v) => !ids || ids.includes(v.id));
+        list = vs.map((v) => ({ label: v.label, password: dec(v.passwordGcm) }));
+        lastIdx = vs.findIndex((v) => e.lastPwKey === 'vault:' + v.id);
+        input.pwMode = 'multi';
+      }
+      input.pwList = list.filter((x) => x.password);
       const saved = this.save(input);
-      if (e.lastPwKey && e.lastPwKey.startsWith('vault:') && vaultMap.has(e.lastPwKey.slice(6))) {
-        this.markWorking(saved.id, 'vault:' + vaultMap.get(e.lastPwKey.slice(6)));
+      const full = this.data.profiles.find((x) => x.id === saved.id);
+      if (lastIdx >= 0 && list[lastIdx] && list[lastIdx].password) {
+        const hit = (full.pwList || []).find((x) => this.unseal(x.secretEnc) === list[lastIdx].password);
+        if (hit) this.markWorking(saved.id, 'list:' + hit.id);
       }
       n++;
     }

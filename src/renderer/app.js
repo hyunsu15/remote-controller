@@ -138,7 +138,6 @@ async function init() {
   try {
     State.info = await api.call('app:info');
     State.encodings = State.info.encodings;
-    await Vault.reload();
     await Profiles.reload();
   } catch (e) {
     alertBox('초기화 오류', e.message);
@@ -154,7 +153,6 @@ async function init() {
   });
   $('#btnBatch').addEventListener('click', () => App.openBatch());
   $('#btnScripts').addEventListener('click', () => App.openScripts());
-  $('#btnVault').addEventListener('click', () => Vault.open());
   $('#btnSettings').addEventListener('click', () => Settings.open());
   $('#quickConnect').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); quickConnect(e.ctrlKey ? 'both' : e.shiftKey ? 'files' : 'term'); }
@@ -170,7 +168,6 @@ async function init() {
       { label: '프로파일 가져오기…', action: () => Profiles.importFile() },
       { label: '프로파일 내보내기…', action: () => Profiles.exportAll() },
       '-',
-      { label: '🔑 비밀번호 모음', action: () => Vault.open() },
       { label: '신뢰하는 호스트 키 관리', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },
       { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
@@ -216,7 +213,8 @@ async function init() {
   });
   api.on('auth:used', ({ profileId, label }) => {
     const p = Profiles.byId(profileId);
-    toast(`🔑 비밀번호 모음의 "${label}" 로 접속했습니다${p ? ` (${p.name || p.host})` : ''}. 다음에도 이것을 먼저 시도합니다.`, 'ok', 3500);
+    toast(`🔑 ${p ? (p.name || p.host) + ' — ' : ''}비밀번호 목록의 "${label}" 로 접속했습니다. 다음에도 이것을 먼저 시도합니다.`, 'ok', 3500);
+    Profiles.reload();
   });
 
   api.on('notify', (n) => {

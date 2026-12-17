@@ -122,8 +122,6 @@ const Settings = {
       el('div.form-sep', '터미널'),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
       el('div.form-sep', '보안'),
-      row('비밀번호 모음', el('button.btn.small', { type: 'button', onclick: () => Vault.open() }, '🔑 비밀번호 모음 관리…'),
-        '자주 바뀌는 비밀번호들을 모아 두고, 프로파일에서 "모음에서 자동 시도"를 고르면 맞는 것을 찾아 접속합니다.'),
       row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '신뢰하는 호스트 키 관리…')));
     syncDl();
 

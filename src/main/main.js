@@ -38,7 +38,7 @@ function sshCtx() {
       if (!cand || !cand.key || cand.key === 'override') return;
       const changed = store.markWorking(profile.id, cand.key);
       // 성공한 모음 항목이 바뀌었을 때만 알림 (매번 알리면 번거로움)
-      if (changed && cand.key.startsWith('vault:')) send('auth:used', { profileId: profile.id, label: cand.label });
+      if (changed && cand.key.startsWith('list:')) send('auth:used', { profileId: profile.id, label: cand.label });
     },
     askHostKey: async ({ hostPort, fingerprint, previous }) => {
       const changed = !!previous;
@@ -124,11 +124,8 @@ function registerIpc() {
   handle('profiles:saveTemp', (id, extra) => store.saveTemp(id, extra));
 
   /* ---- 비밀번호 모음 ---- */
-  handle('vault:list', () => store.vaultList());
-  handle('vault:save', (e) => store.vaultSave(e));
-  handle('vault:delete', (id) => store.vaultDelete(id));
-  handle('vault:reorder', (ids) => store.vaultReorder(ids));
-  handle('vault:reveal', (id) => store.vaultReveal(id));
+  handle('profiles:addPw', (id, entry) => store.addPw(id, entry));
+  handle('profiles:revealPw', (id, entryId) => store.revealPw(id, entryId));
   handle('profiles:reorder', (ids) => store.reorder(ids));
   handle('profiles:export', async (includeSecrets, pass) => {
     const r = await dialog.showSaveDialog(win, {
@@ -168,8 +165,10 @@ function registerIpc() {
   const profileFor = (id, override) => {
     const prof = store.getFull(id);
     if (override && override.password) {
-      prof.password = override.password;
-      prof.candidates = [{ key: 'override', password: override.password }, ...prof.candidates.filter((c) => c.password !== override.password)];
+      // 목록에 이미 있는 비밀번호면 그 항목으로 시도해 성공 시 기억되게 함
+      const known = prof.candidates.find((c) => c.password === override.password);
+      prof.candidates = [known || { key: 'override', password: override.password }, ...prof.candidates.filter((c) => c.password !== override.password)];
+      if (!known) prof.password = override.password;
     }
     return prof;
   };

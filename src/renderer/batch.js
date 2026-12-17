@@ -84,7 +84,7 @@ class BatchTab {
     const ids = State.profiles.filter((p) => Profiles.isSSH(p) && this.checked.has(p.id)).map((p) => p.id);
     if (!command) return toast('명령을 입력하세요.', 'error');
     if (!ids.length) return toast('대상 서버를 선택하세요.', 'error');
-    const noPw = ids.map((id) => Profiles.byId(id)).filter((p) => !p.has_password && !p.keyPath && !Profiles.usesVault(p));
+    const noPw = ids.map((id) => Profiles.byId(id)).filter((p) => !p.has_password && !p.keyPath && !Profiles.usesList(p));
     if (noPw.length) return alertBox('비밀번호 필요', `다음 서버는 저장된 비밀번호/키가 없어 일괄 실행할 수 없습니다:\n${noPw.map((p) => '· ' + (p.name || p.host)).join('\n')}`);
     if (ids.length > 1 && !(await confirmBox('일괄 실행', `${ids.length}개 서버에서 실행합니다:\n\n${command}`, { ok: '실행' }))) return;
 

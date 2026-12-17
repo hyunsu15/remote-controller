@@ -19,13 +19,10 @@ const P = (id, name, group, protocol, port, encoding, color) => ({
   id, name, group, protocol, host: '127.0.0.1', port, username: 'test', passwordEnc: sec('테스트pw'), encoding, color,
 });
 fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({
-  version: 2,
-  vault: [
-    { id: 'v1', label: '작년 비밀번호', secretEnc: sec('old-pw-2025') },
-    { id: 'v2', label: '이번 분기', secretEnc: sec('테스트pw') },
-  ],
+  version: 3,
   profiles: [
-    { id: 'p5', name: '모음 자동 시도 SSH', group: '개발', protocol: 'ssh', host: '127.0.0.1', port: 2222, username: 'test', encoding: 'utf8', color: '#61afef', pwMode: 'vault' },
+    { id: 'p5', name: '비밀번호 목록 SSH', group: '개발', protocol: 'ssh', host: '127.0.0.1', port: 2222, username: 'test', encoding: 'utf8', color: '#61afef', pwMode: 'multi',
+      pwList: [{ id: 'l1', label: '작년 비밀번호', secretEnc: sec('old-pw-2025') }, { id: 'l2', label: '이번 분기', secretEnc: sec('테스트pw') }] },
     P('p1', '테스트 SSH (UTF-8)', '개발', 'ssh', 2222, 'utf8', '#57c27a'),
     P('p2', '레거시 SSH (EUC-KR)', '운영', 'ssh', 2223, 'euc-kr', '#e5605f'),
     P('p3', 'FTP 서버 (UTF-8)', '개발', 'ftp', 2121, 'utf8', '#e5b84f'),
@@ -142,14 +139,14 @@ app.on('browser-window-created', (_e, win) => {
       // 비밀번호 모음 자동 시도 (첫 후보 틀림 → 두 번째로 성공)
       await js(`window.__t5 = App.openTerminal(Profiles.byId('p5')); true`);
       await wait(4500);
-      await shot('11-vault-rotation-terminal');
-      logs.push('vault term state: ' + await js(`__t5.state`));
+      await shot('11-pwlist-rotation-terminal');
+      logs.push('pwlist term state: ' + await js(`__t5.state`) + ' lastOk=' + await js(`JSON.stringify(Profiles.byId('p5').pwList.map(x=>x.lastOk))`));
 
-      // 비밀번호 모음 관리 창
-      await js(`Vault.open(); true`);
+      // 프로파일 편집: 비밀번호 목록
+      await js(`Profiles.edit(Profiles.byId('p5')); true`);
       await wait(600);
-      await shot('12-vault-modal');
-      await js(`document.querySelector('.modal-btns button').click(); true`);
+      await shot('12-profile-pwlist');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
       await wait(300);
 
       // 원격 스크립트 실행 (su → whoami)
@@ -213,10 +210,10 @@ app.on('browser-window-created', (_e, win) => {
       await shot('21-quick-connect');
       logs.push('quick tab: ' + await js(`App.active.title + ' state=' + App.active.state`));
 
-      // 프로파일 편집 (모음/변환 옵션)
-      await js(`Profiles.edit(Profiles.byId('p5')); true`);
+      // 프로파일 편집 (변환 옵션) — 단일 비밀번호 프로파일
+      await js(`Profiles.edit(Profiles.byId('p2')); true`);
       await wait(600);
-      await shot('22-profile-edit-vault');
+      await shot('22-profile-edit-single');
       await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
       await js(`Settings.set('theme','dark'); Settings.set('uiFontSize', 13); true`);
 
@@ -243,7 +240,9 @@ app.on('browser-window-created', (_e, win) => {
       for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(path.join(__dirname, 'root-euckr', '한글폴더', x), { recursive: true, force: true });
       fs.rmSync(DEEP, { recursive: true, force: true });
     } catch (e) {
-      fs.writeFileSync(path.join(OUT, 'console.txt'), logs.join('\n') + '\nGUI TEST ERROR: ' + e.stack);
+      let errs = '';
+      try { errs = await win.webContents.executeJavaScript(`JSON.stringify(window.__errors || [])`); } catch (_) {}
+      fs.writeFileSync(path.join(OUT, 'console.txt'), logs.join('\n') + '\nGUI TEST ERROR: ' + e.stack + '\nwindow errors: ' + errs);
     }
     win.destroy();
     app.exit(0);

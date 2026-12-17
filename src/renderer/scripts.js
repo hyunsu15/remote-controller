@@ -15,7 +15,7 @@ const REMOTE_HELP = `한 줄에 명령 하나씩 터미널에 입력합니다. �
 @timeout 300             이후 명령의 제한 시간(초, 기본 120)
 @prompt 패턴             셸 프롬프트 모양 직접 지정 (예: SQL> )
 @echo 메시지             상태 표시줄에 메시지
-치환: {password} = 접속에 성공한 비밀번호, {vault:모음이름}, {user} {host} {port}
+치환: {password} = 접속에 성공한 비밀번호, {pw:목록이름} = 프로파일 비밀번호 목록의 항목, {user} {host} {port}
 패턴은 정규식, 앞에 (?i) 를 붙이면 대소문자 무시.
 비밀번호 프롬프트(Password:, 암호:, 비밀번호:)는 "기본 자동 응답"이 켜져 있으면 {password} 로 자동 입력됩니다.
 
@@ -30,7 +30,7 @@ exit`;
 const LOCAL_HELP = `이 PC에서 스크립트를 실행하고 출력을 아래 창에 보여줍니다. 출력 창에 직접 입력할 수도 있습니다.
 프롬프트 자동 응답: 출력 끝이 패턴과 맞으면 응답을 입력합니다. (cmd 의 set /p, PowerShell Read-Host, Python input() 등)
 환경변수: RM_HOST RM_PORT RM_USER RM_PROTOCOL RM_PASSWORD  (대상 프로파일을 고른 경우)
-          RM_PW_1, RM_PW_1_LABEL, RM_PW_2 …   ("모음 비밀번호를 환경변수로" 를 켠 경우)
+          RM_PW_1, RM_PW_1_LABEL, RM_PW_2 …   (대상 프로파일의 비밀번호 목록, 옵션을 켠 경우)
 비밀번호는 임시 파일에 쓰지 않고 환경변수/표준입력으로만 전달됩니다.
 
 cmd 예)  set /p PW=Password:     → 자동 응답으로 비밀번호가 들어감
@@ -179,7 +179,7 @@ class ScriptsTab {
     const rtable = el('table.resp-table');
     const drawRules = () => {
       rtable.innerHTML = '';
-      rtable.append(el('tr', el('td.muted.small', '출력 패턴 (정규식, (?i)=대소문자 무시)'), el('td.muted.small', '응답 ({password} {vault:이름} 사용 가능)'), el('td')));
+      rtable.append(el('tr', el('td.muted.small', '출력 패턴 (정규식, (?i)=대소문자 무시)'), el('td.muted.small', '응답 ({password} {pw:목록이름} 사용 가능)'), el('td')));
       rules.forEach((r, i) => {
         const pi = el('input.input', { value: r.pattern || '', placeholder: '예) (?i)continue\\? \\(y/n\\)' });
         const ri = el('input.input', { value: r.response || '', placeholder: '예) y' });
@@ -217,7 +217,7 @@ class ScriptsTab {
         row('작업 폴더', f.cwd),
         row('대상 프로파일', f.target, '고르면 RM_HOST / RM_USER / RM_PASSWORD 등이 환경변수로 들어가고 {password} 자동 응답에 쓰입니다.'),
         row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
-        row('', el('label.check', f.vaultEnv, ' 비밀번호 모음 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공')),
+        row('', el('label.check', f.vaultEnv, ' 대상 프로파일의 비밀번호 목록 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공')),
         row('', el('details.help', el('summary', '도움말'), el('pre', LOCAL_HELP))));
       syncFile();
     } else {

@@ -20,8 +20,8 @@ const authLog = [];
 const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey: async () => true, onAuth: (p, c) => authLog.push(c.key) };
 const PASS = '테스트pw';
 const base = { host: '127.0.0.1', username: 'test' };
-const cands = (...pws) => pws.map((p, i) => ({ key: 'vault:v' + i, password: p, label: 'v' + i }));
-const fakeStore = { vaultByLabel: (l) => (l === '운영' ? PASS : null), vaultAll: () => [{ label: '운영', password: PASS }] };
+const cands = (...pws) => pws.map((p, i) => ({ key: 'list:v' + i, password: p, label: 'v' + i }));
+const fakeStore = {};
 
 let pass = 0, fail = 0;
 async function t(name, fn) {
@@ -59,7 +59,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
     authLog.length = 0;
     const r = await execOnce({ ...base, port: 2222, encoding: 'utf8', candidates: cands('a', 'b', 'c', 'd', PASS) }, ctx, 'uptime');
     assert.strictEqual(r.code, 0);
-    assert.deepStrictEqual(authLog, ['vault:v4']);
+    assert.deepStrictEqual(authLog, ['list:v4']);
   });
   await t('SSH: 모든 후보 실패 → 안내 메시지', async () => {
     await assert.rejects(execOnce({ ...base, port: 2222, candidates: cands('a', 'b', 'c', 'd') }, ctx, 'x'), /후보 4개/);
@@ -67,13 +67,13 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
   await t('SSH: 첫 후보가 맞으면 한 번에 성공', async () => {
     authLog.length = 0;
     await execOnce({ ...base, port: 2223, encoding: 'euc-kr', candidates: cands(PASS, 'x') }, ctx, 'x');
-    assert.deepStrictEqual(authLog, ['vault:v0']);
+    assert.deepStrictEqual(authLog, ['list:v0']);
   });
   await t('FTP: 틀린 후보 후 성공, 전송 채널도 같은 비밀번호로 로그인', async () => {
     authLog.length = 0;
     const f = createRemoteFS({ ...base, protocol: 'ftp', port: 2122, encoding: 'euc-kr', candidates: cands('x', 'y', PASS) }, ctx);
     await f.open();
-    assert.deepStrictEqual(authLog, ['vault:v2']);
+    assert.deepStrictEqual(authLog, ['list:v2']);
     const d = path.join(TMP, 'ftpdl'); fs.mkdirSync(d);
     const jobs = await runJobs(f, { direction: 'down', destDir: d, items: [{ path: '/보고서_2026.txt', name: '보고서_2026.txt', size: 5 }] });
     assert.strictEqual(jobs[0].status, 'done', JSON.stringify(jobs[0]));
@@ -198,11 +198,12 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
     assert.ok(r.out.includes('자동입력성공'), r.out);
     assert.strictEqual(r.code, 0);
   });
-  await t('로컬 PowerShell: 사용자 정의 응답 규칙({vault:라벨})', async () => {
+  await t('로컬 PowerShell: 사용자 정의 응답 규칙({pw:목록이름}) + 목록 환경변수', async () => {
+    const lp = { ...prof, candidates: [{ key: 'list:a', label: '작년', password: 'old' }, { key: 'list:b', label: '운영', password: PASS }] };
     const r = await runLocal({
-      interp: 'powershell', useDefault: false, responders: [{ pattern: '코드 입력', response: '{vault:운영}' }],
-      content: '$c = Read-Host "코드 입력"\nif ($c -eq $env:RM_PASSWORD) { Write-Output "PS성공 한글" } else { Write-Output "PS실패 [$c]" }',
-    }, prof, PASS);
+      interp: 'powershell', useDefault: false, vaultEnv: true, responders: [{ pattern: '코드 입력', response: '{pw:운영}' }],
+      content: '$c = Read-Host "코드 입력"\nif ($c -eq $env:RM_PW_2 -and $env:RM_PW_1_LABEL -eq "작년") { Write-Output "PS성공 한글" } else { Write-Output "PS실패 [$c]" }',
+    }, lp, PASS);
     assert.ok(r.out.includes('PS성공 한글'), r.out + r.info.join('\n'));
   });
   await t('로컬 Python: input() 프롬프트 자동 응답', async () => {

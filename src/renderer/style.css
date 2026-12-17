@@ -165,6 +165,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .profile:hover .pactions { display: flex; }
 .profile:hover .badge { visibility: hidden; }
 .empty { color: var(--fg2); text-align: center; padding: 30px 10px; }
+.side-foot > :last-child:nth-child(odd) { grid-column: span 2; }
 .side-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 
 .splitter-v { width: 4px; cursor: col-resize; background: var(--bg); flex: none; }
@@ -307,6 +308,11 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .kh-list, .vault-list { max-height: 50vh; overflow-y: auto; }
 .kh-row, .vault-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .vault-row .vname { flex: 1; min-width: 0; }
+.pw-row { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.pw-row .input { padding: .25rem .5rem; }
+.pw-row .pw-label { width: 34%; flex: none; }
+.pw-row .pw-val { flex: 1; min-width: 0; font-family: var(--mono); }
+.pw-row .pw-ok { color: var(--ok); font-size: .85rem; width: 3.4rem; flex: none; text-align: center; white-space: nowrap; }
 .vault-row .vpw { font-family: var(--mono); color: var(--fg2); min-width: 120px; user-select: text; }
 .settings-grid .form-label { width: 150px; }
 .seg { display: inline-flex; border: 1px solid var(--btn-line); border-radius: 5px; overflow: hidden; }
