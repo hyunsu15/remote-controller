@@ -1,0 +1,191 @@
+'use strict';
+/**
+ * 메인 프로세스 모듈 통합 테스트 (Electron 없이 node 로 실행)
+ *   1) node test/sftp-server.js   2) python test/ftp-server.py   3) node test/integration.js
+ */
+require('../src/main/ssh2-patch');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { KnownHosts, TerminalSession, execOnce } = require('../src/main/ssh');
+const { createRemoteFS } = require('../src/main/remotefs');
+const { TransferManager } = require('../src/main/transfer');
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-it-'));
+const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey: async () => true };
+const base = { host: '127.0.0.1', username: 'test', password: '테스트pw' };
+const servers = [
+  { label: 'SFTP UTF-8', protocol: 'ssh', port: 2222, encoding: 'utf8', root: 'root-utf8' },
+  { label: 'SFTP EUC-KR', protocol: 'ssh', port: 2223, encoding: 'euc-kr', root: 'root-euckr' },
+  { label: 'SFTP EUC-KR as CP949', protocol: 'ssh', port: 2223, encoding: 'cp949', root: 'root-euckr' },
+  { label: 'FTP UTF-8', protocol: 'ftp', port: 2121, encoding: 'utf8', root: 'ftp-utf8' },
+  { label: 'FTP EUC-KR', protocol: 'ftp', port: 2122, encoding: 'euc-kr', root: 'ftp-euckr' },
+];
+
+let pass = 0, fail = 0;
+async function t(name, fn) {
+  try { await fn(); pass++; console.log('  ✔', name); }
+  catch (e) { fail++; console.log('  ✘', name, '\n     ', e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n      ') : e); }
+}
+
+function runTransfers(fsys, opts) {
+  return new Promise((resolve) => {
+    const tm = new TransferManager((ch, payload) => {
+      if (ch === 'xfer:ask') tm.answer(payload.askId, { action: 'overwrite', applyAll: true });
+      if (ch === 'xfer:finished') { left--; results.push(payload); if (left === 0) resolve({ results, jobs: tm.list() }); }
+    });
+    const results = [];
+    let left = opts.items.length;
+    tm.setPolicy(opts.policy || 'ask');
+    tm.enqueue(fsys, { sessId: 's1', ...opts });
+  });
+}
+
+(async () => {
+  // 업로드용 로컬 샘플
+  const up = path.join(TMP, '업로드샘플');
+  fs.mkdirSync(path.join(up, '안쪽 폴더'), { recursive: true });
+  fs.writeFileSync(path.join(up, '첫번째.txt'), '첫 번째 파일 내용');
+  fs.writeFileSync(path.join(up, '안쪽 폴더', '둘째 파일.bin'), Buffer.alloc(300 * 1024, 7));
+
+  for (const s of servers) {
+    console.log(`\n[${s.label}] port ${s.port}`);
+    const fsys = createRemoteFS({ ...base, ...s }, ctx);
+    const root = path.join(__dirname, s.root);
+    await t('접속 + 홈 경로', async () => { const h = await fsys.open(); assert.ok(h.startsWith('/'), h); });
+    await t('루트 목록에 한글 이름', async () => {
+      const l = await fsys.list('/');
+      const names = l.map((x) => x.name);
+      assert.ok(names.includes('한글폴더'), names.join(','));
+      assert.ok(names.includes('보고서_2026.txt'), names.join(','));
+      assert.ok(l.find((x) => x.name === '한글폴더').isDir);
+    });
+    await t('하위 폴더 목록 (공백 포함 이름)', async () => {
+      const l = await fsys.list('/한글폴더');
+      assert.deepStrictEqual(l.map((x) => x.name).sort(), ['문서.txt', '하위 폴더'].sort());
+    });
+    const dirName = `/새폴더_${s.port}_${s.encoding}`;
+    await t('폴더 생성/이름변경/삭제 (서버 디스크에 올바른 한글로 생성되는지)', async () => {
+      await fsys.mkdir(dirName);
+      assert.ok(fs.existsSync(path.join(root, dirName)), '서버 디스크에 ' + dirName + ' 없음');
+      await fsys.rename(dirName, dirName + '_변경');
+      assert.ok(fs.existsSync(path.join(root, dirName + '_변경')));
+      await fsys.remove(dirName + '_변경', true);
+      assert.ok(!fs.existsSync(path.join(root, dirName + '_변경')));
+    });
+    const upDest = `/업_${s.port}_${s.encoding}`;
+    await t('폴더 업로드 (재귀)', async () => {
+      await fsys.mkdir(upDest);
+      const r = await runTransfers(fsys, { direction: 'up', destDir: upDest, items: [{ path: up, name: '업로드샘플', isDir: true }] });
+      assert.strictEqual(r.results[0].status, 'done', JSON.stringify(r.jobs));
+      const f = path.join(root, upDest, '업로드샘플', '안쪽 폴더', '둘째 파일.bin');
+      assert.ok(fs.existsSync(f), '서버 디스크에 없음: ' + f);
+      assert.strictEqual(fs.statSync(f).size, 300 * 1024);
+      assert.strictEqual(fs.readFileSync(path.join(root, upDest, '업로드샘플', '첫번째.txt'), 'utf8'), '첫 번째 파일 내용');
+    });
+    await t('같은 이름 재업로드 → 건너뛰기 정책', async () => {
+      const r = await runTransfers(fsys, { direction: 'up', destDir: upDest, policy: 'skip', items: [{ path: up, name: '업로드샘플', isDir: true }] });
+      const j = r.jobs[0];
+      assert.strictEqual(j.skipped, 2, JSON.stringify(j));
+    });
+    const down = path.join(TMP, `down_${s.port}_${s.encoding}`);
+    fs.mkdirSync(down);
+    await t('폴더 다운로드 (재귀) + 내용 확인', async () => {
+      const r = await runTransfers(fsys, { direction: 'down', destDir: down, items: [{ path: '/한글폴더', name: '한글폴더', isDir: true }] });
+      assert.strictEqual(r.results[0].status, 'done', JSON.stringify(r.jobs));
+      assert.strictEqual(fs.readFileSync(path.join(down, '한글폴더', '문서.txt'), 'utf8'), '안녕하세요 테스트 파일입니다.\n');
+      assert.strictEqual(fs.readFileSync(path.join(down, '한글폴더', '하위 폴더', '깊은파일.log'), 'utf8'), 'deep');
+    });
+    await t('단일 파일 다운로드 + 새 이름 정책', async () => {
+      await runTransfers(fsys, { direction: 'down', destDir: down, items: [{ path: '/보고서_2026.txt', name: '보고서_2026.txt', size: 5 }] });
+      await runTransfers(fsys, { direction: 'down', destDir: down, policy: 'rename', items: [{ path: '/보고서_2026.txt', name: '보고서_2026.txt', size: 5 }] });
+      assert.ok(fs.existsSync(path.join(down, '보고서_2026 (1).txt')));
+    });
+    await t('업로드 폴더 정리(재귀 삭제)', async () => {
+      await fsys.remove(upDest, true);
+      assert.ok(!fs.existsSync(path.join(root, upDest)));
+    });
+    fsys.close();
+  }
+
+  console.log('\n[전송 취소 후 다음 작업 계속]');
+  const big = path.join(TMP, '큰파일.bin');
+  fs.writeFileSync(big, Buffer.alloc(80 * 1024 * 1024, 1));
+  for (const s of [servers[0], servers[3]]) {
+    await t(`${s.label}: 큰 파일 전송 중 취소 → 다음 작업 정상 완료`, async () => {
+      const fsys = createRemoteFS({ ...base, ...s }, ctx);
+      await fsys.open();
+      const done = [];
+      await new Promise((resolve) => {
+        const tm = new TransferManager((ch, p) => {
+          if (ch === 'xfer:update' && p.name === '큰파일.bin' && p.status === 'running' && p.doneBytes > 0 && !tm._c) { tm._c = true; tm.cancel(p.id); }
+          if (ch === 'xfer:finished') { done.push(p.status); if (done.length === 2) resolve(); }
+        });
+        tm.setPolicy('overwrite');
+        tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: big, name: '큰파일.bin' }] });
+        tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: path.join(up, '첫번째.txt'), name: '첫번째.txt' }] });
+      });
+      assert.deepStrictEqual(done, ['cancelled', 'done']);
+      const root = path.join(__dirname, s.root);
+      assert.ok(fs.existsSync(path.join(root, '첫번째.txt')));
+      await fsys.remove('/첫번째.txt', false);
+      try { await fsys.remove('/큰파일.bin', false); } catch (_) {}
+      fsys.close();
+    });
+  }
+
+  console.log('\n[인코딩 불일치 감지]');
+  await t('EUC-KR 서버를 UTF-8 로 열면 깨진 이름 표시(badName)', async () => {
+    const f = createRemoteFS({ ...base, protocol: 'ssh', port: 2223, encoding: 'utf8' }, ctx);
+    await f.open();
+    const l = await f.list('/');
+    assert.ok(l.some((x) => x.badName), l.map((x) => x.name).join(','));
+    // 깨진 이름이라도 목록에서 고른 항목은 정확히 조작 가능 (raw 캐시)
+    const bad = l.find((x) => x.isDir && x.badName);
+    const kids = await f.list(bad.path);
+    assert.strictEqual(kids.length, 2);
+    f.setEncoding('euc-kr');
+    const l2 = await f.list('/');
+    assert.ok(l2.some((x) => x.name === '한글폴더'));
+    f.close();
+  });
+
+  console.log('\n[SSH 터미널 / 명령 실행]');
+  for (const [port, encoding] of [[2222, 'utf8'], [2223, 'euc-kr']]) {
+    await t(`터미널 한글 입출력 (${encoding})`, async () => {
+      let out = '';
+      const ts = new TerminalSession('t1', { ...base, protocol: 'ssh', port, encoding }, (ch, id, s) => { if (ch === 'term:data') out += s; });
+      await ts.open(ctx, 80, 24);
+      ts.write('한글명령\r');
+      await new Promise((r) => setTimeout(r, 500));
+      ts.close();
+      assert.ok(out.includes('환영합니다'), out);
+      assert.ok(out.includes('입력한 명령: 한글명령'), out);
+      assert.ok(out.includes('가나다라마바사 ㄱㄴㄷ 뷁'), out);
+    });
+    await t(`exec 결과 디코딩 (${encoding})`, async () => {
+      const r = await execOnce({ ...base, protocol: 'ssh', port, encoding }, ctx, 'uptime');
+      assert.strictEqual(r.code, 0);
+      assert.ok(r.stdout.includes('결과: 안녕하세요'), r.stdout);
+      const r2 = await execOnce({ ...base, protocol: 'ssh', port, encoding }, ctx, 'fail');
+      assert.strictEqual(r2.code, 3);
+      assert.ok(r2.stderr.includes('오류 발생'), r2.stderr);
+    });
+  }
+  await t('잘못된 비밀번호 → 인증 실패 메시지', async () => {
+    await assert.rejects(execOnce({ ...base, password: 'wrong', port: 2222 }, ctx, 'x'), /인증 실패/);
+  });
+  await t('호스트 키 거부 시 접속 중단, 키 변경 감지', async () => {
+    const kh = new KnownHosts(path.join(TMP, 'kh2.json'));
+    await assert.rejects(execOnce({ ...base, port: 2222 }, { knownHosts: kh, askHostKey: async () => false }, 'x'));
+    kh.set('127.0.0.1:2222', 'SHA256:bogus');
+    let seen = null;
+    await execOnce({ ...base, port: 2222 }, { knownHosts: kh, askHostKey: async (i) => { seen = i; return true; } }, 'x');
+    assert.strictEqual(seen.previous, 'SHA256:bogus');
+  });
+
+  console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
+  fs.rmSync(TMP, { recursive: true, force: true });
+  process.exit(fail ? 1 : 0);
+})();

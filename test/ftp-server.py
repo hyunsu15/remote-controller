@@ -1,0 +1,32 @@
+"""
+개발/테스트용 FTP 서버 (pyftpdlib). 실제 운영용 아님!
+  pip install pyftpdlib
+  python test/ftp-server.py
+  - 127.0.0.1:2121  UTF-8
+  - 127.0.0.1:2122  EUC-KR (파일명이 EUC-KR 바이트로 오감)
+  계정: test / 테스트pw
+"""
+import os
+import threading
+from pyftpdlib.authorizers import DummyAuthorizer
+from pyftpdlib.handlers import FTPHandler
+from pyftpdlib.servers import FTPServer
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+
+
+def run(port, enc, root):
+    os.makedirs(root, exist_ok=True)
+    auth = DummyAuthorizer()
+    auth.add_user("test", "테스트pw", root, perm="elradfmwMT")
+    handler = type("H%d" % port, (FTPHandler,), {})
+    handler.authorizer = auth
+    handler.encoding = enc
+    handler.passive_ports = range(30000 + (port - 2121) * 100, 30100 + (port - 2121) * 100)
+    srv = FTPServer(("127.0.0.1", port), handler)
+    print(f"FTP test server ({enc}) on 127.0.0.1:{port} root={root}", flush=True)
+    srv.serve_forever()
+
+
+threading.Thread(target=run, args=(2121, "utf8", os.path.join(BASE, "ftp-utf8")), daemon=True).start()
+run(2122, "euc-kr", os.path.join(BASE, "ftp-euckr"))

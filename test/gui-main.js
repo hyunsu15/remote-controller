@@ -1,0 +1,256 @@
+'use strict';
+/**
+ * GUI 자동 점검: 임시 데이터 폴더 + 테스트 프로파일로 앱을 띄우고 화면을 조작/캡처한다.
+ *   npx electron test/gui-main.js <출력폴더>
+ * (테스트 서버가 실행 중이어야 함)
+ */
+const { app, dialog } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const OUT = process.argv.find((a, i) => i > 1 && !a.startsWith('-') && !a.endsWith('gui-main.js')) || path.join(os.tmpdir(), 'rm-gui');
+fs.mkdirSync(OUT, { recursive: true });
+const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-ud-'));
+app.setPath('userData', ud);
+
+const sec = (s) => 'plain:' + Buffer.from(s).toString('base64');
+const P = (id, name, group, protocol, port, encoding, color) => ({
+  id, name, group, protocol, host: '127.0.0.1', port, username: 'test', passwordEnc: sec('테스트pw'), encoding, color,
+});
+fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({
+  version: 2,
+  vault: [
+    { id: 'v1', label: '작년 비밀번호', secretEnc: sec('old-pw-2025') },
+    { id: 'v2', label: '이번 분기', secretEnc: sec('테스트pw') },
+  ],
+  profiles: [
+    { id: 'p5', name: '모음 자동 시도 SSH', group: '개발', protocol: 'ssh', host: '127.0.0.1', port: 2222, username: 'test', encoding: 'utf8', color: '#61afef', pwMode: 'vault' },
+    P('p1', '테스트 SSH (UTF-8)', '개발', 'ssh', 2222, 'utf8', '#57c27a'),
+    P('p2', '레거시 SSH (EUC-KR)', '운영', 'ssh', 2223, 'euc-kr', '#e5605f'),
+    P('p3', 'FTP 서버 (UTF-8)', '개발', 'ftp', 2121, 'utf8', '#e5b84f'),
+    P('p4', '레거시 FTP (EUC-KR)', '운영', 'ftp', 2122, 'euc-kr', '#c678dd'),
+  ],
+}));
+
+// 이전 실행이 남긴 업로드 흔적 정리
+for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(path.join(__dirname, 'root-euckr', '한글폴더', x), { recursive: true, force: true });
+
+// 깊은 폴더 (IDE 방식 압축 표시 / 빠른 찾기 점검용)
+const DEEP = path.join(__dirname, 'root-utf8', 'deep-proj');
+fs.mkdirSync(path.join(DEEP, 'src', 'main', 'java', 'com', 'example', 'service', 'impl'), { recursive: true });
+fs.writeFileSync(path.join(DEEP, 'src', 'main', 'java', 'com', 'example', 'service', 'impl', 'UserServiceImpl.java'), 'class UserServiceImpl {}');
+fs.writeFileSync(path.join(DEEP, 'src', 'main', 'java', 'com', 'example', 'service', '주문서비스.java'), 'class A {}');
+fs.writeFileSync(path.join(DEEP, 'pom.xml'), '<project/>');
+
+// 호스트 키 확인 등 네이티브 대화상자는 자동 수락
+dialog.showMessageBox = async () => ({ response: 0 });
+dialog.showMessageBoxSync = () => 0;
+
+app.on('browser-window-created', (_e, win) => {
+  const logs = [];
+  win.webContents.on('console-message', (e) => {
+    const { level, message, lineNumber, sourceId } = e;
+    logs.push(`[${level}] ${message} (${path.basename(String(sourceId || ''))}:${lineNumber})`);
+  });
+  win.webContents.on('did-finish-load', async () => {
+    const js = (code) => win.webContents.executeJavaScript(code);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const shot = async (name) => {
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(OUT, name + '.png'), img.toPNG());
+    };
+    try {
+      win.setSize(1440, 900);
+      win.show(); win.focus();
+      await wait(800);
+      await shot('01-welcome');
+
+      // 터미널 (UTF-8)
+      await js(`window.__t1 = App.openTerminal(Profiles.byId('p1')); true`);
+      await wait(2000);
+      await js(`__t1.sendText('ls 한글\\r'); true`);
+      await wait(800);
+      await shot('02-terminal-utf8');
+
+      // 터미널 (EUC-KR)
+      await js(`window.__t2 = App.openTerminal(Profiles.byId('p2')); true`);
+      await wait(2000);
+      await js(`__t2.sendText('echo 안녕\\r'); true`);
+      await wait(800);
+      await shot('03-terminal-euckr');
+
+      // 파일 관리자 (SFTP EUC-KR)
+      await js(`window.__f1 = App.openFiles(Profiles.byId('p2')); true`);
+      await wait(2500);
+      await js(`__f1.remote.go('/한글폴더'); true`);
+      await wait(1000);
+      await shot('04-files-sftp-euckr');
+
+      // 업로드 실행 (로컬 패널 → 원격) : 로컬에 임시 폴더 생성 후 전송
+      const tmpLocal = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-local-'));
+      fs.mkdirSync(path.join(tmpLocal, '올릴폴더'));
+      fs.writeFileSync(path.join(tmpLocal, '올릴폴더', '파일1.txt'), 'x'.repeat(1024 * 1024));
+      fs.writeFileSync(path.join(tmpLocal, '단일파일.txt'), '단일');
+      await js(`__f1.local.go(${JSON.stringify(tmpLocal)}); true`);
+      await wait(800);
+      await js(`(async () => { const items = __f1.local.entries; await __f1.transfer('up', items, __f1.remote.cwd); })(); true`);
+      await wait(2500);
+      await shot('05-after-upload');
+
+      // 같은 이름 재업로드 → 충돌 질문 대화상자
+      await js(`(async () => { const items = __f1.local.entries.filter(e=>!e.isDir); await __f1.transfer('up', items, __f1.remote.cwd); })(); true`);
+      await wait(1500);
+      await shot('06-conflict-dialog');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='덮어쓰기').click(); true`);
+      await wait(1200);
+
+      // 컨텍스트 메뉴
+      await js(`(() => { const r = document.querySelector('.tabview.active .pane.remote .frow[data-path]'); const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('mousedown', {bubbles:true, clientX:b.left+40, clientY:b.top+5})); r.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:b.left+60, clientY:b.top+10})); })(); true`);
+      await wait(400);
+      await shot('07-context-menu');
+      await js(`hideMenu(); true`);
+
+      // FTP EUC-KR
+      await js(`window.__f2 = App.openFiles(Profiles.byId('p4')); true`);
+      await wait(2500);
+      await shot('08-files-ftp-euckr');
+
+      // 일괄 명령
+      await js(`App.openBatch(); true`);
+      await wait(500);
+      await js(`(() => { const t = App.active; t.setAll(true); t.cmd.value = 'df -h'; t.run(); })(); true`);
+      await wait(600);
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='실행').click(); true`);
+      await wait(2500);
+      await shot('09-batch');
+
+      // 프로파일 편집
+      await js(`Profiles.edit(Profiles.byId('p2')); true`);
+      await wait(500);
+      await shot('10-profile-edit');
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'})); true`);
+
+      await wait(400);
+
+      // 남은 대화상자 정리
+      for (let i = 0; i < 5 && await js(`document.querySelectorAll('.modal-back').length`); i++) {
+        await js(`(() => { const bs = [...document.querySelectorAll('.modal-back')].pop().querySelectorAll('.modal-btns button'); bs[0].click(); })(); true`);
+        await wait(300);
+      }
+      // ===== 2차 기능 =====
+      // 비밀번호 모음 자동 시도 (첫 후보 틀림 → 두 번째로 성공)
+      await js(`window.__t5 = App.openTerminal(Profiles.byId('p5')); true`);
+      await wait(4500);
+      await shot('11-vault-rotation-terminal');
+      logs.push('vault term state: ' + await js(`__t5.state`));
+
+      // 비밀번호 모음 관리 창
+      await js(`Vault.open(); true`);
+      await wait(600);
+      await shot('12-vault-modal');
+      await js(`document.querySelector('.modal-btns button').click(); true`);
+      await wait(300);
+
+      // 원격 스크립트 실행 (su → whoami)
+      await js(`__t5.runScript({ name: 'su 테스트', content: 'su -\\nwhoami\\nexit', useDefault: true, responders: [] }); true`);
+      await wait(4000);
+      await shot('13-remote-script');
+      logs.push('script chip: ' + await js(`__t5.scriptChip.textContent`));
+
+      // SFTP 깊은 폴더: 압축 표시
+      await js(`window.__f3 = App.openFiles(Profiles.byId('p1')); true`);
+      await wait(2500);
+      await js(`__f3.remote.go('/deep-proj'); true`);
+      await wait(1800);
+      logs.push('compact: ' + await js(`JSON.stringify(__f3.remote.entries.filter(e=>e.compact).map(e=>e.compact))`));
+      await shot('14-compact-folders');
+
+      // 빠른 찾기 (Ctrl+P)
+      await js(`QuickOpen.open(__f3.remote); true`);
+      await wait(1500);
+      await js(`(() => { const i = document.querySelector('.qo-input'); i.value = 'usi'; i.dispatchEvent(new Event('input')); })(); true`);
+      await wait(500);
+      await shot('15-quick-open');
+      logs.push('quickopen first: ' + await js(`document.querySelector('.qo-item .qo-name') && document.querySelector('.qo-item').textContent`));
+      await js(`document.querySelector('.qo-input').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); true`);
+      await wait(1500);
+      logs.push('after quickopen cwd: ' + await js(`__f3.remote.cwd + ' sel=' + [...__f3.remote.sel].join(',')`));
+
+      // 밝은 테마 + 큰 글자
+      await js(`Settings.set('theme','light'); Settings.set('uiFontSize', 15); true`);
+      await wait(600);
+      await shot('16-light-theme-files');
+      await js(`App.activate(__t1); true`);
+      await wait(500);
+      await shot('17-light-theme-terminal');
+
+      // 설정 창
+      await js(`Settings.open(); true`);
+      await wait(600);
+      await shot('18-settings');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
+      await wait(300);
+      logs.push('theme after cancel: ' + await js(`document.documentElement.className + ' fs=' + getComputedStyle(document.documentElement).fontSize`));
+      await js(`Settings.set('theme','light'); true`);
+
+      // 스크립트 탭: 로컬 cmd 예제 실행 (자동 응답)
+      await js(`App.openScripts(); true`);
+      await wait(800);
+      await js(`(async () => { const t = App.active; const sc = t.items.find(x => x.kind === 'local'); t.select(sc); t.cur.target = 'p1'; t.renderEditor(); t.run(); })(); true`);
+      await wait(3500);
+      await shot('19-scripts-local');
+      logs.push('local out: ' + await js(`(() => { const t = App.active; const b = t.term.buffer.active; let s=''; for (let i=0;i<b.length;i++){ s += b.getLine(i).translateToString(true) + '|'; } return s.replace(/[|]+/g,'|'); })()`));
+
+      // 원격 스크립트 편집 화면
+      await js(`(() => { const t = App.active; t.select(t.items.find(x => x.kind === 'remote')); })(); true`);
+      await wait(400);
+      await shot('20-scripts-remote');
+
+      // 빠른 연결
+      await js(`document.querySelector('#quickConnect').value = 'test@127.0.0.1:2222'; quickConnect('files'); true`);
+      await wait(3000);
+      await shot('21-quick-connect');
+      logs.push('quick tab: ' + await js(`App.active.title + ' state=' + App.active.state`));
+
+      // 프로파일 편집 (모음/변환 옵션)
+      await js(`Profiles.edit(Profiles.byId('p5')); true`);
+      await wait(600);
+      await shot('22-profile-edit-vault');
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
+      await js(`Settings.set('theme','dark'); Settings.set('uiFontSize', 13); true`);
+
+      // 지정 폴더로 다운로드 + 내용 변환(EUC-KR → UTF-8)
+      const tmpDl = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-dl-'));
+      const convSrc = path.join(__dirname, 'root-euckr', '변환테스트.txt');
+      fs.writeFileSync(convSrc, require('iconv-lite').encode('안녕하세요 변환 테스트\r\n둘째 줄', 'euc-kr'));
+      await js(`Settings.set('downloadMode','fixed'); Settings.set('downloadDir', ${JSON.stringify(tmpDl)}); true`);
+      await js(`App.activate(__f1); __f1.convOn = true; __f1.conv.remote = 'euc-kr'; __f1.conv.local = 'utf8'; __f1.drawConv(); __f1.remote.go('/'); true`);
+      await wait(1200);
+      await js(`__f1.remote.selectByPath('/변환테스트.txt'); __f1.remote.transferSelected(); true`);
+      await wait(2500);
+      await shot('23-download-converted');
+      const got = fs.existsSync(path.join(tmpDl, '변환테스트.txt')) ? fs.readFileSync(path.join(tmpDl, '변환테스트.txt')).toString('utf8') : '(없음)';
+      logs.push('converted download: ' + JSON.stringify(got));
+      await js(`Settings.set('downloadMode','pane'); true`);
+      fs.rmSync(tmpDl, { recursive: true, force: true });
+      fs.rmSync(convSrc, { force: true });
+
+      const errs = await js(`JSON.stringify(window.__errors || [])`);
+      fs.writeFileSync(path.join(OUT, 'console.txt'), logs.join('\n') + '\nwindow errors: ' + errs);
+      fs.rmSync(tmpLocal, { recursive: true, force: true });
+      // 테스트 서버 폴더 원상복구
+      for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(path.join(__dirname, 'root-euckr', '한글폴더', x), { recursive: true, force: true });
+      fs.rmSync(DEEP, { recursive: true, force: true });
+    } catch (e) {
+      fs.writeFileSync(path.join(OUT, 'console.txt'), logs.join('\n') + '\nGUI TEST ERROR: ' + e.stack);
+    }
+    win.destroy();
+    app.exit(0);
+  });
+  win.webContents.on('dom-ready', () => {
+    win.webContents.executeJavaScript(`window.__errors=[];window.addEventListener('error',e=>__errors.push(e.message+' @'+e.filename+':'+e.lineno));window.addEventListener('unhandledrejection',e=>__errors.push('rejection: '+(e.reason&&e.reason.message||e.reason)));true`);
+  });
+});
+
+require('../src/main/main.js');
