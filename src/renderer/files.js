@@ -773,7 +773,7 @@ class FilesTab {
       this.connect();
       if (this.isSSH && Settings.get('filesTermAuto')) this.toggleTerm(true);
     }
-    if (this.term && this.termShown) setTimeout(() => this.term.doFit(), 0);
+    if (this.term && this.termShown) setTimeout(() => this.term && this.term.doFit(), 0);
     setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
   }
 

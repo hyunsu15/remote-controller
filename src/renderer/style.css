@@ -176,7 +176,18 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 
 /* ---------- 메인/탭 ---------- */
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-#tabbar { display: flex; background: var(--bg2); min-height: 2.6rem; overflow-x: auto; overflow-y: hidden; flex: none; }
+#tabstrip { display: flex; background: var(--bg2); flex: none; min-width: 0; }
+#tabbar { display: flex; background: var(--bg2); min-height: 2.6rem; overflow-x: auto; overflow-y: hidden; flex: 1; min-width: 0; }
+#btnTabList { flex: none; align-self: center; margin: 0 4px; }
+.tab-pin { display: none; font-size: .75rem; }
+.tab.pinned { min-width: 0; max-width: 160px; }
+.tab.pinned .tab-pin { display: inline; }
+.tab.pinned .tab-close { display: none; }
+.tab.pinned:hover .tab-close { display: inline; }
+.tab.pinned:hover .tab-pin { display: none; }
+.tab.dragging { opacity: .4; }
+.tab.drop-l { box-shadow: inset 2px 0 0 var(--accent); }
+.tab.drop-r { box-shadow: inset -2px 0 0 var(--accent); }
 #tabbar::-webkit-scrollbar { height: 4px; }
 .tab { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 0; max-width: 220px; min-width: 110px; cursor: pointer; border-right: 1px solid var(--bg); color: var(--fg2); position: relative; }
 .tab:hover { background: var(--bg3); }

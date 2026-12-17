@@ -321,6 +321,31 @@ app.on('browser-window-created', (_e, win) => {
       fs.rmSync(tmpDl, { recursive: true, force: true });
       fs.rmSync(convSrc, { force: true });
 
+      // ---- 탭 부가 기능 ----
+      const names = `App.tabs.map(t => (t.pinned ? '*' : '') + t.title).join(' | ')`;
+      logs.push('tabs before: ' + await js(names));
+      await js(`App.togglePin(App.tabs[3]); App.moveTab(App.tabs[App.tabs.length-1], App.tabs[2], false); true`);
+      logs.push('tabs pin+move: ' + await js(names) + ' dom-order-ok=' + await js(`[...document.querySelectorAll('#tabbar .tab')].every((b,i)=>b===App.tabs[i].btn)`));
+      await js(`(() => { const t = App.tabs[2]; const r = t.btn.getBoundingClientRect(); App.tabMenu(t, {clientX:r.left+20, clientY:r.bottom}); })(); true`);
+      await wait(400);
+      await shot('24-tab-menu');
+      await js(`hideMenu(); true`);
+      // 오른쪽 탭 모두 닫기 (연결된 터미널 있으면 한 번만 확인)
+      const n0 = await js(`App.tabs.length`);
+      await js(`App.closeTabs(App.tabs.slice(3)); true`);
+      await wait(500);
+      logs.push('confirm once: ' + await js(`document.querySelectorAll('.modal-back').length`));
+      await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='닫기')?.click(); true`);
+      await wait(1500);
+      logs.push('close right: ' + n0 + ' -> ' + await js(`App.tabs.length`) + ' : ' + await js(names));
+      await js(`App.reopenClosed(); true`);
+      await wait(1500);
+      logs.push('reopened: ' + await js(`App.tabs.length`) + ' last=' + await js(`App.tabs[App.tabs.length-1].title`));
+      await js(`App.tabList({ target: document.querySelector('#btnTabList') }); true`);
+      await wait(300);
+      await shot('25-tab-list');
+      await js(`hideMenu(); true`);
+
       const errs = await js(`JSON.stringify(window.__errors || [])`);
       fs.writeFileSync(path.join(OUT, 'console.txt'), logs.join('\n') + '\nwindow errors: ' + errs);
       fs.rmSync(tmpLocal, { recursive: true, force: true });
