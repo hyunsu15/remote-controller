@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:" />
+  <title>RemoteManager - 원격 종합 관리</title>
+  <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 왼쪽: 프로파일 -->
+    <aside id="sidebar">
+      <div class="side-head">
+        <span class="brand">RemoteManager</span>
+        <button class="icon-btn" id="btnAddProfile" title="새 프로파일 (Ctrl+N / 터미널에서는 Ctrl+Shift+N)">＋</button>
+        <button class="icon-btn" id="btnProfileMenu" title="가져오기/내보내기">⋯</button>
+        <button class="icon-btn" id="btnSettings" title="환경 설정 (테마, 글자 크기, 다운로드 위치)">⚙</button>
+      </div>
+      <div class="quick">
+        <input id="quickConnect" class="search" list="quickHistory" placeholder="빠른 연결: user@host:port" title="Enter: 연결 (SSH는 터미널)&#10;Shift+Enter: 파일 관리자&#10;Ctrl+Enter: 터미널+파일&#10;ftp://user@host:21 처럼 프로토콜 지정 가능" />
+        <select id="quickProto" title="프로토콜"><option value="ssh">SSH</option><option value="ftp">FTP</option><option value="ftps">FTPS</option></select>
+      </div>
+      <datalist id="quickHistory"></datalist>
+      <input id="profileSearch" class="search" placeholder="검색 (이름/호스트/그룹)" />
+      <div id="profileList"></div>
+      <div class="side-foot">
+        <button class="btn small" id="btnBatch" title="여러 서버에 같은 명령 실행">⚡ 일괄 명령</button>
+        <button class="btn small" id="btnScripts" title="스크립트 실행 / 자동 응답">📜 스크립트</button>
+        <button class="btn small" id="btnVault" title="자주 쓰는 비밀번호 모음">🔑 비밀번호 모음</button>
+        <button class="btn small" id="btnLocalOnly" title="신뢰하는 SSH 호스트 키 관리">🛡 호스트 키</button>
+      </div>
+    </aside>
+    <div id="splitter-side" class="splitter-v"></div>
+
+    <!-- 오른쪽: 탭 영역 -->
+    <main id="main">
+      <div id="tabbar"></div>
+      <div id="tabviews">
+        <div id="welcome" class="welcome">
+          <h1>원격 종합 관리</h1>
+          <p>왼쪽에서 프로파일을 <b>더블클릭</b>하면 연결됩니다.<br/>
+            SSH 프로파일: 터미널 + SFTP 파일 관리 / FTP·FTPS 프로파일: 파일 관리</p>
+          <ul>
+            <li>파일 패널 사이, 또는 Windows 탐색기에서 원격 패널로 <b>드래그앤드롭</b>하여 업로드/다운로드</li>
+            <li>폴더를 놓으면 하위 폴더까지 통째로 전송</li>
+            <li>원격 파일을 더블클릭하면 기본 프로그램으로 열고, 저장하면 자동 업로드</li>
+            <li>탭마다 인코딩(UTF-8 / EUC-KR / CP949) 즉시 전환 가능</li>
+            <li>왼쪽 위 <b>빠른 연결</b> 칸에 <code>user@host:port</code> 를 입력하고 Enter</li>
+            <li>파일 관리자에서 <b>Ctrl+P</b>: 깊은 폴더의 파일도 이름 일부로 바로 찾아 이동</li>
+          </ul>
+          <button class="btn primary" id="btnWelcomeAdd">＋ 첫 프로파일 만들기</button>
+        </div>
+      </div>
+      <div id="splitter-xfer" class="splitter-h"></div>
+      <section id="xferPanel">
+        <div class="xfer-head">
+          <span class="title">전송</span>
+          <span id="xferSummary" class="muted"></span>
+          <span class="spacer"></span>
+          <label class="muted">같은 이름이 있으면
+            <select id="xferPolicy">
+              <option value="ask">물어보기</option>
+              <option value="overwrite">덮어쓰기</option>
+              <option value="newer">새롭거나 다른 경우만</option>
+              <option value="skip">건너뛰기</option>
+              <option value="rename">새 이름으로</option>
+            </select>
+          </label>
+          <button class="btn small" id="btnXferClear">완료 항목 지우기</button>
+          <button class="icon-btn" id="btnXferToggle" title="접기/펼치기">▾</button>
+        </div>
+        <div id="xferList"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="ctxMenu" class="ctx hidden"></div>
+  <div id="toasts"></div>
+
+  <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="util.js"></script>
+  <script src="settings.js"></script>
+  <script src="vault.js"></script>
+  <script src="profiles.js"></script>
+  <script src="terminal.js"></script>
+  <script src="files.js"></script>
+  <script src="transfers.js"></script>
+  <script src="batch.js"></script>
+  <script src="quickopen.js"></script>
+  <script src="scripts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
