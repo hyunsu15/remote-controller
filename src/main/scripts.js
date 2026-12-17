@@ -1,0 +1,450 @@
+'use strict';
+/**
+ * 스크립트 기능
+ *  1) 원격 터미널 자동화 : SSH 터미널에 명령을 차례로 입력하고, 비밀번호 프롬프트 등에 자동 응답
+ *  2) 로컬 스크립트 실행 : .cmd/.bat/.ps1/.py/.js/.sh/.vbs 등을 실행, 출력 표시, 프롬프트 자동 응답,
+ *                          RM_HOST / RM_USER / RM_PASSWORD 등 환경변수 제공
+ * 비밀번호는 메인 프로세스 안에서만 치환되며 화면(렌더러)으로 전달되지 않는다.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
+const enc = require('./encoding');
+
+/* ---------------- 저장소 ---------------- */
+class ScriptStore {
+  constructor(file) {
+    this.file = file;
+    try { this.items = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { this.items = null; }
+    if (!Array.isArray(this.items)) this.items = defaultScripts();
+  }
+  persist() {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    fs.writeFileSync(this.file, JSON.stringify(this.items, null, 2), 'utf8');
+  }
+  list() { return this.items; }
+  save(s) {
+    let it = s.id ? this.items.find((x) => x.id === s.id) : null;
+    if (!it) { it = { id: crypto.randomUUID(), createdAt: Date.now() }; this.items.push(it); }
+    Object.assign(it, s, { id: it.id, updatedAt: Date.now() });
+    this.persist();
+    return it;
+  }
+  remove(id) { this.items = this.items.filter((x) => x.id !== id); this.persist(); }
+}
+
+function defaultScripts() {
+  return [
+    {
+      id: crypto.randomUUID(), name: '예제) su 로 계정 전환 후 명령', kind: 'remote', useDefault: true,
+      content: [
+        '# 줄마다 하나씩 터미널에 입력합니다. "#" 은 주석.',
+        '# 비밀번호 프롬프트(Password:, 암호:)가 나오면 {password} 가 자동 입력됩니다.',
+        '# @expect 패턴 => 응답   : 출력에 패턴이 나오면 응답을 입력',
+        '# @wait 패턴             : 출력에 패턴이 나올 때까지 기다림',
+        '# @send 텍스트 / @type 텍스트(엔터 없이) / @sleep 초 / @timeout 초 / @key ctrl-c',
+        '# 치환: {password} {vault:모음이름} {user} {host} {port}',
+        '',
+        '@expect (?i)password for .*: => {password}',
+        'su - root',
+        'whoami',
+        'df -h',
+        'exit',
+      ].join('\n'),
+      responders: [],
+    },
+    {
+      id: crypto.randomUUID(), name: '예제) 로컬 cmd 에서 비밀번호 받기', kind: 'local', useDefault: true,
+      interp: 'cmd', outEnc: 'cp949',
+      content: [
+        '@echo off',
+        'rem RM_HOST / RM_PORT / RM_USER / RM_PASSWORD 환경변수를 쓸 수 있습니다.',
+        'echo 대상 서버: %RM_USER%@%RM_HOST%:%RM_PORT%',
+        'set /p PW=Password: ',
+        'if "%PW%"=="%RM_PASSWORD%" (echo 비밀번호 자동 입력 성공) else (echo 비밀번호 불일치)',
+      ].join('\r\n'),
+      responders: [],
+    },
+  ];
+}
+
+/* ---------------- 치환 ---------------- */
+/** {password} {vault:라벨} {user} {host} {port} */
+function makeResolver({ profile, password, store }) {
+  return (s) => String(s || '').replace(/\{(password|user|host|port|vault:[^}]+)\}/g, (m, k) => {
+    if (k === 'password') return password || '';
+    if (k === 'user') return (profile && profile.username) || '';
+    if (k === 'host') return (profile && profile.host) || '';
+    if (k === 'port') return String((profile && profile.port) || '');
+    if (k.startsWith('vault:')) { const v = store.vaultByLabel(k.slice(6).trim()); return v == null ? m : v; }
+    return m;
+  });
+}
+
+/* ---------------- 자동 응답 ---------------- */
+const DEFAULT_PW_RE = /(password|passphrase|passwd|암호|비밀번호|패스워드)[^\r\n]{0,60}[:：]\s*$/i;
+
+function toRegex(pat) {
+  let p = String(pat || '');
+  let flags = '';
+  if (p.startsWith('(?i)')) { p = p.slice(4); flags = 'i'; }
+  try { return new RegExp(p, flags); }
+  catch (_) { return new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags); }
+}
+
+class Responder {
+  /** rules: [{pattern, response}], useDefault: 비밀번호 프롬프트 기본 응답 */
+  constructor(rules, useDefault, resolve, report) {
+    this.rules = (rules || []).filter((r) => r && r.pattern).map((r) => ({ re: toRegex(r.pattern), response: r.response || '', label: r.pattern }));
+    if (useDefault) this.rules.push({ re: DEFAULT_PW_RE, response: '{password}', label: '비밀번호 프롬프트', secret: true });
+    this.resolve = resolve;
+    this.report = report || (() => {});
+    this.repeat = new Map();
+    this.disabled = false;
+  }
+  add(pattern, response) { this.rules.unshift({ re: toRegex(pattern), response, label: pattern }); }
+  /** tail 에 매칭되면 응답 문자열(엔터 포함) 반환 */
+  check(tail) {
+    if (this.disabled) return null;
+    const lastLines = tail.slice(-400);
+    for (const r of this.rules) {
+      if (r.re.test(lastLines)) {
+        const n = (this.repeat.get(r.label) || 0) + 1;
+        this.repeat.set(r.label, n);
+        if (n > 3) {
+          this.disabled = true;
+          this.report(`같은 프롬프트("${r.label}")가 계속 반복되어 자동 응답을 멈췄습니다. 비밀번호가 틀렸을 수 있습니다.`);
+          return null;
+        }
+        this.report(`자동 응답: ${r.label}`);
+        return this.resolve(r.response) + '\r';
+      }
+    }
+    return null;
+  }
+  /** 명령 입력 등 정상 진행 시 반복 카운터 초기화 */
+  progress() { this.repeat.clear(); }
+}
+
+/* ---------------- 원격 터미널 자동화 ---------------- */
+const PROMPT_RE = /[$#>%][ \t]*$/;
+
+function parseSteps(content) {
+  const steps = [];
+  String(content || '').split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.replace(/\s+$/, '');
+    if (!line.trim() || /^\s*#/.test(line)) return;
+    const m = /^\s*@(\w+)\s*(.*)$/.exec(line);
+    if (m) {
+      const cmd = m[1].toLowerCase();
+      const arg = m[2];
+      if (cmd === 'expect') {
+        const k = arg.indexOf('=>');
+        if (k < 0) throw new Error(`${i + 1}번째 줄: @expect 패턴 => 응답 형식이어야 합니다.`);
+        steps.push({ t: 'expect', pattern: arg.slice(0, k).trim(), response: arg.slice(k + 2).trim(), line: i + 1 });
+      } else if (['wait', 'send', 'type', 'sleep', 'timeout', 'key', 'echo', 'prompt', 'idle'].includes(cmd)) {
+        steps.push({ t: cmd, arg, line: i + 1 });
+      } else {
+        throw new Error(`${i + 1}번째 줄: 알 수 없는 명령 @${cmd}`);
+      }
+    } else {
+      steps.push({ t: 'cmd', arg: line, line: i + 1 });
+    }
+  });
+  return steps;
+}
+
+const KEYS = { 'ctrl-c': '\x03', 'ctrl-d': '\x04', 'ctrl-z': '\x1a', 'ctrl-l': '\x0c', enter: '\r', tab: '\t', esc: '\x1b', 'ctrl-u': '\x15' };
+
+class Automation {
+  /**
+   * @param session TerminalSession (write(str) 를 가짐)
+   * @param script  {content, responders, useDefault}
+   */
+  constructor(session, script, resolve, report) {
+    this.session = session;
+    this.steps = parseSteps(script.content);
+    this.resolve = resolve;
+    this.report = report; // (state, info)
+    this.responder = new Responder(script.responders, script.useDefault !== false, resolve, (m) => this.report('info', { message: m }));
+    this.tail = '';
+    this.lastData = Date.now();
+    this.timeoutMs = 120000;
+    this.idleMs = 400;
+    this.promptRe = PROMPT_RE;
+    this.stopped = false;
+    this.waiters = [];
+  }
+
+  feed(text) {
+    this.lastData = Date.now();
+    this.tail = (this.tail + text).slice(-4000);
+    const resp = this.responder.check(stripAnsi(this.tail));
+    if (resp != null) {
+      this.tail = '';
+      setTimeout(() => this.session.write(resp), 80);
+    }
+    for (const w of this.waiters.slice()) w();
+  }
+
+  send(s) {
+    this.tail = '';
+    this.session.write(s);
+  }
+
+  /** cond() 가 참이 될 때까지 대기 (출력이 올 때마다/주기적으로 확인) */
+  waitFor(cond, timeoutMs, what) {
+    return new Promise((resolve, reject) => {
+      const t0 = Date.now();
+      const check = () => {
+        if (this.stopped) { cleanup(); return reject(new Error('stopped')); }
+        if (cond()) { cleanup(); return resolve(); }
+        if (Date.now() - t0 > timeoutMs) { cleanup(); return reject(new Error(`${Math.round(timeoutMs / 1000)}초 동안 ${what}을(를) 기다렸지만 나타나지 않았습니다.`)); }
+      };
+      const iv = setInterval(check, 100);
+      const cleanup = () => { clearInterval(iv); this.waiters = this.waiters.filter((w) => w !== check); };
+      this.waiters.push(check);
+      check();
+    });
+  }
+
+  /** 셸 프롬프트가 나타나고 잠시 조용해질 때까지 */
+  waitPrompt(timeoutMs) {
+    return this.waitFor(() => Date.now() - this.lastData >= this.idleMs && this.promptRe.test(stripAnsi(this.tail).replace(/\r/g, '')), timeoutMs, '셸 프롬프트');
+  }
+
+  async run() {
+    const total = this.steps.length;
+    this.report('running', { step: 0, total, message: '셸 준비 대기 중' });
+    try {
+      // 접속 직후 프롬프트 대기 (못 찾아도 진행)
+      try { await this.waitPrompt(15000); } catch (e) { if (this.stopped) throw e; }
+      for (let i = 0; i < total; i++) {
+        if (this.stopped) throw new Error('stopped');
+        const s = this.steps[i];
+        this.report('running', { step: i + 1, total, message: describe(s) });
+        switch (s.t) {
+          case 'cmd':
+            this.responder.progress();
+            this.send(this.resolve(s.arg) + '\r');
+            await sleep(150);
+            await this.waitPrompt(this.timeoutMs);
+            break;
+          case 'send': this.send(this.resolve(s.arg) + '\r'); await sleep(200); break;
+          case 'type': this.send(this.resolve(s.arg)); await sleep(100); break;
+          case 'key': {
+            const k = KEYS[s.arg.trim().toLowerCase()];
+            if (!k) throw new Error(`${s.line}번째 줄: 알 수 없는 키 ${s.arg}`);
+            this.send(k); await sleep(200); break;
+          }
+          case 'sleep': await sleep(Math.max(0, parseFloat(s.arg) || 1) * 1000); break;
+          case 'timeout': this.timeoutMs = Math.max(1, parseFloat(s.arg) || 120) * 1000; break;
+          case 'idle': this.idleMs = Math.max(50, parseFloat(s.arg) * 1000 || 400); break;
+          case 'prompt': this.promptRe = toRegex(s.arg); break;
+          case 'expect': this.responder.add(s.pattern, s.response); break;
+          case 'echo': this.report('info', { message: this.resolve(s.arg).replace(/\{password\}/g, '') }); break;
+          case 'wait': {
+            const re = toRegex(s.arg);
+            const startTail = this.tail;
+            void startTail;
+            await this.waitFor(() => re.test(stripAnsi(this.tail)), this.timeoutMs, `"${s.arg}"`);
+            break;
+          }
+          default: break;
+        }
+      }
+      this.report('done', { step: total, total, message: '완료' });
+    } catch (e) {
+      if (this.stopped || e.message === 'stopped') this.report('stopped', { message: '중지됨' });
+      else this.report('error', { message: e.message });
+    }
+  }
+
+  stop() { this.stopped = true; }
+}
+
+function describe(s) {
+  if (s.t === 'cmd') return s.arg.replace(/\{password\}/g, '****').slice(0, 80);
+  if (s.t === 'send' || s.t === 'type') return '@' + s.t + ' ' + s.arg.replace(/\{password\}/g, '****').slice(0, 60);
+  if (s.t === 'expect') return `@expect ${s.pattern}`;
+  return '@' + s.t + ' ' + (s.arg || '');
+}
+
+function stripAnsi(s) {
+  return s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '').replace(/\x1b[()][A-Z0-9]/g, '');
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------- 로컬 스크립트 ---------------- */
+const INTERP = {
+  cmd: { ext: '.cmd', fileEnc: 'cp949', outEnc: 'cp949', label: 'CMD (.cmd/.bat)' },
+  powershell: { ext: '.ps1', fileEnc: 'utf8bom', outEnc: 'utf8', label: 'PowerShell (.ps1)' },
+  python: { ext: '.py', fileEnc: 'utf8', outEnc: 'utf8', label: 'Python (.py)' },
+  node: { ext: '.js', fileEnc: 'utf8', outEnc: 'utf8', label: 'JavaScript (.js, 내장 Node)' },
+  bash: { ext: '.sh', fileEnc: 'utf8', outEnc: 'utf8', label: 'Bash (.sh, Git Bash/WSL)' },
+  vbs: { ext: '.vbs', fileEnc: 'cp949', outEnc: 'cp949', label: 'VBScript (.vbs)' },
+};
+const EXT_INTERP = { '.cmd': 'cmd', '.bat': 'cmd', '.ps1': 'powershell', '.py': 'python', '.pyw': 'python', '.js': 'node', '.mjs': 'node', '.sh': 'bash', '.vbs': 'vbs' };
+
+function findBash() {
+  const cands = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Git', 'bin', 'bash.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'bin', 'bash.exe'),
+  ];
+  for (const c of cands) if (c && fs.existsSync(c)) return c;
+  return 'bash';
+}
+
+let pythonCmd = null;
+function findPython() {
+  if (pythonCmd) return pythonCmd;
+  for (const c of ['python', 'py', 'python3']) {
+    try { const r = spawnSync(c, ['--version'], { windowsHide: true, timeout: 5000 }); if (r.status === 0) return (pythonCmd = c); } catch (_) {}
+  }
+  return (pythonCmd = 'python');
+}
+
+/** 실행 명령 구성 */
+function commandFor(interp, file) {
+  switch (interp) {
+    case 'cmd': return { cmd: process.env.ComSpec || 'cmd.exe', args: ['/d', '/c', file] };
+    case 'powershell': return { cmd: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file] };
+    case 'python': return { cmd: findPython(), args: ['-u', file] };
+    case 'node': return { cmd: process.execPath, args: [file], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    case 'bash': return { cmd: findBash(), args: [file.replace(/\\/g, '/')] };
+    case 'vbs': return { cmd: 'cscript.exe', args: ['//nologo', file] };
+    default: return { cmd: file, args: [] };
+  }
+}
+
+class LocalRun {
+  /**
+   * script: {content, filePath, interp, cwd, outEnc, responders, useDefault, vaultEnv, args}
+   * ctx: {profile, password, store, onData(text), onExit(code), onInfo(msg)}
+   */
+  constructor(id, script, ctx) {
+    this.id = id;
+    this.script = script;
+    this.ctx = ctx;
+    this.tmp = null;
+  }
+
+  start() {
+    const s = this.script;
+    let file = s.filePath && s.filePath.trim();
+    let interp = s.interp && s.interp !== 'auto' ? s.interp : null;
+    if (file) {
+      if (!fs.existsSync(file)) throw new Error('스크립트 파일이 없습니다: ' + file);
+      if (!interp) interp = EXT_INTERP[path.extname(file).toLowerCase()] || 'exe';
+    } else {
+      if (!interp) interp = 'cmd';
+      const info = INTERP[interp];
+      if (!info) throw new Error('알 수 없는 실행 방식: ' + interp);
+      const dir = path.join(os.tmpdir(), 'RemoteManager', 'scripts');
+      fs.mkdirSync(dir, { recursive: true });
+      file = path.join(dir, `run-${this.id}${info.ext}`);
+      let body = String(s.content || '');
+      if (interp === 'cmd' || interp === 'vbs') body = body.replace(/\r?\n/g, '\r\n');
+      if (interp === 'bash') body = body.replace(/\r\n/g, '\n');
+      let buf;
+      if (info.fileEnc === 'utf8bom') buf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]);
+      else buf = enc.encode(body, info.fileEnc);
+      fs.writeFileSync(file, buf);
+      this.tmp = file;
+    }
+    if (interp === 'powershell') file = this.psWrapper(file);
+    const c = commandFor(interp, file);
+    const p = this.ctx.profile;
+    const env = { ...process.env, ...(c.env || {}), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' };
+    if (!c.env || !c.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
+    if (p) {
+      env.RM_HOST = p.host || ''; env.RM_PORT = String(p.port || ''); env.RM_USER = p.username || '';
+      env.RM_PROTOCOL = p.protocol || 'ssh'; env.RM_PASSWORD = this.ctx.password || '';
+    }
+    if (s.vaultEnv) {
+      this.ctx.store.vaultAll().forEach((v, i) => { env['RM_PW_' + (i + 1)] = v.password; env['RM_PW_' + (i + 1) + '_LABEL'] = v.label; });
+    }
+    this.outEnc = enc.norm(s.outEnc || (INTERP[interp] || {}).outEnc || 'utf8');
+    this.decOut = enc.streamDecoder(this.outEnc);
+    this.decErr = enc.streamDecoder(this.outEnc);
+    const resolve = makeResolver({ profile: p, password: this.ctx.password, store: this.ctx.store });
+    this.responder = new Responder(s.responders, s.useDefault !== false, resolve, (m) => this.ctx.onInfo(m));
+    this.tail = '';
+    const cwd = s.cwd && fs.existsSync(s.cwd) ? s.cwd : (s.filePath ? path.dirname(file) : os.homedir());
+    const args = [...c.args, ...splitArgs(s.args || '')];
+    this.child = spawn(c.cmd, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.ctx.onInfo(`실행: ${path.basename(c.cmd)} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}  (출력 인코딩 ${this.outEnc.toUpperCase()})`);
+    this.child.stdout.on('data', (d) => this.onOut(this.decOut.write(d)));
+    this.child.stderr.on('data', (d) => this.onOut(this.decErr.write(d), true));
+    this.child.on('error', (e) => { this.ctx.onInfo('실행 실패: ' + e.message + (e.code === 'ENOENT' ? ' (프로그램이 설치되어 있지 않거나 PATH 에 없습니다)' : '')); this.finish(-1); });
+    this.child.on('close', (code) => this.finish(code));
+  }
+
+  /**
+   * PowerShell 은 입력이 파이프일 때 Read-Host 프롬프트를 출력하지 않아 자동 응답이 불가능하다.
+   * 프롬프트를 출력하는 Read-Host 로 바꿔 끼우고 입출력을 UTF-8 로 맞추는 래퍼를 만든다.
+   */
+  psWrapper(target) {
+    const dir = path.join(os.tmpdir(), 'RemoteManager', 'scripts');
+    fs.mkdirSync(dir, { recursive: true });
+    const w = path.join(dir, `wrap-${this.id}.ps1`);
+    const body = [
+      '$enc = New-Object System.Text.UTF8Encoding $false',
+      '[Console]::OutputEncoding = $enc; [Console]::InputEncoding = $enc; $OutputEncoding = $enc',
+      'function Read-Host {',
+      '  param([Parameter(Position=0)][object]$Prompt, [switch]$AsSecureString, [switch]$MaskInput)',
+      '  if ($Prompt) { [Console]::Out.Write("$Prompt" + \': \') }',
+      '  [Console]::Out.Flush()',
+      '  $l = [Console]::In.ReadLine()',
+      '  if ($AsSecureString) { return (ConvertTo-SecureString $l -AsPlainText -Force) }',
+      '  return $l',
+      '}',
+      `& '${target.replace(/'/g, "''")}' @args`,
+      'exit $LASTEXITCODE',
+    ].join('\r\n');
+    fs.writeFileSync(w, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]));
+    this.tmpWrap = w;
+    return w;
+  }
+
+  onOut(text, isErr) {
+    if (!text) return;
+    this.ctx.onData(isErr ? `\x1b[91m${text}\x1b[0m` : text);
+    this.tail = (this.tail + text).slice(-4000);
+    const resp = this.responder.check(this.tail);
+    if (resp != null) {
+      this.tail = '';
+      setTimeout(() => this.input(resp.replace(/\r$/, '\r\n'), true), 80);
+    }
+  }
+
+  input(text, auto) {
+    if (!this.child || this.child.exitCode != null) return;
+    if (!auto) this.responder.progress();
+    try { this.child.stdin.write(enc.encode(text, this.outEnc)); } catch (_) {}
+  }
+
+  stop() {
+    if (!this.child || this.child.exitCode != null) return;
+    try { spawnSync('taskkill', ['/pid', String(this.child.pid), '/T', '/F'], { windowsHide: true }); } catch (_) { try { this.child.kill(); } catch (__) {} }
+  }
+
+  finish(code) {
+    if (this.finished) return;
+    this.finished = true;
+    for (const t of [this.tmp, this.tmpWrap]) if (t) setTimeout(() => { try { fs.unlinkSync(t); } catch (_) {} }, 1000);
+    this.ctx.onExit(code);
+  }
+}
+
+function splitArgs(s) {
+  const out = [];
+  String(s).replace(/"([^"]*)"|(\S+)/g, (m, a, b) => { out.push(a != null ? a : b); });
+  return out;
+}
+
+module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, INTERP, stripAnsi };
