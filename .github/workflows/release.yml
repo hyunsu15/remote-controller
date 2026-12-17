@@ -1,0 +1,54 @@
+# v1.2.0 같은 태그를 푸시하면 Windows 에서 portable exe 를 빌드해 GitHub Release 에 올린다.
+# 버전은 푸시 전에 package.json 에서 올리고, 같은 이름으로 태그를 붙인다 (예: 1.2.0 → v1.2.0).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 릴리스 노트에 이전 태그 이후 커밋을 넣기 위해
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 태그와 package.json 버전이 같은지 확인
+        shell: bash
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$PKG" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::태그($GITHUB_REF_NAME)와 package.json 버전($PKG)이 다릅니다."
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: exe 빌드
+        run: npx electron-builder --win portable --publish never
+
+      - name: 릴리스 노트 (이전 태그 이후 커밋 메시지)
+        shell: bash
+        run: |
+          PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          RANGE=${PREV:+$PREV..}$GITHUB_REF_NAME
+          {
+            git log --no-merges --format='## %s%n%n%b' "$RANGE" | grep -v '^Co-Authored-By:'
+            if [ -n "$PREV" ]; then echo; echo "**변경 전체:** https://github.com/$GITHUB_REPOSITORY/compare/$PREV...$GITHUB_REF_NAME"; fi
+          } > notes.md
+          cat notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: RemoteManager ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/*-portable.exe

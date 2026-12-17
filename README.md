@@ -7,9 +7,18 @@ Electron + ssh2 + basic-ftp + xterm.js 로 만들었습니다.
 
 | 방법 | 명령 |
 |---|---|
-| 설치 없이 바로 실행 | `dist\RemoteManager-1.0.0-portable.exe` 더블클릭 (다른 PC로 복사해도 됨) |
+| 설치 없이 바로 실행 | [Releases](https://github.com/hyunsu15/remote-controller/releases)에서 `RemoteManager-x.y.z-portable.exe` 를 받아 더블클릭 (다른 PC로 복사해도 됨) |
 | 소스에서 실행 | `npm start` |
 | exe 다시 빌드 | `npm run dist` → `dist\` 폴더 |
+
+### 릴리스
+
+`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 exe 를 빌드해 Releases 에 올립니다. 릴리스 노트는 이전 태그 이후의 커밋 메시지로 채워집니다.
+
+```
+npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0 (큰 변경이면 major)
+git commit -am "chore: v1.2.0" && git tag v1.2.0 && git push origin main v1.2.0
+```
 
 ## 주요 기능
 
