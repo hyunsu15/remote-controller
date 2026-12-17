@@ -1,0 +1,519 @@
+'use strict';
+/**
+ * 원격 파일 시스템 어댑터 (SFTP / FTP / FTPS)
+ * - 외부(렌더러/전송엔진)에는 항상 유니코드 "표시 경로"만 노출한다.
+ * - 내부에서는 서버 인코딩(UTF-8/EUC-KR/CP949)의 바이트를 latin1 문자열로 들고 다닌다.
+ * - 목록 조회 시 표시경로 → 원본바이트경로 캐시를 만들어, 인코딩이 섞여 있거나
+ *   깨진 파일명도 목록에서 선택한 경우에는 정확히 조작할 수 있게 한다.
+ * - 탐색용 채널과 전송용 채널을 분리하여 전송 중에도 탐색 가능, 전송 취소 시 전송 채널만 끊는다.
+ */
+const fs = require('fs');
+const posix = require('path').posix;
+const ftp = require('basic-ftp');
+const enc = require('./encoding');
+const { connectSSH } = require('./ssh');
+
+function permString(mode) {
+  if (mode == null) return '';
+  const t = (mode & 0o170000) === 0o040000 ? 'd' : (mode & 0o170000) === 0o120000 ? 'l' : '-';
+  const r = (b, c) => (mode & b ? c : '-');
+  return t + r(0o400, 'r') + r(0o200, 'w') + r(0o100, 'x') + r(0o040, 'r') + r(0o020, 'w') + r(0o010, 'x') +
+    r(0o004, 'r') + r(0o002, 'w') + r(0o001, 'x');
+}
+
+class BaseFS {
+  constructor(profile) {
+    this.profile = profile;
+    this.encoding = enc.norm(profile.encoding);
+    this.rawCache = new Map(); // 표시경로 → raw 경로
+    this.aborters = new Set();
+  }
+  /** 전송 취소 시 라이브러리 콜백이 오지 않아도 즉시 끝나도록 감싼다 */
+  cancellable(promise) {
+    let abort;
+    const ap = new Promise((_, reject) => { abort = () => reject(new Error('cancelled')); });
+    this.aborters.add(abort);
+    return Promise.race([promise, ap]).finally(() => this.aborters.delete(abort));
+  }
+  abortAll() {
+    for (const a of [...this.aborters]) a();
+    this.aborters.clear();
+  }
+  setEncoding(e) {
+    this.encoding = enc.norm(e);
+    this.rawCache.clear();
+  }
+  toRaw(p) {
+    p = normRemote(p);
+    if (this.rawCache.has(p)) return this.rawCache.get(p);
+    // 부모가 캐시에 있으면 부모 raw + 인코딩된 이름
+    const parent = posix.dirname(p);
+    if (parent !== p && this.rawCache.has(parent)) {
+      const pr = this.rawCache.get(parent);
+      return (pr.endsWith('/') ? pr : pr + '/') + enc.strToRaw(posix.basename(p), this.encoding);
+    }
+    return enc.strToRaw(p, this.encoding);
+  }
+  fromRaw(raw) { return enc.rawToStr(raw, this.encoding); }
+
+  /**
+   * 빠른 찾기용 하위 항목 전체 목록 (BFS). [{p: 표시경로, d: 폴더여부}]
+   * 제한: maxEntries 개, maxMs 밀리초
+   */
+  async bfsIndex(dir, { maxEntries = 30000, maxMs = 20000, onProgress } = {}) {
+    const t0 = Date.now();
+    const out = [];
+    const queue = [normRemote(dir)];
+    let truncated = false;
+    while (queue.length) {
+      if (out.length >= maxEntries || Date.now() - t0 > maxMs) { truncated = true; break; }
+      const d = queue.shift();
+      let kids;
+      try { kids = await this.list(d); } catch (_) { continue; }
+      for (const k of kids) {
+        if (k.isDir && SKIP_DIRS.has(k.name)) continue;
+        out.push({ p: k.path, d: !!k.isDir });
+        if (k.isDir && !k.isLink) queue.push(k.path);
+      }
+      onProgress && onProgress(out.length);
+    }
+    return { entries: out, truncated, method: 'list' };
+  }
+
+  index(dir, opts) { return this.bfsIndex(dir, opts); }
+
+  /**
+   * IDE 방식 "폴더 압축 표시": 하위 항목이 폴더 하나뿐인 폴더를 따라 내려가 마지막 폴더를 알려준다.
+   * return { [dirPath]: { path: 가장깊은폴더, label: 'a/b/c' } }
+   */
+  async compact(dirs, { maxDepth = 25, concurrency = 6 } = {}) {
+    const result = {};
+    const work = dirs.slice(0, 300);
+    const worker = async () => {
+      while (work.length) {
+        const d = work.shift();
+        let cur = d;
+        const names = [posix.basename(d)];
+        for (let i = 0; i < maxDepth; i++) {
+          let kids;
+          try { kids = await this.list(cur); } catch (_) { break; }
+          if (kids.length !== 1 || !kids[0].isDir || kids[0].isLink) break;
+          cur = kids[0].path;
+          names.push(kids[0].name);
+        }
+        if (cur !== d) result[d] = { path: cur, label: names.join('/') };
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    return result;
+  }
+  remember(display, raw) {
+    if (this.rawCache.size > 50000) this.rawCache.clear();
+    this.rawCache.set(normRemote(display), raw);
+  }
+}
+
+const SKIP_DIRS = new Set(['.git', '.svn', '.hg', 'node_modules', '.idea', '.gradle']);
+
+function normRemote(p) {
+  if (!p) return '/';
+  let s = posix.normalize(String(p).replace(/\\/g, '/'));
+  if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
+  return s;
+}
+
+/* ======================= SFTP ======================= */
+function sftpCall(sftp, method, ...args) {
+  return new Promise((resolve, reject) => {
+    sftp[method](...args, (err, res) => (err ? reject(sftpErr(err)) : resolve(res)));
+  });
+}
+function sftpErr(err) {
+  const map = { 2: '파일이나 폴더가 없습니다', 3: '권한이 없습니다', 4: '작업 실패' };
+  const msg = map[err.code] ? `${map[err.code]} (${err.message})` : err.message;
+  const e = new Error(msg);
+  e.code = err.code;
+  return e;
+}
+
+class SftpFS extends BaseFS {
+  constructor(profile, ctx) {
+    super(profile);
+    this.ctx = ctx;
+    this.kind = 'sftp';
+    this.canChmod = true;
+  }
+
+  async open() {
+    this.conn = await connectSSH(this.profile, this.ctx);
+    this.conn.on('close', () => { this.closed = true; this.onClose && this.onClose(); });
+    this.sftp = await this._newChannel();
+    let home = '/';
+    try { home = this.fromRaw(await sftpCall(this.sftp, 'realpath', '.')); } catch (_) {}
+    this.remember(home, enc.strToRaw(home, this.encoding));
+    this.home = home;
+    return home;
+  }
+
+  _newChannel() {
+    return new Promise((resolve, reject) => this.conn.sftp((e, s) => {
+      if (e) return reject(e);
+      s.on('error', () => {}); // 채널 오류로 프로세스가 죽지 않도록
+      resolve(s);
+    }));
+  }
+
+  async _xchan() {
+    if (!this.xsftp) {
+      this.xsftp = await this._newChannel();
+      this.xsftp.on('close', () => { this.xsftp = null; });
+    }
+    return this.xsftp;
+  }
+
+  async _list(sftp, dir) {
+    dir = normRemote(dir);
+    const rawDir = this.toRaw(dir);
+    const items = await sftpCall(sftp, 'readdir', rawDir);
+    const out = [];
+    const links = [];
+    for (const it of items) {
+      if (it.filename === '.' || it.filename === '..') continue;
+      const name = this.fromRaw(it.filename);
+      const p = posix.join(dir, name);
+      const rawP = (rawDir.endsWith('/') ? rawDir : rawDir + '/') + it.filename;
+      this.remember(p, rawP);
+      const a = it.attrs;
+      const parts = String(it.longname ? this.fromRaw(it.longname) : '').split(/\s+/);
+      const e = {
+        name, path: p,
+        isDir: a.isDirectory(), isLink: a.isSymbolicLink(),
+        size: a.size, mtime: a.mtime * 1000,
+        perm: permString(a.mode), mode: a.mode & 0o7777,
+        owner: parts.length > 3 ? parts[2] : String(a.uid),
+        group: parts.length > 3 ? parts[3] : String(a.gid),
+        badName: name.includes('�'),
+      };
+      if (e.isLink) links.push({ e, rawP });
+      out.push(e);
+    }
+    // 심볼릭 링크 대상이 폴더인지 확인
+    await Promise.all(links.map(async ({ e, rawP }) => {
+      try {
+        const st = await sftpCall(sftp, 'stat', rawP);
+        e.isDir = st.isDirectory();
+        if (!e.isDir) e.size = st.size;
+      } catch (_) { /* 깨진 링크 */ }
+    }));
+    return out;
+  }
+
+  list(dir) { return this._list(this.sftp, dir); }
+  async xlist(dir) { return this._list(await this._xchan(), dir); }
+
+  /** SSH 로 find 를 실행해 빠르게 전체 목록 수집. 실패하면 SFTP 목록 조회(BFS)로 대체 */
+  async index(dir, opts = {}) {
+    dir = normRemote(dir);
+    const rawDir = this.toRaw(dir);
+    const max = opts.maxEntries || 50000;
+    const q = (raw) => "'" + raw.replace(/'/g, "'\\''") + "'";
+    const prune = "\\( -name .git -o -name .svn -o -name .hg -o -name node_modules -o -name .idea -o -name .gradle \\) -prune";
+    const cmd = `find ${q(rawDir)} -mindepth 1 ${prune} -o -type d -print 2>/dev/null | head -n ${max} | sed 's|$|/|'; ` +
+      `find ${q(rawDir)} -mindepth 1 ${prune} -o ! -type d -print 2>/dev/null | head -n ${max}`;
+    try {
+      const buf = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), opts.maxMs || 25000);
+        this.conn.exec(Buffer.from(cmd, 'latin1'), (err, stream) => {
+          if (err) { clearTimeout(timer); return reject(err); }
+          const chunks = [];
+          let size = 0;
+          stream.on('data', (d) => { size += d.length; if (size < 64 * 1024 * 1024) chunks.push(d); });
+          stream.stderr.on('data', () => {});
+          stream.on('close', () => { clearTimeout(timer); resolve(Buffer.concat(chunks)); });
+        });
+      });
+      const prefix = rawDir.endsWith('/') ? rawDir : rawDir + '/';
+      const out = [];
+      for (const line of buf.toString('latin1').split('\n')) {
+        if (!line.startsWith(prefix)) continue; // find 가 아닌 출력(배너 등) 무시
+        const isDir = line.endsWith('/') && line.length > prefix.length;
+        const raw = isDir ? line.slice(0, -1) : line;
+        if (raw.length <= prefix.length - 1) continue;
+        const disp = this.fromRaw(raw);
+        this.remember(disp, raw);
+        out.push({ p: disp, d: isDir });
+        if (out.length >= max * 2) break;
+      }
+      if (out.length) return { entries: out, truncated: out.length >= max, method: 'find' };
+    } catch (_) { /* SFTP 전용 계정 등 → BFS */ }
+    return this.bfsIndex(dir, opts);
+  }
+
+  mkdir(p) { return sftpCall(this.sftp, 'mkdir', this.toRaw(p)).then(() => this.remember(p, this.toRaw(p))); }
+  async xmkdir(p) {
+    const s = await this._xchan();
+    const raw = this.toRaw(p);
+    try { await sftpCall(s, 'mkdir', raw); } catch (e) {
+      // 이미 존재하면 무시
+      try { const st = await sftpCall(s, 'stat', raw); if (st.isDirectory()) return; } catch (_) {}
+      throw e;
+    }
+    this.remember(p, raw);
+  }
+
+  async rename(from, to) {
+    await sftpCall(this.sftp, 'rename', this.toRaw(from), this.toRaw(to));
+  }
+
+  async chmod(p, mode) {
+    await sftpCall(this.sftp, 'chmod', this.toRaw(p), mode);
+  }
+
+  async remove(p, isDir, onItem) {
+    if (!isDir) { await sftpCall(this.sftp, 'unlink', this.toRaw(p)); onItem && onItem(p); return; }
+    const kids = await this._list(this.sftp, p);
+    for (const k of kids) await this.remove(k.path, k.isDir && !k.isLink, onItem);
+    await sftpCall(this.sftp, 'rmdir', this.toRaw(p));
+    onItem && onItem(p);
+  }
+
+  async download(remote, local, onProgress, mtime) {
+    const s = await this._xchan();
+    await this.cancellable(new Promise((resolve, reject) => {
+      s.fastGet(this.toRaw(remote), local, {
+        concurrency: 32, chunkSize: 32768,
+        step: (total) => onProgress && onProgress(total),
+      }, (err) => (err ? reject(sftpErr(err)) : resolve()));
+    }));
+    if (mtime) { try { fs.utimesSync(local, new Date(), new Date(mtime)); } catch (_) {} }
+  }
+
+  async upload(local, remote, onProgress, mtime) {
+    const s = await this._xchan();
+    const raw = this.toRaw(remote);
+    await this.cancellable(new Promise((resolve, reject) => {
+      s.fastPut(local, raw, {
+        concurrency: 32, chunkSize: 32768,
+        step: (total) => onProgress && onProgress(total),
+      }, (err) => (err ? reject(sftpErr(err)) : resolve()));
+    }));
+    this.remember(remote, raw);
+    if (mtime) {
+      try { await sftpCall(s, 'utimes', raw, Math.floor(Date.now() / 1000), Math.floor(mtime / 1000)); } catch (_) {}
+    }
+  }
+
+  abortTransfers() {
+    this.abortAll();
+    if (this.xsftp) { try { this.xsftp.end(); } catch (_) {} this.xsftp = null; }
+  }
+
+  close() {
+    this.abortTransfers();
+    try { this.conn && this.conn.end(); } catch (_) {}
+  }
+}
+
+/* ======================= FTP / FTPS ======================= */
+class FtpFS extends BaseFS {
+  constructor(profile, ctx) {
+    super(profile);
+    this.ctx = ctx || {};
+    this.kind = profile.protocol === 'ftps' ? 'ftps' : 'ftp';
+    this.canChmod = true; // SITE CHMOD (서버가 지원하는 경우)
+    this.lock = Promise.resolve();
+    this.xlock = Promise.resolve();
+  }
+
+  /** 전송 채널 직렬화 */
+  xrun(fn) {
+    const next = this.xlock.then(() => this.cancellable((async () => fn(await this._xchan()))()));
+    this.xlock = next.catch(() => {});
+    return next;
+  }
+
+  /** 로그인. 비밀번호 후보를 차례로 시도하고, 성공한 비밀번호는 전송 채널 로그인에 재사용 */
+  async _login() {
+    const p = this.profile;
+    const list = this.goodPw != null ? [{ key: null, password: this.goodPw }]
+      : (Array.isArray(p.candidates) && p.candidates.length ? p.candidates : [{ key: null, password: p.password || '' }]);
+    let c = null, lastErr = null;
+    for (const cand of list) {
+      c = new ftp.Client(30000);
+      c.ftp.encoding = 'latin1'; // 바이트 그대로 받고 직접 디코딩
+      try {
+        await c.access({
+          host: p.host,
+          port: p.port || 21,
+          user: enc.strToRaw(p.username || 'anonymous', this.encoding),
+          password: enc.strToRaw(cand.password || '', this.encoding),
+          secure: this.kind === 'ftps',
+          secureOptions: this.kind === 'ftps' ? { rejectUnauthorized: !p.ftpsInsecure } : undefined,
+        });
+      } catch (e) {
+        c.close();
+        c = null;
+        lastErr = humanizeFtpError(e);
+        if (e && (e.code === 530 || /530/.test(e.message))) continue; // 비밀번호 틀림 → 다음 후보
+        throw lastErr;
+      }
+      if (this.goodPw == null) {
+        this.goodPw = cand.password || '';
+        this.authCandidate = cand;
+        if (cand.key && this.ctx.onAuth) { try { this.ctx.onAuth(p, cand); } catch (_) {} }
+      }
+      break;
+    }
+    if (!c) {
+      if (list.length > 1) throw new Error(`로그인 실패: 비밀번호 후보 ${list.length}개를 모두 시도했지만 맞는 것이 없습니다.`);
+      throw lastErr || new Error('로그인 실패');
+    }
+    if (this.encoding !== 'utf8') {
+      // basic-ftp 가 로그인 후 OPTS UTF8 ON 을 보내므로, 한글 레거시 서버에서는 다시 끈다
+      try { await c.send('OPTS UTF8 OFF'); } catch (_) {}
+    }
+    return c;
+  }
+
+  /** 탐색 채널 직렬화 (basic-ftp 는 한 번에 하나의 작업만 가능) */
+  run(fn) {
+    const next = this.lock.then(() => fn(this.client));
+    this.lock = next.catch(() => {});
+    return next;
+  }
+
+  async open() {
+    this.client = await this._login();
+    this.client.ftp.socket.on('close', () => { this.closed = true; this.onClose && this.onClose(); });
+    const home = this.fromRaw(await this.client.pwd());
+    this.remember(home, enc.strToRaw(home, this.encoding));
+    this.home = home;
+    return home;
+  }
+
+  async _xchan() {
+    if (!this.xclient || this.xclient.closed) this.xclient = await this._login();
+    return this.xclient;
+  }
+
+  async _list(c, dir) {
+    dir = normRemote(dir);
+    const rawDir = this.toRaw(dir);
+    let items;
+    try { items = await c.list(rawDir); } catch (e) { throw humanizeFtpError(e); }
+    const out = [];
+    for (const it of items) {
+      if (it.name === '.' || it.name === '..') continue;
+      // 일부 서버는 전체 경로를 이름으로 돌려준다
+      const rawName = it.name.includes('/') ? it.name.split('/').pop() : it.name;
+      const name = this.fromRaw(rawName);
+      const p = posix.join(dir, name);
+      this.remember(p, (rawDir.endsWith('/') ? rawDir : rawDir + '/') + rawName);
+      let perm = '';
+      if (it.permissions) {
+        const f = (n) => (n & 4 ? 'r' : '-') + (n & 2 ? 'w' : '-') + (n & 1 ? 'x' : '-');
+        perm = (it.isDirectory ? 'd' : it.isSymbolicLink ? 'l' : '-') +
+          f(it.permissions.user) + f(it.permissions.group) + f(it.permissions.world);
+      }
+      out.push({
+        name, path: p,
+        isDir: it.isDirectory, isLink: it.isSymbolicLink,
+        size: it.size, mtime: it.modifiedAt ? it.modifiedAt.getTime() : (parseLooseDate(it.rawModifiedAt) || 0),
+        perm, mode: it.permissions ? (it.permissions.user << 6) | (it.permissions.group << 3) | it.permissions.world : null,
+        owner: it.user ? this.fromRaw(it.user) : '', group: it.group ? this.fromRaw(it.group) : '',
+        badName: name.includes('�'),
+      });
+    }
+    return out;
+  }
+
+  list(dir) { return this.run((c) => this._list(c, dir)); }
+  xlist(dir) { return this.xrun((c) => this._list(c, dir)); }
+
+  mkdir(p) {
+    return this.run(async (c) => {
+      try { await c.send('MKD ' + this.toRaw(p)); } catch (e) { throw humanizeFtpError(e); }
+    });
+  }
+  xmkdir(p) {
+    return this.xrun(async (c) => {
+      try { await c.send('MKD ' + this.toRaw(p)); } catch (e) {
+        // 이미 존재하는 경우 (550) 확인
+        try { await c.cd(this.toRaw(p)); return; } catch (_) {}
+        throw humanizeFtpError(e);
+      }
+    });
+  }
+
+  rename(from, to) {
+    return this.run(async (c) => {
+      try { await c.rename(this.toRaw(from), this.toRaw(to)); } catch (e) { throw humanizeFtpError(e); }
+    });
+  }
+
+  chmod(p, mode) {
+    return this.run(async (c) => {
+      try { await c.send(`SITE CHMOD ${mode.toString(8)} ${this.toRaw(p)}`); } catch (e) { throw humanizeFtpError(e); }
+    });
+  }
+
+  remove(p, isDir, onItem) {
+    return this.run(async (c) => {
+      try {
+        if (isDir) await c.removeDir(this.toRaw(p));
+        else await c.remove(this.toRaw(p));
+        onItem && onItem(p);
+      } catch (e) { throw humanizeFtpError(e); }
+    });
+  }
+
+  async download(remote, local, onProgress, mtime) {
+    await this.xrun(async (c) => {
+      c.trackProgress((info) => onProgress && onProgress(info.bytes));
+      try { await c.downloadTo(local, this.toRaw(remote)); } catch (e) { throw humanizeFtpError(e); }
+      finally { c.trackProgress(); }
+    });
+    if (mtime) { try { fs.utimesSync(local, new Date(), new Date(mtime)); } catch (_) {} }
+  }
+
+  upload(local, remote, onProgress) {
+    return this.xrun(async (c) => {
+      c.trackProgress((info) => onProgress && onProgress(info.bytes));
+      try { await c.uploadFrom(local, this.toRaw(remote)); } catch (e) { throw humanizeFtpError(e); }
+      finally { c.trackProgress(); }
+    });
+  }
+
+  abortTransfers() {
+    this.abortAll();
+    if (this.xclient) { try { this.xclient.close(); } catch (_) {} this.xclient = null; }
+  }
+
+  close() {
+    this.abortTransfers();
+    try { this.client && this.client.close(); } catch (_) {}
+  }
+}
+
+function parseLooseDate(s) {
+  if (!s) return 0;
+  const t = Date.parse(s);
+  return isNaN(t) ? 0 : t;
+}
+
+function humanizeFtpError(e) {
+  const m = String(e && e.message || e);
+  if (/530/.test(m)) return new Error('로그인 실패: 사용자명/비밀번호를 확인하세요. (' + m + ')');
+  if (/550/.test(m)) return new Error('요청 거부(파일 없음/권한 없음/이미 존재): ' + m);
+  if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (호스트/포트 확인): ' + m);
+  if (/ETIMEDOUT|Timeout/i.test(m)) return new Error('시간 초과: ' + m);
+  if (/certificate|self.signed|CERT_/i.test(m)) return new Error('TLS 인증서 검증 실패. 프로파일의 "인증서 검증 안 함" 옵션을 확인하세요. (' + m + ')');
+  return e instanceof Error ? e : new Error(m);
+}
+
+function createRemoteFS(profile, ctx) {
+  if (profile.protocol === 'ftp' || profile.protocol === 'ftps') return new FtpFS(profile, ctx);
+  return new SftpFS(profile, ctx);
+}
+
+module.exports = { createRemoteFS, normRemote, permString };
