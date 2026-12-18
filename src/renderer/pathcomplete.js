@@ -51,6 +51,7 @@ class PathComplete {
       return d.length > 1 ? d.replace(/\/$/, '') : '/';
     }
     d = d.replace(/\//g, '\\');
+    if (/^\\\\?$/.test(d)) return null; // "\\" 만 친 상태
     if (!/^[a-z]:\\|^\\\\/i.test(d)) {
       if (!this.pane.cwd || this.pane.cwd === '::drives') return null;
       d = this.pane.join(this.pane.cwd, d);
@@ -181,7 +182,7 @@ class PathComplete {
       p = p.replace(/\/+/g, '/');
       if (p.length > 1) p = p.replace(/\/$/, '');
     } else {
-      p = v.replace(/\//g, '\\');
+      p = v.replace(/^smb:/i, '').replace(/\//g, '\\');
       if (/^[a-z]:$/i.test(p)) p += '\\';
       if (!/^[a-z]:\\|^\\\\/i.test(p) && this.pane.cwd && this.pane.cwd !== '::drives') p = this.pane.join(this.pane.cwd, p);
       if (!/^[a-z]:\\$/i.test(p)) p = p.replace(/\\+$/, '');
@@ -244,7 +245,13 @@ class PathCrumbs {
     let m = /^([a-z]:)\\?/i.exec(cwd);
     let root, rest;
     if (m) { root = { label: m[1].toUpperCase(), path: m[1].toUpperCase() + '\\' }; rest = cwd.slice(m[0].length); }
-    else if ((m = /^\\\\[^\\]+\\[^\\]+/.exec(cwd))) { root = { label: m[0], path: m[0] }; rest = cwd.slice(m[0].length); }
+    else if ((m = /^\\\\([^\\]+)(?:\\([^\\]+))?/.exec(cwd))) {
+      // 공유 폴더: 내 PC › 🌐 서버 › 공유 › …
+      out.push({ label: '🌐 ' + m[1], path: '\\\\' + m[1] });
+      if (!m[2]) return out;
+      root = { label: m[2], path: m[0] };
+      rest = cwd.slice(m[0].length);
+    }
     else return [{ label: cwd, path: cwd }];
     out.push(root);
     let acc = root.path.replace(/\\$/, '');
@@ -260,9 +267,13 @@ class PathCrumbs {
     this.el.append(this.more);
     ps.forEach((p, i) => {
       const last = i === ps.length - 1;
-      const c = el('span.crumb' + (last ? '.cur' : ''), { title: p.path === '::drives' ? '내 PC' : p.path, onclick: () => { if (!last) this.pane.go(p.path); else this.edit(); } }, p.label);
+      const c = el('span.crumb' + (last ? '.cur' : ''), {
+        title: `${p.path === '::drives' ? '내 PC' : p.path}\n클릭: ${last ? '경로 직접 입력' : '이 폴더로 이동'} · 우클릭: 하위 폴더 목록`,
+        onclick: () => { if (!last) this.pane.go(p.path); else this.edit(); },
+        oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); this.subMenu(e, p, ps[i + 1], last); },
+      }, p.label);
       if (p.path !== '::drives') this.pane.setupDrop(c, { path: p.path });
-      const sep = el('span.crumb-sep', { title: '하위 폴더', onclick: (e) => this.subMenu(e, p, ps[i + 1]) }, '›');
+      const sep = el('span.crumb-sep', { title: `${p.label} 안의 폴더 목록`, onclick: (e) => this.subMenu(e, p, ps[i + 1], last) }, '›');
       this.el.append(el('span.crumb-seg', c, sep));
     });
     this.fit();
@@ -286,9 +297,11 @@ class PathCrumbs {
     showMenu(r.left, r.bottom + 2, this.ps.slice(0, this.hiddenN).reverse().map((p) => ({ label: (p.path === '::drives' ? '💻 ' : '📁 ') + p.label, action: () => this.pane.go(p.path) })));
   }
 
-  async subMenu(e, p, next) {
-    const r = e.currentTarget.getBoundingClientRect();
+  /** p 안의 하위 폴더 메뉴. 맨 위 "p 열기" 덕분에 이름 대신 › 를 눌렀어도 한 번 더 누르면 된다 */
+  async subMenu(e, p, next, isCur) {
     const sepEl = e.currentTarget;
+    const r = sepEl.getBoundingClientRect();
+    const at = e.type === 'contextmenu' ? [e.clientX, e.clientY] : [r.left, r.bottom + 2];
     sepEl.classList.add('open');
     let ents;
     try { ents = await this.complete.list(p.path); } catch (_) { ents = []; }
@@ -296,9 +309,10 @@ class PathCrumbs {
     const coll = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
     const dirs = ents.filter((x) => x.isDir && (this.pane.showHidden || !x.name.startsWith('.'))).sort((a, b) => coll.compare(a.name, b.name));
     const MAX = 300;
-    showMenu(r.left, r.bottom + 2, dirs.length
+    const head = isCur ? [] : [{ label: `📂 ${p.label} 열기`, action: () => this.pane.go(p.path) }, '-'];
+    showMenu(at[0], at[1], [...head, ...(dirs.length
       ? [...dirs.slice(0, MAX).map((d) => ({ label: (next && d.path === next.path ? '▸ ' : '📁 ') + d.name, action: () => this.pane.go(d.path) })),
         dirs.length > MAX ? { label: `… ${dirs.length - MAX}개 더 (경로 칸에 직접 입력)`, disabled: true, action: () => {} } : null]
-      : [{ label: '(하위 폴더 없음)', disabled: true, action: () => {} }]);
+      : [{ label: '(하위 폴더 없음)', disabled: true, action: () => {} }])]);
   }
 }

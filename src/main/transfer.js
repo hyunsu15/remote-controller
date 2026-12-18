@@ -4,12 +4,13 @@
  * - 세션(파일 관리자 탭)마다 하나의 순차 큐, 세션끼리는 병렬
  * - 폴더는 하나의 작업으로 묶어서 재귀 전송 (전체 바이트/파일 수 진행률)
  * - 같은 이름이 있을 때: ask(물어보기) / overwrite / skip / newer(다르거나 새로운 경우만)
+ * - direction 'copy' / 'move': 내 PC 안에서 복사·이동 (되돌리기 기록을 남김)
  */
 const fs = require('fs');
 const path = require('path');
 const posix = path.posix;
 const os = require('os');
-const { safeLocalName } = require('./localfs');
+const { safeLocalName, isNetworkFresh } = require('./localfs');
 const conv = require('./convert');
 
 let seq = 0;
@@ -28,8 +29,17 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, cancelled, sticky, lastEmit, item, ...rest } = job;
+    const { fsys, cancelled, sticky, lastEmit, item, undo, ...rest } = job;
+    rest.canUndo = !!(undo && (undo.created.length || undo.moved.length)) && !job.undone;
     return rest;
+  }
+
+  /** 내 PC 안에서 복사/이동. opts: { tabUid, label, move, items, destDir } */
+  enqueueLocal(opts) {
+    return this.enqueue(localAdapter(), {
+      sessId: 'local:' + (opts.tabUid || ''), label: opts.label || '내 PC', tabUid: opts.tabUid,
+      direction: opts.move ? 'move' : 'copy', items: opts.items, destDir: opts.destDir, local: true,
+    });
   }
 
   emit(job, force) {
@@ -63,6 +73,7 @@ class TransferManager {
         convert: opts.convert && opts.convert.remote && opts.convert.local && conv.normPair(opts.convert) ? opts.convert : null,
         converted: 0, resumed: 0,
         tabUid: opts.tabUid || null,
+        local: !!opts.local,
         item: it,
         fsys, cancelled: false, sticky: opts.resume ? 'resume' : null,
       };
@@ -119,6 +130,7 @@ class TransferManager {
     if (!job) throw new Error('작업이 없습니다.');
     if (['queued', 'running'].includes(job.status)) throw new Error('아직 진행 중인 작업입니다.');
     this.jobs.delete(id);
+    if (job.local) return this.enqueueLocal({ tabUid: job.tabUid, label: job.label, move: job.direction === 'move', items: [job.item], destDir: job.destDir });
     return this.enqueue(fsys, {
       sessId, label: job.label, direction: job.direction, items: [job.item], destDir: job.destDir,
       convert: job.convert, tabUid: job.tabUid, resume: true,
@@ -147,6 +159,7 @@ class TransferManager {
       const differs = existing.size !== src.size || (src.mtime && existing.mtime && Math.abs(existing.mtime - src.mtime) > 2000 && src.mtime > existing.mtime);
       return differs ? 'overwrite' : 'skip';
     }
+    if (pol === 'resume' && job.local) return existing.size === src.size && Math.abs((existing.mtime || 0) - (src.mtime || 0)) < 2000 ? 'skip' : 'overwrite';
     if (pol === 'resume') {
       // 받다 만(더 작은) 파일은 이어받기, 크기가 같으면 이미 끝난 것으로 보고 건너뜀, 더 크면 덮어쓰기
       if ((existing.size || 0) < (src.size || 0)) return 'resume';
@@ -161,7 +174,7 @@ class TransferManager {
       this.send('xfer:ask', {
         askId, jobId: job.id, direction: job.direction, dst,
         src: { size: src.size, mtime: src.mtime }, existing: { size: existing.size, mtime: existing.mtime },
-        canResume: (existing.size || 0) > 0 && existing.size < src.size,
+        canResume: !job.local && (existing.size || 0) > 0 && existing.size < src.size,
       });
     });
     if (resp.action === 'cancel') { job.cancelled = true; throw new Error('cancelled'); }
@@ -175,8 +188,155 @@ class TransferManager {
     job.status = 'running';
     job.startedAt = Date.now();
     this.emit(job, true);
-    if (job.direction === 'down') await this.runDownload(job);
+    if (job.local) await this.runLocal(job);
+    else if (job.direction === 'down') await this.runDownload(job);
     else await this.runUpload(job);
+  }
+
+  /* -------- 내 PC 안에서 복사 / 이동 -------- */
+  async runLocal(job) {
+    const move = job.direction === 'move';
+    const src = job.src;
+    const destDir = job.destDir;
+    const undo = job.undo = { created: [], moved: [], dirsCreated: [], dirsRemoved: [], overwritten: 0 };
+    let st;
+    try { st = await fs.promises.lstat(src); } catch (_) { throw new Error('원본이 없습니다 (지워졌거나 옮겨졌을 수 있습니다): ' + src); }
+    const isDir = st.isDirectory();
+    if (isDir) {
+      const rel = path.relative(src, destDir);
+      if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new Error('폴더를 자기 자신 안으로 복사하거나 옮길 수 없습니다.');
+    }
+    let rootDst = path.join(destDir, job.name);
+    const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+    if (same(path.dirname(src), destDir)) {
+      if (move) { job.current = '같은 폴더라 옮길 필요가 없습니다.'; job.skipped++; job.files = 1; return; }
+      rootDst = copyName(rootDst); // 같은 폴더에 복사 → "이름 - 복사본"
+    }
+    const rootExisted = fs.existsSync(rootDst);
+
+    // 같은 드라이브 이동은 이름만 바꾸면 끝 (폴더도 한 번에)
+    if (move && !rootExisted) {
+      try {
+        await fs.promises.rename(src, rootDst);
+        undo.moved.push([src, rootDst]);
+        job.files = job.filesDone = 1;
+        job.doneBytes = job.totalBytes;
+        return;
+      } catch (e) {
+        if (e.code !== 'EXDEV') throw friendlyFsError(e, src);
+      }
+    }
+
+    // 목록 만들기
+    const plan = [];
+    const dirs = [];
+    if (isDir) {
+      job.current = '목록 수집 중…';
+      this.emit(job, true);
+      job.totalBytes = 0; job.files = 0;
+      const walk = async (sdir, ddir) => {
+        if (job.cancelled) throw new Error('cancelled');
+        dirs.push([sdir, ddir]);
+        const ents = await fs.promises.readdir(sdir, { withFileTypes: true });
+        for (const e of ents) {
+          const sp = path.join(sdir, e.name), dp = path.join(ddir, e.name);
+          if (e.isSymbolicLink()) continue; // 링크는 건너뜀 (순환 위험)
+          if (e.isDirectory()) await walk(sp, dp);
+          else {
+            let s2; try { s2 = await fs.promises.stat(sp); } catch (_) { continue; }
+            plan.push({ src: sp, dst: dp, size: s2.size, mtime: s2.mtimeMs, atime: s2.atimeMs });
+            job.totalBytes += s2.size; job.files++;
+          }
+        }
+        this.emit(job);
+      };
+      await walk(src, rootDst);
+      for (const [, d] of dirs) {
+        if (!fs.existsSync(d)) { fs.mkdirSync(d, { recursive: true }); if (rootExisted) undo.dirsCreated.push(d); }
+        else if (!fs.statSync(d).isDirectory()) throw new Error('같은 이름의 파일이 있어 폴더를 만들 수 없습니다: ' + d);
+      }
+      if (!rootExisted) { if (move) undo.dirsCreated.push(...dirs.map((x) => x[1])); else undo.created.push(rootDst); }
+    } else {
+      job.totalBytes = st.size; job.files = 1;
+      plan.push({ src, dst: rootDst, size: st.size, mtime: st.mtimeMs, atime: st.atimeMs });
+    }
+
+    for (const item of plan) {
+      if (job.cancelled) throw new Error('cancelled');
+      let dst = item.dst;
+      let ex = null;
+      try { ex = fs.statSync(dst); } catch (_) {}
+      if (ex) {
+        if (ex.isDirectory()) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dst);
+        if (same(item.src, dst)) { job.skipped++; job.doneBytes += item.size; continue; }
+        const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtimeMs });
+        if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
+        if (r === 'rename') { dst = uniqueLocal(dst); ex = null; } else undo.overwritten++;
+      }
+      job.current = item.src;
+      const base = job.doneBytes;
+      this.emit(job, true);
+      let done = false;
+      if (move) {
+        try { await fs.promises.rename(item.src, dst); done = true; } catch (e) { if (e.code !== 'EXDEV') throw friendlyFsError(e, item.src); }
+      }
+      if (!done) {
+        await copyFileProgress(job, item.src, dst, item.size, (n) => { job.doneBytes = base + n; this.emit(job); });
+        try { await fs.promises.utimes(dst, new Date(item.atime || item.mtime), new Date(item.mtime)); } catch (_) {}
+        if (move) {
+          try { await fs.promises.unlink(item.src); } catch (e) { throw friendlyFsError(e, item.src); }
+        }
+      }
+      if (move) undo.moved.push([item.src, dst]);
+      else if (rootExisted || !isDir) { if (!ex) undo.created.push(dst); }
+      job.doneBytes = base + item.size;
+      job.filesDone++;
+      this.emit(job);
+    }
+    // 이동: 비워진 원본 폴더 정리 (깊은 것부터)
+    if (move && isDir) {
+      for (const [d] of dirs.slice().reverse()) {
+        try { await fs.promises.rmdir(d); undo.dirsRemoved.push(d); } catch (_) { /* 남은 파일이 있으면 그대로 */ }
+      }
+    }
+  }
+
+  /** 내 PC 복사/이동 되돌리기. 복사한 것은 휴지통으로, 옮긴 것은 제자리로 */
+  async undo(ids) {
+    const out = { restored: 0, trashed: 0, failed: [], overwritten: 0 };
+    const { shell } = require('electron');
+    for (const id of ids.slice().reverse()) {
+      const job = this.jobs.get(id);
+      if (!job || !job.undo || job.undone) continue;
+      if (['queued', 'running'].includes(job.status)) throw new Error('작업이 아직 끝나지 않았습니다. 끝난 뒤에 되돌리세요.');
+      const u = job.undo;
+      out.overwritten += u.overwritten;
+      for (const p of u.created.slice().reverse()) {
+        try {
+          if (!fs.existsSync(p)) continue;
+          // 공유 폴더(네트워크)는 휴지통이 없으니 바로 지운다 (이 작업이 만든 복사본이라 괜찮음)
+          if (await isNetworkFresh(p)) await fs.promises.rm(p, { recursive: true }); else await shell.trashItem(p);
+          out.trashed++;
+        } catch (e) { out.failed.push(p + ': ' + e.message); }
+      }
+      for (const d of u.dirsRemoved.slice().reverse()) { try { fs.mkdirSync(d, { recursive: true }); } catch (_) {} }
+      for (const [from, to] of u.moved.slice().reverse()) {
+        try {
+          if (fs.existsSync(from)) { out.failed.push(`${from}: 원래 자리에 같은 이름이 이미 있습니다`); continue; }
+          fs.mkdirSync(path.dirname(from), { recursive: true });
+          try { await fs.promises.rename(to, from); } catch (e) {
+            if (e.code !== 'EXDEV') throw e;
+            await fs.promises.cp(to, from, { recursive: true, preserveTimestamps: true });
+            await fs.promises.rm(to, { recursive: true, force: true });
+          }
+          out.restored++;
+        } catch (e) { out.failed.push(`${to}: ${e.message}`); }
+      }
+      for (const d of u.dirsCreated.slice().reverse()) { try { await fs.promises.rmdir(d); } catch (_) {} }
+      job.undone = true;
+      this.emit(job, true);
+    }
+    return out;
   }
 
   /* -------- 다운로드: 원격 → 로컬 -------- */
@@ -337,6 +497,51 @@ function uniqueName(p, exists, P) {
     if (!exists(n)) return P.join(dir, n);
   }
   return p;
+}
+
+/** 같은 폴더에 복사할 때 이름: "보고서 - 복사본.txt", "보고서 - 복사본 (2).txt" */
+function copyName(p) {
+  const dir = path.dirname(p), ext = fs.existsSync(p) && fs.statSync(p).isDirectory() ? '' : path.extname(p);
+  const base = path.basename(p, ext);
+  for (let i = 1; i < 10000; i++) {
+    const n = path.join(dir, `${base} - 복사본${i > 1 ? ` (${i})` : ''}${ext}`);
+    if (!fs.existsSync(n)) return n;
+  }
+  return p;
+}
+
+function friendlyFsError(e, p) {
+  const m = { EBUSY: '다른 프로그램이 사용 중입니다', EPERM: '권한이 없거나 다른 프로그램이 사용 중입니다', EACCES: '권한이 없습니다', ENOSPC: '디스크 공간이 부족합니다', ENOENT: '파일이 없습니다' }[e.code];
+  return new Error(m ? `${m}: ${p}` : e.message);
+}
+
+/** 큰 파일은 진행률을 보며 복사, 작은 파일은 OS 복사(빠름). 취소하면 만들던 파일은 지움 */
+async function copyFileProgress(job, from, to, size, onBytes) {
+  if (size < 16 * 1024 * 1024) {
+    try { await fs.promises.copyFile(from, to); } catch (e) { throw friendlyFsError(e, e.path || from); }
+    onBytes(size);
+    return;
+  }
+  await new Promise((resolve, reject) => {
+    const r = fs.createReadStream(from, { highWaterMark: 1024 * 1024 });
+    const w = fs.createWriteStream(to);
+    let n = 0, failed = false;
+    const fail = (e) => {
+      if (failed) return; failed = true;
+      r.destroy(); w.destroy();
+      w.once('close', () => { fs.unlink(to, () => {}); });
+      reject(job.cancelled ? new Error('cancelled') : friendlyFsError(e, from));
+    };
+    job.fsys.active = { abort: () => fail(new Error('cancelled')) };
+    r.on('data', (c) => { n += c.length; onBytes(n); });
+    r.on('error', fail); w.on('error', fail);
+    w.on('finish', resolve);
+    r.pipe(w);
+  }).finally(() => { job.fsys.active = null; });
+}
+
+function localAdapter() {
+  return { active: null, abortTransfers() { if (this.active) this.active.abort(); } };
 }
 
 function uniqueLocal(p) {

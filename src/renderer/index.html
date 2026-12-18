@@ -25,6 +25,7 @@
       <datalist id="quickHistory"></datalist>
       <input id="profileSearch" class="search" placeholder="검색 (이름/호스트/그룹)" />
       <div id="profileList"></div>
+      <button class="btn pc-open" id="btnLocalFiles" title="서버 없이 이 PC 안에서 파일·폴더를 복사/이동합니다 (Ctrl+Shift+E)&#10;두 폴더를 나란히 열고 끌어다 놓기, 즐겨찾기 폴더로 바로 보내기">💻 내 PC 파일 정리</button>
       <div class="side-foot">
         <button class="btn small" id="btnBatch" title="여러 서버에 같은 명령 실행">⚡ 일괄 명령</button>
         <button class="btn small" id="btnScripts" title="스크립트 실행 / 자동 응답">📜 스크립트</button>
@@ -52,6 +53,7 @@
           </ol>
           <p class="muted small">한글이 깨지면 자동으로 인코딩을 바꿉니다 · 단축키와 사용법은 <b>F1</b></p>
           <button class="btn primary" id="btnWelcomeAdd">＋ 첫 서버 추가</button>
+          <button class="btn" id="btnWelcomeLocal" title="서버 없이 이 PC 안에서 복사/이동 (Ctrl+Shift+E)">💻 내 PC 파일 정리</button>
         </div>
       </div>
       <div id="splitter-xfer" class="splitter-h"></div>
@@ -94,6 +96,7 @@
   <script src="terminal.js"></script>
   <script src="pathcomplete.js"></script>
   <script src="files.js"></script>
+  <script src="localfiles.js"></script>
   <script src="transfers.js"></script>
   <script src="batch.js"></script>
   <script src="quickopen.js"></script>

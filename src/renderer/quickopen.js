@@ -115,7 +115,7 @@ const QuickOpen = {
         if (pane.isRemote) {
           const dest = await Settings.downloadTarget(pane.tab.local.cwd);
           if (dest) pane.tab.transfer('down', [item], dest);
-        } else pane.tab.transfer('up', [item], pane.tab.remote.cwd);
+        } else pane.tab.transfer('up', [item], (pane.tab.remote || pane.tab.otherPane(pane)).cwd);
         return;
       }
       if (e.d) return pane.go(e.p);

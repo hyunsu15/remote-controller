@@ -199,7 +199,7 @@ class TerminalTab {
     // 흐린 글씨 제안 채우기 (→ / End / Ctrl+→)
     if (this.state === 'open' && this.suggest.onKey(e)) { e.preventDefault(); return false; }
     // 앱 전체 단축키(F1 등)는 셸로 보내지 않음 — 전역 처리기에서 실행
-    if (['app.help', 'app.nextTab', 'app.prevTab', 'app.reopenTab', 'app.searchServer', 'app.togglePanel', 'app.reconnect'].some((id) => Keys.match(e, id, true))) return false;
+    if (['app.help', 'app.nextTab', 'app.prevTab', 'app.reopenTab', 'app.searchServer', 'app.togglePanel', 'app.reconnect', 'app.localFiles'].some((id) => Keys.match(e, id, true))) return false;
     if (['app.newServer', 'app.closeTab', 'app.split'].some((id) => Keys.match(e, id, true))) return false;
     return true;
   }

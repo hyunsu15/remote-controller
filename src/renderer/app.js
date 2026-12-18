@@ -205,7 +205,7 @@ const App = {
     let info = null;
     if ((tab.kind === 'term' || tab.kind === 'files') && tab.profile) {
       info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote : undefined };
-    } else if (tab.kind === 'scripts' || tab.kind === 'batch') info = { kind: tab.kind, title: tab.title };
+    } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title };
     if (!info) return;
     this.closedStack.push(info);
     if (this.closedStack.length > 20) this.closedStack.shift();
@@ -216,6 +216,7 @@ const App = {
     if (!info) return toast('다시 열 탭이 없습니다.', 'info', 1500);
     if (info.kind === 'scripts') return this.openScripts();
     if (info.kind === 'batch') return this.openBatch();
+    if (info.kind === 'local') return this.openLocal();
     const p = (info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id));
     if (!p) return toast('프로파일이 삭제되어 다시 열 수 없습니다.', 'error');
     if (info.kind === 'term') this.openTerminal(p);
@@ -319,6 +320,13 @@ const App = {
     return this.addTab(new FilesTab(profile, opts));
   },
 
+  /** 💻 내 PC 파일 (서버 연결 없음) — 하나만 열고 다시 누르면 그 탭으로 */
+  openLocal() {
+    const ex = this.tabs.find((t) => t.kind === 'local');
+    if (ex) return this.activate(ex);
+    return this.addTab(new LocalFilesTab());
+  },
+
   openScripts() {
     const ex = this.tabs.find((t) => t.kind === 'scripts');
     if (ex) return this.activate(ex);
@@ -397,6 +405,8 @@ async function init() {
     if (e.key === 'Escape') { e.target.value = ''; Profiles.render(); }
   });
   $('#btnBatch').addEventListener('click', () => App.openBatch());
+  $('#btnLocalFiles').addEventListener('click', () => App.openLocal());
+  $('#btnWelcomeLocal').addEventListener('click', () => App.openLocal());
   $('#btnScripts').addEventListener('click', () => App.openScripts());
   $('#btnSettings').addEventListener('click', () => Settings.open());
   $('#btnTabList').addEventListener('click', (e) => App.tabList(e));
@@ -486,6 +496,7 @@ async function init() {
     }
     else if (M('app.searchServer')) run(() => $('#profileSearch').focus());
     else if (M('app.reopenTab')) run(() => App.reopenClosed());
+    else if (M('app.localFiles')) run(() => App.openLocal());
     else if (M('app.reconnect') && App.active && App.active.reconnect) run(() => App.active.reconnect());
     else if (M('app.split')) run(() => { if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); });
     else if (M('app.togglePanel') && App.active && App.active.kind === 'files' && App.active.isSSH) run(() => App.active.toggleTerm());

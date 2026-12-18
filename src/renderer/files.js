@@ -6,9 +6,12 @@ const DND_TYPE = 'application/x-remotemanager';
 let tabUidSeq = 0;
 
 class Pane {
-  constructor(tab, side) {
+  /** opts (내 PC 탭): { id: 저장 키, title: 패널 이름, cls: CSS 클래스 } */
+  constructor(tab, side, opts = {}) {
     this.tab = tab;
     this.side = side; // 'local' | 'remote'
+    this.opts = opts;
+    this.pid = opts.id || side; // 같은 탭 안에서 패널 구분 (내 PC 탭은 왼쪽/오른쪽 둘 다 local)
     this.cwd = '';
     this.entries = [];
     this.view = [];
@@ -51,7 +54,7 @@ class Pane {
       this.renderList();
     });
     this.head = el('div.pane-head',
-      el('div.pane-title', this.isRemote ? '원격' : '로컬'),
+      el('div.pane-title', this.opts.title || (this.isRemote ? '원격' : '로컬')),
       B('←', '뒤로 (Alt+←)', () => this.back()),
       B('↑', '상위 폴더 (Backspace)', () => this.up()),
       B('⌂', '홈 폴더', () => this.home()),
@@ -66,9 +69,10 @@ class Pane {
       el('button.btn.small', { onclick: () => this.rename(), title: 'F2' }, '이름 변경'),
       el('button.btn.small', { onclick: () => this.remove(), title: 'Delete' }, this.isRemote ? '삭제' : '휴지통'),
       this.isRemote ? el('button.btn.small', { onclick: () => this.chmod() }, '권한') : null,
-      this.isRemote
-        ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
-        : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 원격 현재 폴더로 (F6)' }, '업로드 ▶'),
+      this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
+        : this.isRemote
+          ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
+          : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 원격 현재 폴더로 (F6)' }, '업로드 ▶'),
       el('span.spacer'),
       hiddenBtn,
       this.filterInput);
@@ -80,7 +84,7 @@ class Pane {
     this.listEl = el('div.flist', { tabIndex: 0 });
     this.status = el('div.pane-status');
     this.overlay = el('div.pane-overlay.hidden');
-    this.el = el('div.pane.' + this.side, this.head, this.tools, el('div.ftable', this.thead, this.listEl), this.status, this.overlay);
+    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, el('div.ftable', this.thead, this.listEl), this.status, this.overlay);
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
@@ -99,7 +103,8 @@ class Pane {
     return this.isRemote ? api.call('fs:list', this.tab.fsId, p) : api.call('local:list', p);
   }
 
-  async go(p, { keepSel = false, noHistory = false } = {}) {
+  /** 성공하면 true, 실패하면 false */
+  async go(p, { keepSel = false, noHistory = false, netRetry = false } = {}) {
     if (!p) return;
     if (!this.isRemote && (p === '내 PC')) p = '::drives';
     if (this.isRemote && !this.tab.fsId) return;
@@ -119,11 +124,20 @@ class Pane {
         if (this.tab.lastRemote !== p) this.tab.onRemoteCwd(p);
         this.tab.lastRemote = p;
         if (Settings.get('rememberLastDir') && !this.tab.profile.temp) localStorage.setItem('lastDir_' + this.tab.profile.id, p);
-      } else this.tab.lastLocal = p;
+      } else {
+        this.tab.lastLocal = p;
+        if (this.tab.onLocalCwd) this.tab.onLocalCwd(this, p);
+      }
       this.requestCompact();
+      if (!this.isRemote && NetShare.isUnc(p)) NetShare.remember(p);
+      return true;
     } catch (e) {
+      this.setBusy(null);
+      // 공유 폴더가 로그인을 요구하면 로그인 창 (한 번만: 로그인 직후 또 실패하면 오류만)
+      if (!this.isRemote && !netRetry && NetShare.onGoError(this, p, e)) return false;
       toast(`${this.isRemote ? '원격' : '로컬'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
       if (document.activeElement !== this.pathInput) this.pathInput.value = this.displayPath(); // 입력 중이면 친 값을 남겨 고칠 수 있게
+      return false;
     } finally {
       this.setBusy(null);
     }
@@ -218,14 +232,14 @@ class Pane {
 
   /* ---------- 즐겨찾기 ---------- */
   bookmarks() {
-    if (!this.isRemote) return Bookmarks.norm(JSON.parse(localStorage.getItem('localBookmarks') || '[]'));
+    if (!this.isRemote) return Bookmarks.norm(JSON.parse(localStorage.getItem(this.tab.favKey || 'localBookmarks') || '[]'));
     const p = Profiles.byId(this.tab.profile.id) || this.tab.profile;
     return Bookmarks.norm(p.bookmarks);
   }
 
   async setBookmarks(list) {
     list = Bookmarks.clean(list);
-    if (!this.isRemote) return localStorage.setItem('localBookmarks', JSON.stringify(list));
+    if (!this.isRemote) { localStorage.setItem(this.tab.favKey || 'localBookmarks', JSON.stringify(list)); if (this.tab.onFavsChanged) this.tab.onFavsChanged(); return; }
     const p = Profiles.byId(this.tab.profile.id) || this.tab.profile;
     p.bookmarks = list;
     this.tab.profile.bookmarks = list;
@@ -272,6 +286,7 @@ class Pane {
 
   icon(e) {
     if (this.cwd === '::drives') return '💽';
+    if (e.share) return '🌐';
     if (e.isDir) return e.isLink ? '📂' : '📁';
     const ext = (e.name.split('.').pop() || '').toLowerCase();
     if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'ico'].includes(ext)) return '🖼';
@@ -379,7 +394,8 @@ class Pane {
     else {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
-      if (M('files.newFile')) run(() => this.create('file'));
+      if (this.tab.onPaneKey && this.tab.onPaneKey(e, this)) run(() => {});
+      else if (M('files.newFile')) run(() => this.create('file'));
       else if (M('files.newFolder')) run(() => this.create('dir'));
       else if (M('files.rename')) run(() => this.rename());
       else if (M('files.delete')) run(() => this.remove());
@@ -439,7 +455,7 @@ class Pane {
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
       one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
-      s.length && { label: '원격으로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
+      ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [s.length && { label: '원격으로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
@@ -541,13 +557,16 @@ class Pane {
     if (!s.length || this.cwd === '::drives') return;
     const names = s.slice(0, 12).map((x) => (x.isDir ? '📁 ' : '   ') + x.name).join('\n') + (s.length > 12 ? `\n… 외 ${s.length - 12}개` : '');
     const dirs = s.filter((x) => x.isDir && !x.isLink).length;
-    const msg = this.isRemote
-      ? `원격 서버에서 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
+    // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
+    const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
+    const msg = this.isRemote || net
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '원격 서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '원격 삭제' : '휴지통으로 이동', msg, { ok: '삭제', danger: true }))) return;
+    if (!(await confirmBox(this.isRemote ? '원격 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : '삭제', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
       if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
+      else if (net) await api.call('local:rmPermanent', s.map((x) => x.path));
       else await api.call('local:trash', s.map((x) => x.path));
     } catch (e) { toast('삭제 실패: ' + e.message, 'error', 6000); }
     this.setBusy(null);
@@ -605,7 +624,7 @@ class Pane {
     this._dragging = true;
     setTimeout(() => (this._dragging = false), 0);
     ev.dataTransfer.effectAllowed = 'copyMove';
-    ev.dataTransfer.setData(DND_TYPE, JSON.stringify({ tabUid: this.tab.uid, side: this.side, items }));
+    ev.dataTransfer.setData(DND_TYPE, JSON.stringify({ tabUid: this.tab.uid, side: this.side, pid: this.pid, items }));
     ev.dataTransfer.setData('text/plain', items.map((x) => x.path).join('\n'));
     const ghost = el('div.drag-ghost', items.length === 1 ? items[0].name : `${items.length}개 항목`);
     document.body.append(ghost);
@@ -617,13 +636,14 @@ class Pane {
   setupDrop(node, target) {
     const accept = (ev) => {
       const t = ev.dataTransfer.types;
-      return t.includes(DND_TYPE) || (t.includes('Files') && this.isRemote);
+      return t.includes(DND_TYPE) || (t.includes('Files') && (this.isRemote || !!this.tab.dropLocal));
     };
     node.addEventListener('dragover', (ev) => {
       if (!accept(ev)) return;
       ev.preventDefault();
       ev.stopPropagation();
-      ev.dataTransfer.dropEffect = 'copy';
+      ev.dataTransfer.dropEffect = this.tab.dropLocal && ev.shiftKey ? 'move' : 'copy';
+      if (this.tab.dragHint) this.tab.dragHint(ev, target === '..' ? '상위 폴더' : target ? target.name || target.path : this.cwd);
       node.classList.add('drop-hover');
     });
     node.addEventListener('dragleave', (ev) => { if (!node.contains(ev.relatedTarget)) node.classList.remove('drop-hover'); });
@@ -638,6 +658,7 @@ class Pane {
       } else if (target) destDir = target.compact ? target.compact.path : target.path;
       if (destDir === '::drives') return toast('드라이브 목록에는 놓을 수 없습니다.', 'error');
 
+      if (this.tab.dropLocal) return this.tab.dropFromEvent(ev, destDir);
       const raw = ev.dataTransfer.getData(DND_TYPE);
       if (raw) {
         const d = JSON.parse(raw);

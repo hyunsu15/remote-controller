@@ -370,6 +370,18 @@ function registerIpc() {
   });
   handle('local:reveal', (p) => shell.showItemInFolder(p));
   handle('local:exists', (p) => fs.existsSync(p));
+  // 네트워크 공유 폴더
+  handle('local:netUses', () => localfs.netUses());
+  handle('local:connectShare', (o) => localfs.connectShare(o));
+  handle('local:isNetwork', (p) => localfs.isNetworkFresh(p));
+  handle('local:rmPermanent', (paths) => localfs.removePermanent(paths));
+  handle('local:places', () => {
+    const out = [];
+    for (const [k, label, icon] of [['desktop', '바탕 화면', '🖥'], ['documents', '문서', '📄'], ['downloads', '다운로드', '⬇'], ['pictures', '사진', '🖼'], ['videos', '동영상', '🎞'], ['music', '음악', '🎵'], ['home', '내 폴더', '🏠']]) {
+      try { const p = app.getPath(k); if (p && fs.existsSync(p)) out.push({ label, icon, path: p }); } catch (_) {}
+    }
+    return out;
+  });
   handle('local:statMany', async (paths) => {
     const out = [];
     for (const p of paths) {
@@ -388,7 +400,9 @@ function registerIpc() {
   /* ---- 전송 ---- */
   handle('xfer:enqueue', (opts) => transfers.enqueue(getFs(opts.sessId), opts));
   handle('xfer:cancel', (jid) => transfers.cancel(jid));
-  handle('xfer:retry', (jid, sessId) => transfers.retry(jid, getFs(sessId), sessId));
+  handle('xfer:retry', (jid, sessId) => transfers.retry(jid, sessId ? getFs(sessId) : null, sessId));
+  handle('xfer:local', (opts) => transfers.enqueueLocal(opts));
+  handle('xfer:undo', (ids) => transfers.undo(ids));
   handle('xfer:clear', () => transfers.clearFinished());
   handle('xfer:policy', (p) => transfers.setPolicy(p));
   handle('xfer:answer', (askId, resp) => transfers.answer(askId, resp));

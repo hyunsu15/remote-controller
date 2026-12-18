@@ -67,18 +67,20 @@ const Transfers = {
       $('#xferList').prepend(row);
     }
     const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : (j.status === 'done' ? 100 : 0);
-    const statusText = {
-      queued: '대기', running: '전송 중', done: '완료', error: '오류', cancelled: '취소됨', skipped: '건너뜀',
+    const local = j.direction === 'copy' || j.direction === 'move';
+    const statusText = j.undone ? '되돌림' : {
+      queued: '대기', running: local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '오류', cancelled: '취소됨', skipped: '건너뜀',
     }[j.status];
+    const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
     const s = this.speed.get(j.id);
     const bps = s ? s.bps : 0;
     const eta = j.status === 'running' && bps > 0 && j.totalBytes ? fmtDuration((j.totalBytes - j.doneBytes) / bps) : '';
     const elapsed = j.endedAt && j.startedAt ? (j.endedAt - j.startedAt) / 1000 : 0;
     const avg = elapsed > 0 ? j.doneBytes / elapsed : 0;
-    row.className = 'xrow ' + j.status;
+    row.className = 'xrow ' + j.status + (j.undone ? ' undone' : '');
     row.innerHTML = '';
     row.append(
-      el('span.xdir', { title: j.direction === 'up' ? '업로드' : '다운로드' }, j.direction === 'up' ? '⬆' : '⬇'),
+      el('span.xdir' + (local ? '.local' : ''), { title: DIR[1] }, DIR[0]),
       el('div.xname', { title: `${j.src}\n→ ${j.destDir}` },
         el('div', (j.isDir ? '📁 ' : '') + j.name, el('span.muted', `  ${j.label}`)),
         el('div.xsub.muted', j.status === 'error' ? el('span.err', j.error) :
@@ -98,11 +100,15 @@ const Transfers = {
           ? el('button.icon-btn.tiny', { title: '다시 시도 — 받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다', onclick: () => this.retry(j) }, '⟳')
           : el('span.xbtn-ph'));
     if (j.status !== 'running') this.speed.delete(j.id);
-    if (j.status === 'error') toastOnce(j.id, `전송 실패: ${j.name} — ${j.error}`);
+    if (j.status === 'error') toastOnce(j.id, `${local ? (j.direction === 'move' ? '이동' : '복사') : '전송'} 실패: ${j.name} — ${j.error}`);
     this.summary();
   },
 
   async retry(j) {
+    if (j.direction === 'copy' || j.direction === 'move') {
+      try { await api.call('xfer:retry', j.id, null); this.rows.get(j.id)?.remove(); this.rows.delete(j.id); this.jobs.delete(j.id); this.summary(); } catch (e) { toast('다시 시도 실패: ' + e.message, 'error'); }
+      return;
+    }
     const tab = App.tabs.flatMap((t) => [t, t.files]).find((t) => t && t.kind === 'files' && t.uid === j.tabUid);
     if (!tab) return toast('이 전송을 시작한 파일 탭이 닫혀 있어 다시 시도할 수 없습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).', 'error', 6000);
     if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 재연결 후 다시 시도하세요.', 'error');
