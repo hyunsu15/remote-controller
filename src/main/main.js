@@ -16,6 +16,8 @@ const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
 const { ScriptStore, Automation, LocalRun, makeResolver, INTERP } = require('./scripts');
 const { Scheduler } = require('./scheduler');
+const opener = require('./opener');
+const { withHint } = require('./errors');
 
 let win = null;
 let store, knownHosts, transfers, scriptStore, scheduler;
@@ -64,7 +66,7 @@ function sshCtx() {
 function handle(channel, fn) {
   ipcMain.handle(channel, async (_e, ...args) => {
     try { return { ok: true, data: await fn(...args) }; }
-    catch (err) { return { ok: false, error: (err && err.message) || String(err) }; }
+    catch (err) { return { ok: false, error: withHint((err && err.message) || String(err)) }; }
   });
 }
 
@@ -128,6 +130,27 @@ function registerIpc() {
   handle('profiles:addPw', (id, entry) => store.addPw(id, entry));
   handle('profiles:revealPw', (id, entryId) => store.revealPw(id, entryId));
   handle('profiles:reorder', (ids) => store.reorder(ids));
+  /** 연결 테스트: 저장하지 않은 입력값으로 접속 → 홈 폴더 목록까지 확인 */
+  handle('conn:test', async (d) => {
+    let base = {};
+    if (d.id) { try { base = store.getFull(d.id); } catch (_) {} }
+    const prof = { ...base, ...d, id: d.id || 'conn-test' };
+    prof.password = d.password || base.password || '';
+    prof.passphrase = d.passphrase || base.passphrase || '';
+    const cands = [];
+    const add = (c) => { if (c.password && !cands.some((x) => x.password === c.password)) cands.push(c); };
+    if (d.password) add({ key: 'override', password: d.password });
+    (d.pwListPlain || []).forEach((pw) => add({ key: 'override', password: pw }));
+    (base.candidates || []).forEach(add);
+    prof.candidates = cands;
+    const t0 = Date.now();
+    const f = createRemoteFS(prof, sshCtx());
+    try {
+      const home = await f.open();
+      try { await f.list(home); } catch (_) {}
+      return { ms: Date.now() - t0, home, encoding: f.encoding };
+    } finally { try { f.close(); } catch (_) {} }
+  });
   const stamp = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
   handle('profiles:export', async (includeSecrets, pass, ids, suggestName) => {
     const r = await dialog.showSaveDialog(win, {
@@ -207,18 +230,18 @@ function registerIpc() {
     }
     return prof;
   };
-  handle('term:open', async (profileId, cols, rows, override) => {
+  handle('term:open', async (profileId, cols, rows, override, opts) => {
     const prof = profileFor(profileId, override);
     if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 프로파일은 터미널을 지원하지 않습니다.');
     const id = newId('t');
     const t = new TerminalSession(id, prof, send);
-    await t.open(sshCtx(), cols, rows);
+    await t.open(sshCtx(), cols, rows, opts && opts.cwd);
     terms.set(id, t);
-    return { id, encoding: t.encoding };
+    return { id, ...t.encInfo() };
   });
   ipcMain.on('term:write', (_e, id, data) => { const t = terms.get(id); if (t) t.write(data); });
   ipcMain.on('term:resize', (_e, id, cols, rows) => { const t = terms.get(id); if (t) t.resize(cols, rows); });
-  handle('term:setEncoding', (id, e) => { const t = terms.get(id); if (t) t.setEncoding(e); });
+  handle('term:setEncoding', (id, e) => { const t = terms.get(id); if (t) { t.setEncoding(e); return t.encInfo(); } });
   handle('term:close', (id) => { const t = terms.get(id); if (t) { t.close(); terms.delete(id); } });
 
   /* ---- 원격 파일 ---- */
@@ -231,25 +254,27 @@ function registerIpc() {
   handle('fs:open', async (profileId, override) => {
     const prof = profileFor(profileId, override);
     const f = createRemoteFS(prof, sshCtx());
-    const home = await f.open();
     const id = newId('f');
+    f.onAutoEncoding = (e) => send('fs:autoEncoding', id, e);
+    const home = await f.open();
     f.onClose = () => send('fs:closed', id);
     fsSess.set(id, f);
     let start = home;
     if (prof.remoteDir) {
       try { await f.list(prof.remoteDir); start = prof.remoteDir; } catch (_) {}
     }
-    return { id, home, start, kind: f.kind, canChmod: f.canChmod, encoding: f.encoding };
+    return { id, home, start, kind: f.kind, canChmod: f.canChmod, ...f.encInfo() };
   });
   handle('fs:list', (id, p) => getFs(id).list(p));
   handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
+  handle('fs:createFile', (id, p) => getFs(id).createFile(p));
   handle('fs:rename', (id, a, b) => getFs(id).rename(a, b));
   handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
   handle('fs:remove', async (id, items) => {
     const f = getFs(id);
     for (const it of items) await f.remove(it.path, it.isDir && !it.isLink);
   });
-  handle('fs:setEncoding', (id, e) => getFs(id).setEncoding(e));
+  handle('fs:setEncoding', (id, e) => { const f = getFs(id); f.setEncoding(e); return f.encInfo(); });
   handle('fs:index', (id, dir) => getFs(id).index(dir));
   /** 미리보기: 앞부분만 읽어 base64 로 */
   const headMax = (m) => Math.max(1024, Math.min(parseInt(m, 10) || 1024 * 1024, 20 * 1024 * 1024));
@@ -285,7 +310,7 @@ function registerIpc() {
   });
 
   /** 원격 파일 열기/편집: 임시 폴더로 받아 기본 프로그램으로 열고, 저장하면 자동 업로드 */
-  handle('fs:edit', async (id, remotePath, mtime, convert) => {
+  handle('fs:edit', async (id, remotePath, mtime, convert, how) => {
     const f = getFs(id);
     const h = crypto.createHash('md5').update(id + remotePath).digest('hex').slice(0, 10);
     const dir = path.join(os.tmpdir(), 'RemoteManager', h);
@@ -315,14 +340,13 @@ function registerIpc() {
           finally { if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} } }
           send('notify', { type: 'ok', text: `저장된 내용을 업로드했습니다${src !== local ? ` (${convert.local.toUpperCase()}→${convert.remote.toUpperCase()} 변환)` : ''}: ${remotePath}`, refreshFs: id });
         } catch (e) {
-          send('notify', { type: 'error', text: `자동 업로드 실패 (${remotePath}): ${e.message}` });
+          send('notify', { type: 'error', text: withHint(`자동 업로드 실패 (${remotePath}): ${e.message}`) });
         }
       }, 700);
     });
     if (!watchers.has(id)) watchers.set(id, []);
     watchers.get(id).push({ local, w });
-    const err = await shell.openPath(local);
-    if (err) throw new Error('파일을 열 수 없습니다: ' + err);
+    await opener.openWith(local, how);
     return { local, converted };
   });
 
@@ -333,7 +357,17 @@ function registerIpc() {
   handle('local:mkdir', (p) => fs.promises.mkdir(p));
   handle('local:rename', (a, b) => fs.promises.rename(a, b));
   handle('local:trash', async (paths) => { for (const p of paths) await shell.trashItem(p); });
-  handle('local:open', async (p) => { const e = await shell.openPath(p); if (e) throw new Error(e); });
+  handle('local:open', (p, how) => opener.openWith(p, how));
+  handle('local:createFile', (p) => fs.promises.writeFile(p, '', { flag: 'wx' }));
+  handle('open:editors', () => opener.detectEditors());
+  handle('open:pickProgram', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '열 프로그램 선택', properties: ['openFile'],
+      defaultPath: process.env.ProgramFiles || undefined,
+      filters: [{ name: '프로그램', extensions: ['exe'] }, { name: '모든 파일', extensions: ['*'] }],
+    });
+    return r.canceled ? null : r.filePaths[0];
+  });
   handle('local:reveal', (p) => shell.showItemInFolder(p));
   handle('local:exists', (p) => fs.existsSync(p));
   handle('local:statMany', async (paths) => {
@@ -418,7 +452,7 @@ function registerIpc() {
         const r = await execOnce(prof, ctx, command, (timeoutSec || 120) * 1000);
         send('batch:result', runId, pid, { status: 'done', ...r });
       } catch (e) {
-        send('batch:result', runId, pid, { status: 'error', error: e.message });
+        send('batch:result', runId, pid, { status: 'error', error: withHint(e.message) });
       }
     }));
   });

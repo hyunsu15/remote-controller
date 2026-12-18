@@ -182,12 +182,83 @@ const State = {
   encodings: [],
 };
 
+const encLabel = (id) => (id === 'auto' ? '자동 감지' : (State.encodings.find((x) => x.id === id) || { label: String(id).toUpperCase() }).label);
+
+/** 인코딩 선택칸 (맨 위 "자동 감지"). s.setDetected(enc) 로 자동이 고른 값을 표시 */
 function encodingSelect(value, onchange) {
-  const s = el('select.enc-select', { title: '문자 인코딩', onchange: () => onchange(s.value) },
-    State.encodings.map((e) => el('option', { value: e.id }, e.label)));
-  s.value = value || 'utf8';
+  const autoOpt = el('option', { value: 'auto' }, '자동 감지');
+  const s = el('select.enc-select', {
+    title: '문자 인코딩 — "자동 감지"는 한글이 깨져 보이면 EUC-KR(CP949)로 알아서 바꿉니다. 직접 고르면 그 값으로 고정됩니다.',
+    onchange: () => onchange(s.value),
+  }, autoOpt, State.encodings.map((e) => el('option', { value: e.id }, e.label)));
+  s.value = value || 'auto';
+  s.setDetected = (d) => { autoOpt.textContent = d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; };
   return s;
 }
+
+/**
+ * 재연결 버튼 (터미널·파일 툴바의 상태 표시 바로 옆). 끊기면 눈에 띄게 바뀐다.
+ * btn.setState('open'|'connecting'|'closed')
+ */
+function reconnectBtn(onClick, compact) {
+  const b = el('button.btn.small.reconnect', { type: 'button', onclick: onClick });
+  b.setState = (st) => {
+    const closed = st === 'closed';
+    b.classList.toggle('attention', closed);
+    b.textContent = closed ? '⟳ 다시 연결' : (compact ? '⟳' : '⟳ 재연결');
+    b.title = `${closed ? '다시 연결' : '연결을 끊고 다시 연결'} (${Keys.label('app.reconnect')})`;
+  };
+  b.setState('connecting');
+  return b;
+}
+
+/**
+ * 끊기면 자동 재연결. 보이는 탭은 3초→10초→30초→60초 간격으로 다시 시도하고,
+ * 안 보이는 탭은 그 탭을 열 때 연결한다 (탭 여러 개가 한꺼번에 붙지 않게).
+ * tab: { el, reconnect(auto) }, onTick({left} | {hidden} | {cancelled})
+ */
+const RETRY_DELAYS = [3, 10, 30, 60];
+class AutoReconnect {
+  constructor(tab, onTick) {
+    this.tab = tab;
+    this.onTick = onTick;
+    this.n = 0;
+    this.timer = null;
+    this.tick = null;
+    this.pending = false;
+    this.cancelBtn = el('button.btn.small.hidden', { type: 'button', title: '이번 자동 재연결을 멈춥니다', onclick: () => this.stop(true) }, '자동 연결 취소');
+  }
+  get visible() { return !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
+  clear() { clearTimeout(this.timer); clearInterval(this.tick); this.timer = this.tick = null; }
+  /** byUser: 사용자가 취소 */
+  stop(byUser) {
+    const was = this.pending;
+    this.clear();
+    this.pending = false;
+    this.cancelBtn.classList.add('hidden');
+    if (byUser && was) this.onTick({ cancelled: true });
+  }
+  /** 연결 성공 */
+  reset() { this.stop(); this.n = 0; }
+  /** 끊김/재연결 실패 뒤. 반환: 기다릴 초 | -1(탭을 열 때) | 0(재시도 안 함) */
+  start() {
+    this.clear();
+    if (!Settings.get('autoReconnect') || this.n >= RETRY_DELAYS.length) { this.stop(); return 0; }
+    this.pending = true;
+    this.cancelBtn.classList.remove('hidden');
+    if (!this.visible) { this.onTick({ hidden: true }); return -1; }
+    const wait = RETRY_DELAYS[this.n++];
+    let left = wait;
+    this.onTick({ left });
+    this.tick = setInterval(() => { if (--left > 0) this.onTick({ left }); }, 1000);
+    this.timer = setTimeout(() => this.fire(), wait * 1000);
+    return wait;
+  }
+  fire() { this.stop(); this.tab.reconnect(true); }
+  /** 탭이 보이게 됐을 때: 기다리던 재연결을 바로 */
+  onShow() { if (this.pending && !this.timer) this.fire(); }
+}
+const isAuthError = (msg) => /인증 실패|로그인 실패|인증에 실패|비밀번호가 틀/.test(msg || '');
 
 /** 수평/수직 분할 바 드래그 */
 function makeSplitter(handle, { onMove, cursor }) {

@@ -148,6 +148,10 @@ function startServer(port, enc, root) {
                 }
                 if (cmd === 'exit') { if (prompt === '# ') { prompt = '$ '; w(prompt); continue; } s.exit(0); s.end(); return; }
                 if (/^su( |$)/.test(cmd)) { mode = 'su'; w('Password: '); continue; }
+                // 재연결 테스트용: drop = 연결 강제 끊기, cd = 프롬프트에 폴더 표시 (user@host:dir$)
+                if (cmd === 'drop') { client.end(); return; }
+                const cd = /^\s*cd\s+(?:--\s+)?(.+)$/.exec(cmd);
+                if (cd) { const d = cd[1].replace(/^'(.*)'$/, '$1').replace(/^~\/'(.*)'$/, '~/$1'); prompt = `test@srv:${d}$ `; w(prompt); continue; }
                 if (cmd) w(`입력한 명령: ${cmd}\r\n한글 출력 테스트: 가나다라마바사 ㄱㄴㄷ 뷁\r\n`);
                 w(prompt);
               } else if (b === 127) {

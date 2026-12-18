@@ -48,7 +48,8 @@ const Profiles = {
       for (const p of groups.get(g)) list.append(this.renderItem(p));
     }
     if (!State.profiles.length) {
-      list.append(el('div.empty', '프로파일이 없습니다.', el('br'), '＋ 버튼으로 추가하세요.'));
+      list.append(el('div.empty', '등록된 서버가 없습니다.', el('br'),
+        el('button.btn.small.primary', { style: { marginTop: '8px' }, onclick: () => this.edit(null) }, '＋ 서버 추가')));
     }
     $('#welcome') && ($('#btnWelcomeAdd').style.display = State.profiles.length ? 'none' : '');
   },
@@ -56,6 +57,7 @@ const Profiles = {
   renderItem(p) {
     const item = el('div.profile', {
       dataset: { id: p.id }, tabIndex: 0,
+      title: `${p.name || p.host}\n더블클릭 또는 Enter: ${this.isSSH(p) ? '터미널' : '파일 관리자'} 열기 · 우클릭: 메뉴`,
       ondblclick: () => this.connectDefault(p),
       onkeydown: (e) => { if (e.key === 'Enter') this.connectDefault(p); if (e.key === 'Delete') this.remove(p); if (e.key === 'F2') this.edit(p); },
       oncontextmenu: (e) => { e.preventDefault(); this.menu(p, e.clientX, e.clientY); },
@@ -67,8 +69,8 @@ const Profiles = {
     this.usesList(p) ? el('span.badge.vault', { title: `비밀번호 ${p.pwList.length}개 중 자동 시도` }, '🔑') : null,
     el('span.badge.' + (p.protocol || 'ssh'), this.protoLabel(p)),
     el('div.pactions',
-      this.isSSH(p) ? el('button.icon-btn.tiny', { title: '터미널', onclick: (e) => { e.stopPropagation(); App.openTerminal(p); } }, '⌨') : null,
-      el('button.icon-btn.tiny', { title: '파일 관리자', onclick: (e) => { e.stopPropagation(); App.openFiles(p); } }, '🗂')));
+      this.isSSH(p) ? el('button.btn.small.pact', { title: '터미널로 연결 (명령 입력)', onclick: (e) => { e.stopPropagation(); App.openTerminal(p); } }, '⌨ 터미널') : null,
+      el('button.btn.small.pact', { title: '파일 관리자로 연결 (업로드·다운로드·편집)', onclick: (e) => { e.stopPropagation(); App.openFiles(p); } }, '🗂 파일')));
     return item;
   },
 
@@ -168,7 +170,7 @@ const Profiles = {
     const f = {};
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
     f.addr = el('input.input.mono', { placeholder: 'user@host:port 한 줄로 입력 → 아래 칸 자동 채움 (ftp://… sftp://… 가능)' });
-    f.name = el('input.input', { value: p.name || '', placeholder: '예) 운영 웹서버 1' });
+    f.name = el('input.input', { value: p.name || '', placeholder: '(선택) 예) 운영 웹서버 1 — 비우면 사용자@호스트' });
     f.group = el('input.input', { value: p.group || '', placeholder: '예) 운영 / 개발', list: 'groupList' });
     const groupList = el('datalist#groupList', [...new Set(State.profiles.map((x) => x.group).filter(Boolean))].map((g) => el('option', { value: g })));
     f.protocol = el('select.input',
@@ -187,8 +189,8 @@ const Profiles = {
       if (r) f.keyPath.value = r;
     } }, '찾아보기');
     f.passphrase = el('input.input', { type: 'password', placeholder: p.has_passphrase ? '●●●● 저장됨 (👁 로 확인)' : '(키에 암호가 있는 경우)' });
-    f.encoding = el('select.input', State.encodings.map((e) => el('option', { value: e.id }, e.label)));
-    f.encoding.value = p.encoding || 'utf8';
+    f.encoding = el('select.input', el('option', { value: 'auto' }, '자동 감지 (권장)'), State.encodings.map((e) => el('option', { value: e.id }, e.label)));
+    f.encoding.value = p.encoding || 'auto';
     f.remoteDir = el('input.input', { value: p.remoteDir || '', placeholder: '(선택) /var/www  — 비우면 홈 폴더' });
     f.localDir = el('input.input', { value: p.localDir || '', placeholder: '(선택) D:\\work — 비우면 사용자 폴더' });
     const pickLocal = el('button.btn.small', { type: 'button', onclick: async () => {
@@ -244,7 +246,7 @@ const Profiles = {
     f.convEnabled = el('input', { type: 'checkbox', checked: !!p.convEnabled });
     const encOpts = () => State.encodings.map((e) => el('option', { value: e.id }, e.label));
     f.convRemote = el('select.input', { style: { width: 'auto' } }, encOpts());
-    f.convRemote.value = p.convRemote || (p.encoding && p.encoding !== 'utf8' ? p.encoding : 'euc-kr');
+    f.convRemote.value = p.convRemote || (p.encoding && p.encoding !== 'utf8' && p.encoding !== 'auto' ? p.encoding : 'euc-kr');
     f.convLocal = el('select.input', { style: { width: 'auto' } }, encOpts());
     f.convLocal.value = p.convLocal || 'utf8';
     f.convExts = el('input.input.mono', { value: p.convExts || '', placeholder: '비우면 기본 텍스트 확장자 (txt, log, java, xml, sql, sh, properties …)  /  * = 모든 텍스트 파일' });
@@ -292,20 +294,28 @@ const Profiles = {
     const insRow = row('', el('label.check', f.ftpsInsecure, ' 서버 인증서 검증 안 함 (자체 서명 인증서)')); ftpsOnly.push(insRow);
 
     const bmEd = Bookmarks.editor(p.bookmarks, { remote: true });
+    // 고급 설정: 처음 쓰는 사람은 몰라도 되는 항목. 값이 들어 있으면 펼친 채로 연다
+    const hasAdv = !!(p.keyPath || p.has_passphrase || (p.encoding && p.encoding !== 'auto' && p.encoding !== 'utf8') || p.remoteDir || p.localDir ||
+      (p.bookmarks || []).length || p.convEnabled || p.startupCmd || p.ftpsInsecure);
+    const testOut = el('span.small.conn-test-out');
+    const testBtn = el('button.btn.small', { type: 'button', onclick: () => testConn() }, '🔌 연결 테스트');
     const body = el('div.form', groupList,
-      row('빠른 입력', f.addr),
-      row('이름', f.name),
-      row('그룹', el('div.inline', f.group, el('span.muted', '색상'), f.color)),
       row('프로토콜', f.protocol),
-      row('호스트', el('div.inline', f.host, el('span.muted', '포트'), f.port)),
+      row('호스트', el('div.inline', f.host, el('span.muted', '포트'), f.port), 'IP 또는 도메인. user@host:port 를 붙여넣으면 사용자·포트까지 나눠 채웁니다.'),
       row('사용자', f.username),
       row('비밀번호 방식', el('div.radio-row',
         el('label', f.pwSingle, '비밀번호 하나'),
         el('label', f.pwMulti, '🔑 여러 개 중 자동 시도 (자주 바뀌는 경우)'))),
       pwRow,
       listRow,
+      row('이름', f.name),
+      row('그룹', el('div.inline', f.group, el('span.muted', '색상'), f.color)),
+      row('', el('div.inline', testBtn, testOut)),
+      el('details.adv', { open: hasAdv },
+        el('summary', '고급 설정', el('span.muted.small', '  개인키, 한글 인코딩, 시작 폴더, 즐겨찾기, 내용 변환 …')),
+      row('빠른 입력', f.addr, 'user@host:port 를 한 줄로 넣고 Enter → 위 칸 자동 채움 (ftp://… sftp://… 가능)'),
       keyRow, ppRow,
-      row('인코딩', f.encoding, '서버의 한글 인코딩. 글자가 깨지면 EUC-KR 또는 CP949 로 바꿔보세요. (탭에서도 즉시 변경 가능)'),
+      row('인코딩', f.encoding, '기본은 자동 감지: 한글이 깨져 보이면 EUC-KR(CP949)로 알아서 바꿉니다. 직접 고르면 그 값으로 고정됩니다. (탭에서도 바로 변경 가능)'),
       row('원격 시작 폴더', f.remoteDir),
       row('즐겨찾기 폴더', bmEd.el, '파일 관리자 ★ 메뉴와 프로파일 우클릭 메뉴에 나옵니다. 로컬 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 프로파일을 내보내면 함께 들어갑니다.'),
       row('파일 내용 변환', el('div',
@@ -314,7 +324,7 @@ const Profiles = {
         el('div', { style: { marginTop: '6px' } }, f.convExts)),
         '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. 파일 관리자 툴바에서도 켜고 끌 수 있습니다.'),
       row('로컬 시작 폴더', el('div.inline', f.localDir, pickLocal)),
-      scRow, insRow,
+      scRow, insRow),
       State.info && !State.info.encryptAvailable ? el('div.warn', '⚠ 이 시스템에서 OS 암호화를 사용할 수 없어 비밀번호가 난독화만 된 상태로 저장됩니다.') : null);
 
     let lastProto = f.protocol.value;
@@ -330,8 +340,37 @@ const Profiles = {
     syncProto();
     syncPw();
 
+    // 연결 테스트: 저장하지 않고 지금 입력한 값으로 접속해 본다
+    let testing = false;
+    const testConn = async () => {
+      if (testing) return;
+      if (!f.host.value.trim()) { toast('호스트를 입력하세요.', 'error'); f.host.focus(); return; }
+      const d = collect(false);
+      const plain = { password: f.pwMulti.checked ? '' : f.password.value, pwListPlain: f.pwMulti.checked ? pwItems.map((it) => it.password).filter(Boolean) : [], passphrase: f.passphrase.value };
+      const hasSaved = p.has_password || (p.pwList || []).length;
+      if (!plain.password && !plain.pwListPlain.length && !hasSaved && !f.keyPath.value.trim()) {
+        const pw = await promptText('연결 테스트', `${d.username || '(사용자 없음)'}@${d.host} 비밀번호`, '', { password: true, hint: '테스트에만 쓰고 저장하지 않습니다.' });
+        if (pw == null) return;
+        plain.password = pw;
+      }
+      testing = true;
+      testBtn.disabled = true;
+      testOut.className = 'small conn-test-out';
+      testOut.textContent = '접속하는 중…';
+      try {
+        const r = await api.call('conn:test', { ...d, ...plain, id: p.id || null });
+        testOut.className = 'small conn-test-out ok';
+        testOut.textContent = `✔ 연결 성공 (${(r.ms / 1000).toFixed(1)}초) · 홈 ${r.home}` + (r.encoding && r.encoding !== 'utf8' ? ` · 한글 ${encLabel(r.encoding)} 감지` : '');
+      } catch (e) {
+        testOut.className = 'small conn-test-out err';
+        testOut.textContent = '✘ ' + e.message;
+      }
+      testing = false;
+      testBtn.disabled = false;
+    };
+
     const result = await modal({
-      title: isNew ? '새 프로파일' : '프로파일 편집',
+      title: isNew ? '새 서버 추가' : '서버(프로파일) 편집',
       width: 620,
       body,
       buttons: [
@@ -349,7 +388,7 @@ const Profiles = {
     function collect(asNew) {
       const out = {
         id: asNew ? undefined : p.id,
-        name: f.name.value.trim() || f.host.value.trim(),
+        name: f.name.value.trim() || (f.username.value.trim() ? f.username.value.trim() + '@' : '') + f.host.value.trim(),
         group: f.group.value.trim(),
         protocol: f.protocol.value,
         host: f.host.value.trim(),

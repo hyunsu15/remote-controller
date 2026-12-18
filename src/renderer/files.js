@@ -56,7 +56,7 @@ class Pane {
       !this.isRemote ? B('…', '폴더 선택', async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); }) : null,
       this.encSel);
     this.tools = el('div.pane-tools',
-      el('button.btn.small', { onclick: () => this.mkdir(), title: 'F7' }, '＋ 새 폴더'),
+      el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로 만들기'),
       el('button.btn.small', { onclick: () => this.rename(), title: 'F2' }, '이름 변경'),
       el('button.btn.small', { onclick: () => this.remove(), title: 'Delete' }, this.isRemote ? '삭제' : '휴지통'),
       this.isRemote ? el('button.btn.small', { onclick: () => this.chmod() }, '권한') : null,
@@ -333,7 +333,7 @@ class Pane {
 
   onKey(e) {
     const k = e.key;
-    if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End' || k === 'PageDown' || k === 'PageUp') {
+    if (!e.altKey && !e.ctrlKey && (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End' || k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();
       if (!this.view.length) return;
       let i = this.view.findIndex((x) => x.path === this.anchor);
@@ -358,84 +358,144 @@ class Pane {
       const row = this.listEl.querySelector(`[data-path="${CSS.escape(p)}"]`);
       if (row) row.scrollIntoView({ block: 'nearest' });
     } else if (k === 'Enter') { const c = this.current(); if (c) this.open(c); }
-    else if (k === 'Backspace' || (e.altKey && k === 'ArrowUp')) { e.preventDefault(); this.up(); }
-    else if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); this.back(); }
-    else if (k === 'Delete') this.remove();
-    else if (k === 'F2') this.rename();
-    else if (k === 'F5') { e.preventDefault(); this.refresh(); }
-    else if (k === 'F6') this.transferSelected();
-    else if (k === 'F7') this.mkdir();
-    else if ((k === ' ' || k === 'F3') && !e.ctrlKey) { e.preventDefault(); const c = this.current(); if (c && !c.isDir) Preview.openFromPane(this, c); }
-    else if (e.ctrlKey && k.toLowerCase() === 'p') { e.preventDefault(); QuickOpen.open(this); }
-    else if (e.ctrlKey && e.shiftKey && k.toLowerCase() === 'f') { e.preventDefault(); ContentSearch.open(this); }
-    else if (k === 'Tab') { e.preventDefault(); this.tab.otherPane(this).listEl.focus(); this.tab.activePane = this.tab.otherPane(this); }
-    else if (e.ctrlKey && k.toLowerCase() === 'a') { e.preventDefault(); this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); }
-    else if (e.ctrlKey && k.toLowerCase() === 'f') { e.preventDefault(); this.filterInput.focus(); }
+    else {
+      const M = (id) => Keys.match(e, id);
+      const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
+      if (M('files.newFile')) run(() => this.create('file'));
+      else if (M('files.newFolder')) run(() => this.create('dir'));
+      else if (M('files.rename')) run(() => this.rename());
+      else if (M('files.delete')) run(() => this.remove());
+      else if (M('files.refresh')) run(() => this.refresh());
+      else if (M('files.transfer')) run(() => this.transferSelected());
+      else if (M('files.preview')) run(() => { const c = this.current(); if (c && !c.isDir) Preview.openFromPane(this, c); });
+      else if (M('files.quickOpen')) run(() => QuickOpen.open(this));
+      else if (M('files.grep')) run(() => ContentSearch.open(this));
+      else if (M('files.filter')) run(() => this.filterInput.focus());
+      else if (M('files.selectAll')) run(() => { this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); });
+      else if (M('files.up')) run(() => this.up());
+      else if (M('files.back')) run(() => this.back());
+      else if (M('files.otherPane')) run(() => { this.tab.otherPane(this).listEl.focus(); this.tab.activePane = this.tab.otherPane(this); });
+    }
   }
 
-  async open(e) {
+  /** opener: 지정하지 않으면 설정(파일별 > 확장자별 > 기본 편집 프로그램)에 따라 */
+  async open(e, opener) {
     if (e.isDir) return this.go(e.compact ? e.compact.path : e.path);
     if (this.isRemote) {
       if (e.isLink) {
         // 링크 대상이 폴더인지 모르는 경우(FTP) 먼저 폴더로 시도
         try { const l = await api.call('fs:list', this.tab.fsId, e.path); if (l) return this.go(e.path); } catch (_) {}
       }
-      return this.tab.editRemote(e);
+      return this.tab.editRemote(e, opener);
     }
-    try { await api.call('local:open', e.path); } catch (err) { toast(err.message, 'error'); }
+    try { await api.call('local:open', e.path, opener || OpenWith.resolve(this, e).opener); } catch (err) { toast('열기 실패: ' + err.message, 'error', 6000); }
   }
 
   menu(ev) {
     const s = this.selected();
     const one = s.length === 1 ? s[0] : null;
     const items = this.isRemote ? [
-      one && !one.isDir && { label: '👁 미리보기', key: 'Space', action: () => Preview.openFromPane(this, one) },
-      one && !one.isDir && { label: '열기 / 편집 (저장 시 자동 업로드)', key: 'Enter', action: () => this.tab.editRemote(one) },
+      one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
+      one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.tab.editRemote(one) },
+      one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
-      s.length && { label: '◀ 다운로드', key: 'F6', action: () => this.transferSelected() },
+      s.length && { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       s.length && { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
       '-',
-      { label: '🔍 빠른 찾기', key: 'Ctrl+P', action: () => QuickOpen.open(this) },
-      this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: 'Ctrl+Shift+F', action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
+      { label: '🔍 빠른 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
+      this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
       '-',
-      { label: '새 폴더', key: 'F7', action: () => this.mkdir() },
-      one && { label: '이름 바꾸기', key: 'F2', action: () => this.rename() },
+      { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
+      { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
+      one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
       s.length && { label: '권한 변경 (chmod)', action: () => this.chmod() },
-      s.length && { label: '삭제', key: 'Del', danger: true, action: () => this.remove() },
+      s.length && { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
       this.tab.isSSH && { label: this.tab.embedded ? '위 터미널에서 이 폴더로 이동' : '아래 터미널에서 이 폴더로 이동', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
-      { label: '새로고침', key: 'F5', action: () => this.refresh() },
+      { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ] : [
-      one && !one.isDir && { label: '👁 미리보기', key: 'Space', action: () => Preview.openFromPane(this, one) },
-      one && { label: '열기', key: 'Enter', action: () => this.open(one) },
-      s.length && { label: '원격으로 업로드 ▶', key: 'F6', action: () => this.transferSelected() },
+      one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
+      one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
+      one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
+      s.length && { label: '원격으로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       '-',
-      { label: '새 폴더', key: 'F7', action: () => this.mkdir() },
-      one && { label: '이름 바꾸기', key: 'F2', action: () => this.rename() },
-      s.length && { label: '휴지통으로 이동', key: 'Del', danger: true, action: () => this.remove() },
+      { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
+      { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
+      one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
+      s.length && { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
       { label: '탐색기에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
-      { label: '🔎 이 폴더에서 내용 검색', key: 'Ctrl+Shift+F', action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
-      { label: '새로고침', key: 'F5', action: () => this.refresh() },
+      { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
+      { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ];
     showMenu(ev.clientX, ev.clientY, items.filter((x, i, a) => x && !(x === '-' && (i === 0 || a[i - 1] === '-'))));
   }
 
-  async mkdir() {
-    if (this.cwd === '::drives') return;
-    const name = await promptText('새 폴더', '폴더 이름', '새 폴더');
+  mkdir() { return this.create('dir'); }
+  mkfile() { return this.create('file'); }
+
+  /** 새로 만들기 창: 파일 / 폴더를 창 안에서 고름 (기본: 파일) */
+  async create(kind = 'file') {
+    if (this.cwd === '::drives') return toast('드라이브 목록에는 만들 수 없습니다. 드라이브를 먼저 여세요.', 'error');
+    if (!this.cwd || (this.isRemote && !this.tab.fsId)) return toast('아직 연결되지 않았습니다.', 'error');
+    const DEF = { file: '새 파일.txt', dir: '새 폴더' };
+    const input = el('input.input', { value: DEF[kind] });
+    let touched = false;
+    input.addEventListener('input', () => { touched = true; });
+    const after = el('input', { type: 'checkbox' });
+    const afterLabel = el('span');
+    const hint = el('div.hint');
+    const selectName = () => {
+      const dot = kind === 'file' ? input.value.lastIndexOf('.') : -1;
+      input.focus();
+      input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+    };
+    const seg = el('div.seg.mk-kind');
+    const sync = () => {
+      [...seg.children].forEach((b) => b.classList.toggle('on', b.dataset.k === kind));
+      after.checked = kind === 'file' ? localStorage.getItem('mkfileOpen') !== 'no' : localStorage.getItem('mkdirEnter') === 'yes';
+      afterLabel.textContent = kind === 'file' ? ' 만든 뒤 바로 열기' : ' 만든 뒤 그 폴더로 들어가기';
+      hint.textContent = `현재 폴더(${this.cwd})에 ${kind === 'file' ? '빈 파일' : '폴더'}을 만듭니다.` + (kind === 'file' && this.isRemote ? ' 열어서 저장하면 자동으로 업로드됩니다.' : '');
+    };
+    for (const [k, label] of [['file', '📄 파일'], ['dir', '📁 폴더']]) {
+      seg.append(el('button', { type: 'button', dataset: { k }, onclick: () => {
+        if (kind === k) return;
+        kind = k;
+        if (!touched) input.value = DEF[k];
+        sync();
+        selectName();
+      } }, label));
+    }
+    sync();
+    const name = await modal({
+      title: `새로 만들기 (${this.isRemote ? '원격' : '로컬'})`,
+      body: el('div', seg, el('div.field-label', '이름'), input, el('label.check', after, afterLabel), hint),
+      buttons: [{ label: '취소', value: null }, { label: '만들기', primary: true, value: () => input.value.trim() }],
+      onOpen: () => setTimeout(selectName, 10),
+    });
     if (!name) return;
     if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
+    if (!this.isRemote && /[<>:"|?*]/.test(name)) return toast('Windows 이름에 쓸 수 없는 문자가 있습니다: < > : " | ? *', 'error');
+    localStorage.setItem(kind === 'file' ? 'mkfileOpen' : 'mkdirEnter', after.checked ? 'yes' : 'no');
     const p = this.join(this.cwd, name);
+    const what = kind === 'file' ? '파일' : '폴더';
     try {
-      await (this.isRemote ? api.call('fs:mkdir', this.tab.fsId, p) : api.call('local:mkdir', p));
-      await this.refresh();
-      this.selectByPath(p);
-    } catch (e) { toast('폴더 생성 실패: ' + e.message, 'error'); }
+      if (kind === 'file') await (this.isRemote ? api.call('fs:createFile', this.tab.fsId, p) : api.call('local:createFile', p));
+      else await (this.isRemote ? api.call('fs:mkdir', this.tab.fsId, p) : api.call('local:mkdir', p));
+    } catch (e) {
+      return toast(`${what} 생성 실패: ` + (/EEXIST/.test(e.message) ? '같은 이름이 이미 있습니다.' : e.message), 'error', 6000);
+    }
+    if (kind === 'dir' && after.checked) return this.go(p);
+    await this.refresh();
+    this.selectByPath(p);
+    if (kind === 'file' && after.checked) {
+      const ent = this.entries.find((x) => x.path === p) || { path: p, name, isDir: false, size: 0 };
+      await this.open(ent);
+    }
   }
 
   async rename() {
@@ -604,7 +664,7 @@ class FilesTab {
     this.profile = profile;
     this.title = '🗂 ' + (profile.name || profile.host);
     this.color = profile.color;
-    this.encoding = profile.encoding || 'utf8';
+    this.encoding = profile.encoding || 'auto';
     this.fsId = null;
     this.state = 'connecting';
     this.initialRemote = remoteDir;
@@ -655,10 +715,17 @@ class FilesTab {
       });
       this.drawFollow();
     }
+    this.reBtn = reconnectBtn(() => this.reconnect(), E);
+    this.retry = new AutoReconnect(this, (st) => {
+      if (st.left) this.setStatus('closed', `연결 끊김 · ${st.left}초 후 다시 연결`);
+      else if (st.hidden) this.setStatus('closed', '연결 끊김 · 탭을 열면 다시 연결');
+      else if (st.cancelled) this.setStatus('closed', '연결 끊김');
+    });
     this.el = el(E ? 'div.files-panel' : 'div.tabview.files-view',
       el('div.toolbar' + (E ? '.compact' : ''),
         E ? el('span.panel-title', { title: '끌어서 터미널과 위/아래 자리 바꾸기' }, '⠿ 🗂 파일') : null,
         this.statusEl,
+        this.reBtn, this.retry.cancelBtn,
         el('span.spacer'),
         el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 빠른 찾기'),
         el('button.btn.small', { title: '파일 내용에서 찾기 (Ctrl+Shift+F)\n원격은 SSH 로 서버에서 grep 을 실행합니다', onclick: () => ContentSearch.open(this.activePane) }, '🔎 내용 검색'),
@@ -667,7 +734,6 @@ class FilesTab {
         E ? el('button.btn.small', { title: '위 터미널을 원격 패널의 현재 폴더로 cd', onclick: () => this.termCd(this.remote.cwd) }, '⌨ 이 폴더로 cd') : null,
         E ? this.followBtn : null,
         this.isSSH && !E ? (this.termBtn = el('button.btn.small', { title: 'IDE 처럼 아래에 같은 서버의 터미널을 붙이거나 숨깁니다 (Ctrl+`)\n숨겨도 연결은 유지됩니다.', onclick: () => this.toggleTerm() }, '⌨ 터미널')) : null,
-        el('button.btn.small', { title: '재연결', onclick: () => this.reconnect() }, E ? '⟳' : '⟳ 재연결'),
         ...(E ? this.tailTools : [])),
       this.body, this.termSplit, this.termWrap);
     this.applyLayout();
@@ -794,7 +860,7 @@ class FilesTab {
   initConv() {
     const p = this.profile;
     this.conv = {
-      remote: p.convRemote || (p.encoding && p.encoding !== 'utf8' ? p.encoding : 'euc-kr'),
+      remote: p.convRemote || (p.encoding && p.encoding !== 'utf8' && p.encoding !== 'auto' ? p.encoding : 'euc-kr'),
       local: p.convLocal || 'utf8',
       exts: p.convExts || '',
     };
@@ -844,16 +910,20 @@ class FilesTab {
     }
     if (this.term && this.termShown) setTimeout(() => this.term && this.term.doFit(), 0);
     setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
+    this.retry.onShow();
+    if (this.term && this.termShown) this.term.retry.onShow();
   }
 
   setStatus(state, text) {
     this.state = state;
     this.statusEl.className = 'status ' + state;
     this.statusEl.textContent = text;
+    if (this.reBtn) this.reBtn.setState(state);
     if (!this.embedded) App.updateTab(this);
   }
 
-  async connect() {
+  /** auto: 끊긴 뒤 자동 재연결 시도 */
+  async connect(auto) {
     const p = Profiles.byId(this.profile.id) || this.profile;
     this.profile = p;
     // 로컬 패널 먼저
@@ -884,7 +954,9 @@ class FilesTab {
       this.remoteHome = r.home;
       this.kindLabel = r.kind.toUpperCase();
       if (this.encoding !== r.encoding) await api.call('fs:setEncoding', r.id, this.encoding);
+      else if (r.encoding === 'auto' && r.detected !== 'utf8') this.onAutoEncoding(r.detected);
       this.setStatus('open', `● ${this.kindLabel}  ${p.username ? p.username + '@' : ''}${p.host}`);
+      this.retry.reset();
       this.remote.setBusy(null);
       let start = this.lastRemote || this.initialRemote;
       if (!start && !p.remoteDir && Settings.get('rememberLastDir') && !p.temp) {
@@ -895,34 +967,46 @@ class FilesTab {
     } catch (e) {
       this.remote.setBusy(null);
       this.setStatus('closed', '연결 실패');
+      // 인증 실패는 다시 시도하지 않는다
+      const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
       this.remote.overlay.classList.remove('hidden');
-      this.remote.overlay.textContent = '연결 실패: ' + e.message;
-      toast('연결 실패: ' + e.message, 'error', 6000);
+      this.remote.overlay.textContent = '연결 실패: ' + e.message + (wait > 0 ? `\n\n${wait}초 후 자동으로 다시 연결합니다.` : '');
+      if (!wait) toast('연결 실패: ' + e.message, 'error', 6000);
     }
   }
 
-  async reconnect() {
+  async reconnect(auto) {
+    this.retry.stop();
     if (this.fsId) {
       FilesRegistry.delete(this.fsId);
       await api.call('fs:close', this.fsId).catch(() => {});
       this.fsId = null;
     }
-    this.connect();
+    this.connect(auto === true);
   }
 
+  /** 서버 쪽에서 끊김 (FTP 유휴 시간 초과, 네트워크 끊김 등) */
   onClosed() {
     FilesRegistry.delete(this.fsId);
     this.fsId = null;
-    this.setStatus('closed', '연결 끊김 — 재연결 버튼을 누르세요');
+    this.setStatus('closed', '연결 끊김');
+    this.retry.start();
   }
 
   async setEncoding(v) {
     this.encoding = v;
+    if (this.remote.encSel) this.remote.encSel.setDetected(null);
     if (this.fsId) {
       await api.call('fs:setEncoding', this.fsId, v);
       await this.remote.refresh();
-      toast(`원격 파일명 인코딩: ${v.toUpperCase()}`, 'info', 1500);
+      toast(v === 'auto' ? '원격 파일명 인코딩: 자동 감지' : `원격 파일명 인코딩: ${encLabel(v)}로 고정`, 'info', 1800);
     }
+  }
+
+  /** 자동 감지가 파일명 인코딩을 바꿨을 때 */
+  onAutoEncoding(e) {
+    if (this.remote.encSel) this.remote.encSel.setDetected(e);
+    toast(`한글 파일명이 깨져 보여 인코딩을 ${encLabel(e)}(으)로 자동 전환했습니다.\n다르면 원격 패널의 인코딩 칸에서 직접 고르세요.`, 'info', 6000);
   }
 
   openTerminalHere(dir) {
@@ -949,17 +1033,18 @@ class FilesTab {
     } catch (e) { toast('전송 시작 실패: ' + e.message, 'error'); }
   }
 
-  async editRemote(e) {
+  async editRemote(e, opener) {
     if (e.size > 50 * 1024 * 1024 && !(await confirmBox('큰 파일 열기', `${e.name} (${fmtSize(e.size)}) 은 큰 파일입니다. 내려받아 열까요?`))) return;
     this.remote.setBusy(`${e.name} 내려받는 중…`);
     try {
-      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt());
+      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt(), opener || OpenWith.resolve(this.remote, e).opener);
       toast(`${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
     } catch (err) { toast('열기 실패: ' + err.message, 'error'); }
     this.remote.setBusy(null);
   }
 
   async onClose() {
+    this.retry.stop();
     if (this.term) { const t = this.term; this.term = null; await t.onClose(true); }
     if (this.fsId) {
       FilesRegistry.delete(this.fsId);
@@ -969,6 +1054,7 @@ class FilesTab {
   }
 }
 
+api.on('fs:autoEncoding', (id, e) => { const t = FilesRegistry.get(id); if (t) t.onAutoEncoding(e); });
 api.on('fs:closed', (id) => { const t = FilesRegistry.get(id); if (t) t.onClosed(); });
 api.on('xfer:finished', ({ sessId, direction }) => {
   const t = FilesRegistry.get(sessId);

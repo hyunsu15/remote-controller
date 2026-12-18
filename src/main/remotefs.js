@@ -9,7 +9,7 @@
  */
 const fs = require('fs');
 const posix = require('path').posix;
-const { Writable } = require('stream');
+const { Writable, Readable } = require('stream');
 const ftp = require('basic-ftp');
 const enc = require('./encoding');
 const { connectSSH } = require('./ssh');
@@ -26,7 +26,9 @@ function permString(mode) {
 class BaseFS {
   constructor(profile) {
     this.profile = profile;
-    this.encoding = enc.norm(profile.encoding);
+    this.encAuto = enc.isAuto(profile.encoding); // 자동 감지: UTF-8 로 시작해 깨진 이름이 보이면 CP949 로 전환
+    this.encLocked = false;
+    this.encoding = this.encAuto ? 'utf8' : enc.norm(profile.encoding);
     this.rawCache = new Map(); // 표시경로 → raw 경로
     this.aborters = new Set();
   }
@@ -42,8 +44,24 @@ class BaseFS {
     this.aborters.clear();
   }
   setEncoding(e) {
-    this.encoding = enc.norm(e);
+    this.encAuto = enc.isAuto(e);
+    this.encLocked = false;
+    this.encoding = this.encAuto ? 'utf8' : enc.norm(e);
     this.rawCache.clear();
+  }
+  /** 화면에 보여줄 인코딩 상태 */
+  encInfo() { return { encoding: this.encAuto ? 'auto' : this.encoding, detected: this.encoding }; }
+  /** 자동 감지: 목록의 raw 이름들로 판단. 전환했으면 true */
+  autoDetect(rawNames) {
+    if (!this.encAuto || this.encLocked || !rawNames.length) return false;
+    const d = enc.detectKorean(Buffer.from(rawNames.join('\n'), 'latin1'));
+    if (!d) return false;
+    this.encLocked = true;
+    if (d === this.encoding) return false;
+    this.encoding = d;
+    this.rawCache.clear();
+    if (this.onAutoEncoding) { try { this.onAutoEncoding(d); } catch (_) {} }
+    return true;
   }
   toRaw(p) {
     p = normRemote(p);
@@ -177,6 +195,7 @@ class SftpFS extends BaseFS {
     dir = normRemote(dir);
     const rawDir = this.toRaw(dir);
     const items = await sftpCall(sftp, 'readdir', rawDir);
+    if (this.autoDetect(items.map((it) => it.filename))) this.remember(this.fromRaw(rawDir), rawDir);
     const out = [];
     const links = [];
     for (const it of items) {
@@ -284,6 +303,16 @@ class SftpFS extends BaseFS {
   }
 
   mkdir(p) { return sftpCall(this.sftp, 'mkdir', this.toRaw(p)).then(() => this.remember(p, this.toRaw(p))); }
+  /** 빈 파일 만들기 (이미 있으면 오류) */
+  async createFile(p) {
+    const raw = this.toRaw(p);
+    let exists = false;
+    try { await sftpCall(this.sftp, 'lstat', raw); exists = true; } catch (_) {}
+    if (exists) throw new Error('같은 이름의 파일이나 폴더가 이미 있습니다.');
+    const h = await sftpCall(this.sftp, 'open', raw, 'wx');
+    try { await sftpCall(this.sftp, 'close', h); } catch (_) {}
+    this.remember(p, raw);
+  }
   async xmkdir(p) {
     const s = await this._xchan();
     const raw = this.toRaw(p);
@@ -417,15 +446,21 @@ class FtpFS extends BaseFS {
     const list = this.goodPw != null ? [{ key: null, password: this.goodPw }]
       : (Array.isArray(p.candidates) && p.candidates.length ? p.candidates : [{ key: null, password: p.password || '' }]);
     let c = null, lastErr = null;
+    // 자동 감지: 사용자명/비밀번호에 한글이 있으면 UTF-8 로 안 되면 CP949 바이트로도 시도
+    const tries = [];
     for (const cand of list) {
+      tries.push({ cand, e: this.loginEnc || this.encoding });
+      if (!this.loginEnc && this.encAuto && !this.encLocked && /[^\x00-\x7f]/.test((p.username || '') + (cand.password || ''))) tries.push({ cand, e: 'cp949' });
+    }
+    for (const { cand, e: le } of tries) {
       c = new ftp.Client(30000);
       c.ftp.encoding = 'latin1'; // 바이트 그대로 받고 직접 디코딩
       try {
         await c.access({
           host: p.host,
           port: p.port || 21,
-          user: enc.strToRaw(p.username || 'anonymous', this.encoding),
-          password: enc.strToRaw(cand.password || '', this.encoding),
+          user: enc.strToRaw(p.username || 'anonymous', le),
+          password: enc.strToRaw(cand.password || '', le),
           secure: this.kind === 'ftps',
           secureOptions: this.kind === 'ftps' ? { rejectUnauthorized: !p.ftpsInsecure } : undefined,
         });
@@ -435,6 +470,13 @@ class FtpFS extends BaseFS {
         lastErr = humanizeFtpError(e);
         if (e && (e.code === 530 || /530/.test(e.message))) continue; // 비밀번호 틀림 → 다음 후보
         throw lastErr;
+      }
+      this.loginEnc = le;
+      if (le !== this.encoding && this.encAuto && !this.encLocked) {
+        this.encLocked = true;
+        this.encoding = le;
+        this.rawCache.clear();
+        if (this.onAutoEncoding) { try { this.onAutoEncoding(le); } catch (_) {} }
       }
       if (this.goodPw == null) {
         this.goodPw = cand.password || '';
@@ -480,6 +522,7 @@ class FtpFS extends BaseFS {
     const rawDir = this.toRaw(dir);
     let items;
     try { items = await c.list(rawDir); } catch (e) { throw humanizeFtpError(e); }
+    if (this.autoDetect(items.map((it) => it.name))) this.remember(this.fromRaw(rawDir), rawDir);
     const out = [];
     for (const it of items) {
       if (it.name === '.' || it.name === '..') continue;
@@ -514,6 +557,16 @@ class FtpFS extends BaseFS {
   mkdir(p) {
     return this.run(async (c) => {
       try { await c.send('MKD ' + this.toRaw(p)); } catch (e) { throw humanizeFtpError(e); }
+    });
+  }
+  /** 빈 파일 만들기 (이미 있으면 오류) */
+  createFile(p) {
+    return this.run(async (c) => {
+      const raw = this.toRaw(p);
+      let exists = false;
+      try { await c.size(raw); exists = true; } catch (_) {}
+      if (exists) throw new Error('같은 이름의 파일이 이미 있습니다.');
+      try { await c.uploadFrom(Readable.from([]), raw); } catch (e) { throw humanizeFtpError(e); }
     });
   }
   xmkdir(p) {

@@ -35,6 +35,15 @@ class ProfileStore {
       this.data = { version: 3, profiles: [] };
     }
     this.migrateVault();
+    this.migrateEncAuto();
+  }
+
+  /** 인코딩 기본값을 "자동 감지"로: 기존 UTF-8(기본값) 프로파일도 자동으로. 한 번만 */
+  migrateEncAuto() {
+    if (this.data.encAuto) return;
+    for (const p of this.data.profiles) if (!p.encoding || p.encoding === 'utf8') p.encoding = 'auto';
+    this.data.encAuto = 1;
+    if (this.data.profiles.length) { try { this.persist(); } catch (_) {} }
   }
 
   /** v2 공용 모음 → 각 프로파일의 비밀번호 목록 (원본 파일은 .before-v3 로 보관) */

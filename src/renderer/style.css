@@ -161,9 +161,10 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .badge.ftp { background: var(--badge-ftp-bg); color: var(--badge-ftp-fg); }
 .badge.ftps { background: var(--badge-ftps-bg); color: var(--badge-ftps-fg); }
 .badge.vault { background: transparent; color: var(--warn); padding: 0; }
-.pactions { display: none; position: absolute; right: 6px; background: var(--bg3); }
-.profile:hover .pactions { display: flex; }
-.profile:hover .badge { visibility: hidden; }
+.pactions { display: none; position: absolute; right: 6px; background: var(--bg3); gap: 4px; padding-left: 6px; box-shadow: -14px 0 10px var(--bg3); }
+.pact { padding: 1px 7px; font-size: .82rem; }
+.profile:hover .pactions, .profile:focus .pactions, .profile:focus-within .pactions { display: flex; }
+.profile:hover .badge, .profile:focus .badge, .profile:focus-within .badge { visibility: hidden; }
 .empty { color: var(--fg2); text-align: center; padding: 30px 10px; }
 .side-foot > :last-child:nth-child(odd) { grid-column: span 2; }
 .side-foot #btnLocalOnly, .side-foot #btnProfileIO { grid-column: span 2; }
@@ -217,6 +218,9 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--fg2); text-align: center; }
 .welcome h1 { color: var(--fg); font-weight: 600; margin: 0 0 10px; }
 .welcome ul { text-align: left; line-height: 1.9; }
+.welcome .steps { text-align: left; line-height: 1.7; max-width: 640px; padding-left: 22px; }
+.welcome .steps li { margin-bottom: 10px; }
+.welcome .steps b { color: var(--fg); }
 
 /* ---------- 터미널 ---------- */
 .term-box { flex: 1; min-height: 0; background: var(--term-bg); padding: 4px 0 0 6px; }
@@ -515,3 +519,51 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .sch select.input, .sch input.input { width: auto !important; flex: none; }
 .sch input[type=time] { min-width: 8.5rem; }
 .sch input[type=number] { width: 5.5rem !important; }
+
+/* 열기 프로그램 */
+.ow-picker { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.ow-pick { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.ow-picker .ow-args { flex: 1; min-width: 120px; width: auto; }
+.ow-rules, .ow-files { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.ow-rule { gap: 6px; }
+.ow-rule .ow-exts { width: 140px; flex: none; }
+.ow-rule .ow-picker { flex: 1; }
+.ow-file { gap: 8px; }
+.ow-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ow-list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 5px; padding: 2px; }
+.ow-item { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.ow-item:hover { background: var(--btn); }
+.ow-name { white-space: nowrap; }
+.ow-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; text-align: right; }
+.ow-scopes .check { margin-top: 4px; }
+.mk-kind { margin-bottom: 4px; }
+/* 서버 편집: 고급 설정 / 연결 테스트 */
+details.adv { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+details.adv > summary { cursor: pointer; padding: 4px 2px 8px; color: var(--fg); font-weight: 600; user-select: none; }
+details.adv > summary .muted { font-weight: 400; }
+.conn-test-out { white-space: pre-wrap; }
+.conn-test-out.ok { color: var(--ok, #57c27a); }
+.conn-test-out.err { color: var(--err, #e5605f); }
+/* 도움말 / 단축키 */
+.help-tabs { margin-bottom: 10px; }
+.help-body { max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+.help-sec h3, .help-body h3 { font-size: 1rem; margin: 12px 0 4px; color: var(--fg); }
+.help-sec ul { margin: 0; padding-left: 20px; line-height: 1.75; }
+kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1px solid var(--btn-line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+.keys-table { display: flex; flex-direction: column; }
+.keys-group { font-weight: 700; color: var(--fg); margin: 10px 0 4px; }
+.keys-row { display: grid; grid-template-columns: 230px 1fr 150px; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; }
+.keys-row:hover { background: var(--bg3); }
+.keys-row.custom .keys-label { color: var(--accent); }
+.keys-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.kchip { display: inline-flex; align-items: center; gap: 1px; }
+.kx { border: 0; background: transparent; color: var(--fg2); cursor: pointer; padding: 0 3px; font-size: .75rem; }
+.kx:hover { color: var(--err); }
+.keys-btns { display: flex; gap: 4px; justify-content: flex-end; }
+.btn.capturing { background: var(--accent2); color: #fff; }
+/* 재연결 버튼: 상태 옆. 끊기면 강조 */
+.btn.reconnect { margin-left: 2px; }
+.btn.reconnect.attention { background: var(--accent2); border-color: var(--accent2); color: #fff; font-weight: 600; animation: rc-pulse 1.6s ease-in-out 3; }
+@keyframes rc-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent2) 35%, transparent); } }
+.tb-sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
+.btn.small.tb-mini { padding-left: 6px; padding-right: 6px; }

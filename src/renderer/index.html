@@ -13,8 +13,9 @@
     <aside id="sidebar">
       <div class="side-head">
         <span class="brand">RemoteManager</span>
-        <button class="icon-btn" id="btnAddProfile" title="새 프로파일 (Ctrl+N / 터미널에서는 Ctrl+Shift+N)">＋</button>
+        <button class="icon-btn" id="btnAddProfile" title="서버 추가 (Ctrl+N / 터미널에서는 Ctrl+Shift+N)">＋</button>
         <button class="icon-btn" id="btnProfileMenu" title="가져오기/내보내기">⋯</button>
+        <button class="icon-btn" id="btnHelp" title="도움말 / 단축키 (F1)">❔</button>
         <button class="icon-btn" id="btnSettings" title="환경 설정 (테마, 글자 크기, 다운로드 위치)">⚙</button>
       </div>
       <div class="quick">
@@ -43,17 +44,14 @@
         <div id="splitHandle" class="split-handle hidden" title="끌어서 크기 조절"></div>
         <div id="welcome" class="welcome">
           <h1>원격 종합 관리</h1>
-          <p>왼쪽에서 프로파일을 <b>더블클릭</b>하면 연결됩니다.<br/>
-            SSH 프로파일: 터미널 + SFTP 파일 관리 / FTP·FTPS 프로파일: 파일 관리</p>
-          <ul>
-            <li>파일 패널 사이, 또는 Windows 탐색기에서 원격 패널로 <b>드래그앤드롭</b>하여 업로드/다운로드</li>
-            <li>폴더를 놓으면 하위 폴더까지 통째로 전송</li>
-            <li>원격 파일을 더블클릭하면 기본 프로그램으로 열고, 저장하면 자동 업로드</li>
-            <li>탭마다 인코딩(UTF-8 / EUC-KR / CP949) 즉시 전환 가능</li>
-            <li>왼쪽 위 <b>빠른 연결</b> 칸에 <code>user@host:port</code> 를 입력하고 Enter</li>
-            <li>파일 관리자에서 <b>Ctrl+P</b>: 깊은 폴더의 파일도 이름 일부로 바로 찾아 이동</li>
-          </ul>
-          <button class="btn primary" id="btnWelcomeAdd">＋ 첫 프로파일 만들기</button>
+          <p>SSH·SFTP·FTP 서버에 접속해 명령을 실행하고 파일을 주고받습니다.</p>
+          <ol class="steps">
+            <li><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. (한 번만 쓸 거면 <b>빠른 연결</b> 칸에 <code>user@host:port</code> 입력 후 Enter)</li>
+            <li><b>연결</b> — 왼쪽 목록의 서버에 마우스를 올려 <b>⌨ 터미널</b> 또는 <b>🗂 파일</b> 을 누릅니다. (더블클릭해도 연결)</li>
+            <li><b>파일 옮기기</b> — 파일 화면에서 왼쪽(내 PC)과 오른쪽(서버) 사이로 <b>끌어다 놓으면</b> 업로드·다운로드됩니다. 서버 파일을 더블클릭하면 열어서 고치고, 저장하면 자동으로 올라갑니다.</li>
+          </ol>
+          <p class="muted small">한글이 깨지면 자동으로 인코딩을 바꿉니다 · 단축키와 사용법은 <b>F1</b></p>
+          <button class="btn primary" id="btnWelcomeAdd">＋ 첫 서버 추가</button>
         </div>
       </div>
       <div id="splitter-xfer" class="splitter-h"></div>
@@ -88,6 +86,8 @@
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="util.js"></script>
   <script src="settings.js"></script>
+  <script src="openwith.js"></script>
+  <script src="keys.js"></script>
   <script src="address.js"></script>
   <script src="profiles.js"></script>
   <script src="terminal.js"></script>

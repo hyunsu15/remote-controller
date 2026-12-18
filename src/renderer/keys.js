@@ -1,0 +1,222 @@
+'use strict';
+/*
+ * 단축키: 기본값 + 사용자 지정(설정 'keys': {id: ['Ctrl+N', …]})
+ * 키 이름은 e.code 기준이라 한글 입력 상태에서도 같은 키로 동작한다.
+ */
+const KEY_ACTIONS = [
+  // 전체
+  { id: 'app.help', group: '전체', label: '도움말 / 단축키 (이 창)', keys: ['F1'] },
+  { id: 'app.newServer', group: '전체', label: '서버 추가', keys: ['Ctrl+N'], term: true },
+  { id: 'app.closeTab', group: '전체', label: '탭 닫기', keys: ['Ctrl+W'], term: true },
+  { id: 'app.nextTab', group: '전체', label: '다음 탭', keys: ['Ctrl+Tab', 'Ctrl+PageDown'] },
+  { id: 'app.prevTab', group: '전체', label: '이전 탭', keys: ['Ctrl+Shift+Tab', 'Ctrl+PageUp'] },
+  { id: 'app.reopenTab', group: '전체', label: '닫은 탭 다시 열기', keys: ['Ctrl+Shift+T'] },
+  { id: 'app.searchServer', group: '전체', label: '서버 목록 검색', keys: ['Ctrl+Shift+P'] },
+  { id: 'app.split', group: '전체', label: '좌우 분할 / 분할 해제', keys: ['Ctrl+\\'], term: true },
+  { id: 'app.togglePanel', group: '전체', label: '터미널 ↔ 파일 패널 켜기/끄기', keys: ['Ctrl+`'] },
+  { id: 'app.reconnect', group: '전체', label: '재연결 (지금 탭)', keys: ['Ctrl+Shift+R'] },
+  // 파일 관리자
+  { id: 'files.newFile', group: '파일 관리자', label: '새 파일', keys: ['Shift+F7'] },
+  { id: 'files.newFolder', group: '파일 관리자', label: '새 폴더', keys: ['F7'] },
+  { id: 'files.rename', group: '파일 관리자', label: '이름 바꾸기', keys: ['F2'] },
+  { id: 'files.delete', group: '파일 관리자', label: '삭제 (로컬은 휴지통)', keys: ['Delete'] },
+  { id: 'files.refresh', group: '파일 관리자', label: '새로고침', keys: ['F5'] },
+  { id: 'files.transfer', group: '파일 관리자', label: '업로드 / 다운로드 (반대쪽 패널로)', keys: ['F6'] },
+  { id: 'files.preview', group: '파일 관리자', label: '미리보기', keys: ['Space', 'F3'] },
+  { id: 'files.quickOpen', group: '파일 관리자', label: '빠른 찾기 (하위 폴더 전체에서 이름으로)', keys: ['Ctrl+P'] },
+  { id: 'files.grep', group: '파일 관리자', label: '내용 검색', keys: ['Ctrl+Shift+F'] },
+  { id: 'files.filter', group: '파일 관리자', label: '목록 필터 칸으로', keys: ['Ctrl+F'] },
+  { id: 'files.selectAll', group: '파일 관리자', label: '모두 선택', keys: ['Ctrl+A'] },
+  { id: 'files.up', group: '파일 관리자', label: '상위 폴더', keys: ['Backspace', 'Alt+ArrowUp'] },
+  { id: 'files.back', group: '파일 관리자', label: '뒤로', keys: ['Alt+ArrowLeft'] },
+  { id: 'files.otherPane', group: '파일 관리자', label: '반대쪽 패널로 이동', keys: ['Tab'] },
+  // 터미널
+  { id: 'term.copy', group: '터미널', label: '복사', keys: ['Ctrl+Shift+C'] },
+  { id: 'term.paste', group: '터미널', label: '붙여넣기', keys: ['Ctrl+Shift+V', 'Shift+Insert'] },
+  { id: 'term.zoomIn', group: '터미널', label: '글자 크게', keys: ['Ctrl+=', 'Ctrl+NumpadAdd'] },
+  { id: 'term.zoomOut', group: '터미널', label: '글자 작게', keys: ['Ctrl+-', 'Ctrl+NumpadSubtract'] },
+];
+
+/** 바꿀 수 없는 키 (도움말에 안내만) */
+const KEY_FIXED = [
+  ['전체', 'Alt+1 … Alt+9', 'n번째 탭으로'],
+  ['파일 관리자', 'Enter / 더블클릭', '열기 (폴더는 들어가기, 원격 파일은 편집 후 저장하면 자동 업로드)'],
+  ['파일 관리자', '↑ ↓ Home End PgUp PgDn', '이동 (Shift 와 함께: 여러 개 선택)'],
+  ['파일 관리자', 'Ctrl+클릭 / Shift+클릭', '여러 개 선택'],
+  ['터미널', 'Ctrl+C (글자를 선택한 상태)', '선택한 글자 복사 (선택이 없으면 셸에 Ctrl+C 전달)'],
+  ['터미널', '마우스 오른쪽 클릭', '메뉴 (복사·붙여넣기 등)'],
+  ['미리보기', '← →', '같은 폴더의 이전/다음 파일'],
+  ['미리보기', 'Space / Esc', '닫기'],
+  ['빠른 찾기', 'Enter / Ctrl+Enter / Shift+Enter', '그 위치로 이동 / 열기 / 전송'],
+  ['스크립트 편집', 'Ctrl+Enter / Ctrl+S', '실행 / 저장'],
+];
+
+const Keys = {
+  CODE_NAMES: { Backquote: '`', Backslash: '\\', Equal: '=', Minus: '-', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' },
+  DISPLAY: { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Delete: 'Del', PageUp: 'PgUp', PageDown: 'PgDn', NumpadAdd: 'Num+', NumpadSubtract: 'Num-', Escape: 'Esc', Backspace: 'Backspace' },
+
+  /** 이벤트 → "Ctrl+Shift+F" (수식키만 눌렀으면 null) */
+  combo(e) {
+    if (['Control', 'Shift', 'Alt', 'Meta', 'Process'].includes(e.key) && !/^(Key|Digit)/.test(e.code || '')) return null;
+    const c = e.code || '';
+    let k;
+    if (/^Key[A-Z]$/.test(c)) k = c.slice(3);
+    else if (/^Digit\d$/.test(c)) k = c.slice(5);
+    else if (this.CODE_NAMES[c]) k = this.CODE_NAMES[c];
+    else if (c === 'Space' || e.key === ' ') k = 'Space';
+    else if (/^Numpad/.test(c) && /Add|Subtract/.test(c)) k = c;
+    else k = e.key && e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    if (!k) return null;
+    return (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.metaKey ? 'Meta+' : '') + k;
+  },
+
+  action(id) { return KEY_ACTIONS.find((a) => a.id === id); },
+
+  get(id) {
+    const ov = (Settings.get('keys') || {})[id];
+    if (Array.isArray(ov)) return ov;
+    const a = this.action(id);
+    return a ? a.keys : [];
+  },
+
+  isCustom(id) { return Array.isArray((Settings.get('keys') || {})[id]); },
+
+  set(id, list) {
+    const all = { ...(Settings.get('keys') || {}) };
+    const a = this.action(id);
+    if (list == null || (a && JSON.stringify(list) === JSON.stringify(a.keys))) delete all[id];
+    else all[id] = list;
+    Settings.set('keys', all);
+  },
+
+  /**
+   * 이 이벤트가 동작(id)의 단축키인지.
+   * inTerm: 터미널에 커서가 있을 때 term 표시 동작은 Shift 를 더 눌러야 앱이 받는다 (Ctrl+W 등은 셸에 넘김)
+   */
+  match(e, id, inTerm) {
+    const c = this.combo(e);
+    if (!c) return false;
+    const list = this.get(id);
+    if (list.includes(c)) {
+      const a = this.action(id);
+      if (inTerm && a && a.term && !/Shift\+/.test(c)) return false;
+      return true;
+    }
+    // 터미널에서는 지정 키 + Shift 로도 동작
+    if (inTerm && e.shiftKey) {
+      const a = this.action(id);
+      if (a && a.term) return list.includes(c.replace('Shift+', ''));
+    }
+    return false;
+  },
+
+  /** 메뉴/툴팁에 쓸 표시 문자열 (첫 번째 키) */
+  label(id) {
+    const k = this.get(id)[0];
+    return k ? this.pretty(k) : '';
+  },
+  pretty(k) { return k.split('+').map((x) => this.DISPLAY[x] || x).join('+').replace(/\+\+$/, '++'); },
+
+  /** 같은 키를 쓰는 다른 동작 (같은 묶음이거나 한쪽이 '전체') */
+  conflicts(id, combo) {
+    const a = this.action(id);
+    return KEY_ACTIONS.filter((b) => b.id !== id && (b.group === a.group || b.group === '전체' || a.group === '전체') && this.get(b.id).includes(combo));
+  },
+};
+
+/* ---------------- 도움말 (F1) ---------------- */
+const Help = {
+  open(tab = 'guide') {
+    const tabs = el('div.seg.help-tabs');
+    const pages = { guide: this.guide(), keys: this.keysPage() };
+    const content = el('div.help-body');
+    const show = (k) => {
+      tab = k;
+      [...tabs.children].forEach((b) => b.classList.toggle('on', b.dataset.k === k));
+      content.innerHTML = '';
+      content.append(pages[k]);
+    };
+    for (const [k, label] of [['guide', '사용법'], ['keys', '단축키 (변경 가능)']]) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
+    show(tab);
+    return modal({ title: '❔ 도움말', width: 760, body: el('div', tabs, content), buttons: [{ label: '닫기', primary: true, value: true }] });
+  },
+
+  guide() {
+    const sec = (title, ...items) => el('div.help-sec', el('h3', title), el('ul', items.map((x) => el('li', x))));
+    const K = (id) => el('kbd', Keys.label(id) || '(없음)');
+    return el('div',
+      sec('1. 서버 추가와 연결',
+        ['왼쪽 위 ', el('b', '＋'), ' (', K('app.newServer'), ') 로 서버를 추가합니다. 호스트·사용자·비밀번호만 넣으면 되고, ', el('b', '🔌 연결 테스트'), ' 로 저장 전에 확인할 수 있습니다.'],
+        ['목록의 서버에 마우스를 올리면 나오는 ', el('b', '⌨ 터미널'), ' / ', el('b', '🗂 파일'), ' 버튼으로 연결합니다. 더블클릭이나 Enter 는 SSH 는 터미널, FTP 는 파일 화면을 엽니다.'],
+        ['한 번만 쓸 서버는 ', el('b', '빠른 연결'), ' 칸에 ', el('code', 'user@host:port'), ' 를 넣고 Enter (Shift+Enter: 파일 화면).']),
+      sec('2. 파일 주고받기',
+        ['파일 화면은 왼쪽이 내 PC, 오른쪽이 서버입니다. 두 패널 사이로 ', el('b', '끌어다 놓거나'), ' 파일을 고르고 ', K('files.transfer'), ' 를 누르면 전송됩니다. Windows 탐색기에서 끌어 놓아도 됩니다.'],
+        ['같은 이름이 있을 때의 동작은 아래 전송 패널의 "같은 이름이 있으면" 에서 고릅니다. 받다 만 파일은 "이어받기" 로 이어서 받을 수 있습니다.']),
+      sec('3. 서버 파일 고치기',
+        ['서버 파일을 더블클릭하면 PC 로 받아 열고, ', el('b', '저장하면 자동으로 서버에 올라갑니다.')],
+        ['브라우저 등으로 열려서 고칠 수 없으면 파일 우클릭 → ', el('b', '열기 프로그램 선택…'), ' 이나 ⚙ 설정 → 열기 프로그램에서 편집기를 지정하세요.'],
+        ['새 파일 ', K('files.newFile'), ' · 새 폴더 ', K('files.newFolder'), ' · 이름 바꾸기 ', K('files.rename'), ' · 미리보기 ', K('files.preview')]),
+      sec('4. 한글이 깨질 때',
+        ['인코딩이 ', el('b', '자동 감지'), ' 이면 한글이 깨져 보일 때 EUC-KR(CP949)로 알아서 바꾸고 알려 줍니다.'],
+        ['직접 바꾸려면 터미널 툴바나 원격 패널 위의 인코딩 칸에서 고르세요. 고른 값으로 고정됩니다.'],
+        ['파일 "내용"의 인코딩(EUC-KR 소스 등)은 파일 화면 툴바의 ⇄ 내용 변환 에서 바꿉니다.']),
+      sec('5. 그 밖에',
+        ['찾기: 하위 폴더까지 이름으로 ', K('files.quickOpen'), ', 파일 내용으로 ', K('files.grep'), ' (SSH)'],
+        ['터미널 툴바: 분할(', K('app.split'), '), 동시 입력(여러 터미널에 같은 입력), 스크립트(자동 응답·예약 실행)'],
+        ['여러 서버에 같은 명령: 왼쪽 아래 ⚡ 일괄 명령']));
+  },
+
+  keysPage() {
+    const wrap = el('div');
+    const draw = () => {
+      wrap.innerHTML = '';
+      wrap.append(el('div.hint', { style: { marginBottom: '8px' } }, '키를 바꾸려면 "+ 키" 를 누르고 원하는 조합을 누르세요. 칩의 ✕ 로 지울 수 있습니다. 터미널에 커서가 있을 때 ⌨ 표시 동작은 Shift 를 더 눌러야 합니다 (예: Ctrl+Shift+W) — 셸 단축키와 겹치지 않게.'));
+      let group = null;
+      const table = el('div.keys-table');
+      for (const a of KEY_ACTIONS) {
+        if (a.group !== group) { group = a.group; table.append(el('div.keys-group', group)); }
+        const chips = el('div.keys-chips', Keys.get(a.id).map((k) => el('span.kchip', el('kbd', Keys.pretty(k)),
+          el('button.kx', { type: 'button', title: '이 키 지우기', onclick: () => { Keys.set(a.id, Keys.get(a.id).filter((x) => x !== k)); draw(); } }, '✕'))));
+        if (!Keys.get(a.id).length) chips.append(el('span.muted.small', '(없음)'));
+        table.append(el('div.keys-row' + (Keys.isCustom(a.id) ? '.custom' : ''),
+          el('span.keys-label', a.label, a.term ? el('span.muted.small', { title: '터미널 안에서는 Shift 를 더 눌러야 동작' }, ' ⌨') : null),
+          chips,
+          el('span.keys-btns',
+            el('button.btn.small', { type: 'button', onclick: (ev) => this.capture(a, ev.currentTarget, draw) }, '+ 키'),
+            Keys.isCustom(a.id) ? el('button.btn.small', { type: 'button', title: '기본값: ' + a.keys.map((k) => Keys.pretty(k)).join(', '), onclick: () => { Keys.set(a.id, null); draw(); } }, '기본값') : null)));
+      }
+      wrap.append(table,
+        el('div.inline', { style: { marginTop: '10px' } },
+          el('button.btn.small', { type: 'button', onclick: () => { Settings.set('keys', {}); draw(); toast('모든 단축키를 기본값으로 되돌렸습니다.', 'ok', 1800); } }, '모두 기본값으로')),
+        el('h3', { style: { marginTop: '16px' } }, '바꿀 수 없는 키'),
+        el('div.keys-table', KEY_FIXED.map(([g, k, d]) => el('div.keys-row', el('span.keys-label', d), el('div.keys-chips', el('kbd', k)), el('span.muted.small', g)))));
+    };
+    draw();
+    return wrap;
+  },
+
+  /** 다음에 누르는 키 조합을 받아 동작에 추가 */
+  capture(a, btn, done) {
+    btn.textContent = '키를 누르세요… (Esc 취소)';
+    btn.classList.add('capturing');
+    const onKey = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape' && !e.ctrlKey && !e.shiftKey && !e.altKey) return finish();
+      const c = Keys.combo(e);
+      if (!c) return; // 수식키만
+      finish();
+      if (/^(Shift\+)?[A-Z0-9]$/.test(c) || c === 'Space' && a.group === '전체') {
+        toast('글자 키만으로는 지정할 수 없습니다. Ctrl / Alt 와 함께 누르세요.', 'error', 3000);
+        return done();
+      }
+      const clash = Keys.conflicts(a.id, c);
+      if (clash.length) toast(`${Keys.pretty(c)} 는 "${clash.map((x) => x.label).join('", "')}" 에도 지정되어 있습니다. 먼저 맞는 동작이 실행됩니다.`, 'info', 5000);
+      const list = Keys.get(a.id);
+      if (!list.includes(c)) Keys.set(a.id, [...list, c]);
+      done();
+    };
+    const finish = () => { window.removeEventListener('keydown', onKey, true); btn.classList.remove('capturing'); };
+    window.addEventListener('keydown', onKey, true);
+  },
+};

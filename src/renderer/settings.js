@@ -23,8 +23,14 @@ const Settings = {
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
     rememberLastDir: true,
     confirmCloseTerm: true,
+    autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     filesTermAuto: false,   // 파일 탭을 열 때 아래 터미널도 같이 열기 (SSH)
     filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
+    openDefault: null,      // 기본 편집 프로그램 {program, args, name} | null(Windows 기본)
+    openScope: 'text',      // 기본 편집 프로그램 적용 대상: text(텍스트 파일만) | all
+    openRules: [],          // 확장자별 [{exts: 'html htm', opener}]
+    openFiles: {},          // 파일별 { key: {opener, label} }
+    keys: {},               // 단축키 사용자 지정 { 동작 id: ['Ctrl+N', …] }
   },
   data: {},
   listeners: [],
@@ -106,8 +112,10 @@ const Settings = {
     const syncDl = () => { dlRow.style.display = d.downloadMode === 'fixed' ? '' : 'none'; };
     const remember = el('input', { type: 'checkbox', checked: d.rememberLastDir });
     const confirmTerm = el('input', { type: 'checkbox', checked: d.confirmCloseTerm });
+    const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
     const filesTerm = el('input', { type: 'checkbox', checked: !!d.filesTermAuto });
     const before = { ...this.data };
+    const ow = OpenWith.settingsSection(d);
 
     const body = el('div.form.settings-grid',
       el('div.form-sep', '화면'),
@@ -123,7 +131,10 @@ const Settings = {
       row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·로컬'], ['all', 'FTP 포함 모두'], ['off', '끄기']]),
         'IDE처럼 하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여주고, 더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP는 느려질 수 있습니다.'),
       row('', el('label.check', remember, ' 프로파일별 마지막 원격 폴더 기억 (원격 시작 폴더가 비어 있을 때)')),
-      el('div.form-sep', '터미널'),
+      ow.node,
+      el('div.form-sep', '연결 · 터미널'),
+      row('', el('label.check', autoRe, ' 연결이 끊기면 자동으로 다시 연결 (터미널·파일 탭)'),
+        '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
       row('', el('label.check', filesTerm, ' 파일 탭(SSH)을 열 때 아래에 터미널도 같이 열기'), '꺼 두어도 파일 탭 툴바의 "⌨ 터미널" 버튼이나 Ctrl+` 로 언제든 켜고 끌 수 있습니다.'),
       el('div.form-sep', '보안'),
@@ -145,9 +156,11 @@ const Settings = {
     d.downloadDir = dlDir.value.trim();
     d.rememberLastDir = remember.checked;
     d.confirmCloseTerm = confirmTerm.checked;
+    d.autoReconnect = autoRe.checked;
     d.filesTermAuto = filesTerm.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "로컬 패널의 현재 폴더"로 설정했습니다.', 'info'); }
-    for (const k of ['termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'filesTermAuto', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    Object.assign(d, ow.collect());
+    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'autoReconnect', 'filesTermAuto', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     toast('설정을 저장했습니다.', 'ok', 1500);

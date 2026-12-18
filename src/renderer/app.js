@@ -232,7 +232,7 @@ const App = {
         action: () => { this.activate(t); t.btn.scrollIntoView({ inline: 'nearest' }); },
       })),
       '-',
-      { label: '닫은 탭 다시 열기', key: 'Ctrl+Shift+T', disabled: !this.closedStack.length, action: () => this.reopenClosed() },
+      { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), disabled: !this.closedStack.length, action: () => this.reopenClosed() },
       { label: '모두 닫기', action: () => this.closeTabs([...this.tabs]) },
     ]);
   },
@@ -282,7 +282,7 @@ const App = {
     const deadCount = this.tabs.filter((t) => t.state === 'closed').length;
     showMenu(e.clientX, e.clientY, [
       tab.profile && { label: '같은 연결 새 탭', action: () => (tab.kind === 'term' ? this.openTerminal(tab.profile) : this.openFiles(tab.profile)) },
-      tab.kind === 'term' && { label: tab.filesShown ? '아래 파일 관리자 숨기기' : '아래에 파일 관리자 붙이기', key: 'Ctrl+`', action: () => tab.toggleFiles() },
+      tab.kind === 'term' && { label: tab.filesShown ? '아래 파일 관리자 숨기기' : '아래에 파일 관리자 붙이기', key: Keys.label('app.togglePanel'), action: () => tab.toggleFiles() },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 열기', action: () => this.openTerminal(tab.profile) },
       tab.profile && !tab.profile.temp && { label: '프로파일 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
@@ -299,7 +299,7 @@ const App = {
       { label: tab.pinned ? '📌 고정 해제' : '📌 탭 고정', action: () => this.togglePin(tab) },
       { label: '탭 이름 바꾸기…', action: () => this.renameTab(tab) },
       '-',
-      { label: '닫기', key: 'Ctrl+W', action: () => this.closeTab(tab) },
+      { label: '닫기', key: Keys.label('app.closeTab'), action: () => this.closeTab(tab) },
       { label: '다른 탭 모두 닫기', disabled: this.tabs.length < 2, action: () => this.closeTabs(this.tabs.filter((t) => t !== tab)) },
       { label: '오른쪽 탭 모두 닫기', disabled: idx === this.tabs.length - 1, action: () => this.closeTabs(this.tabs.slice(idx + 1)) },
       { label: '왼쪽 탭 모두 닫기', disabled: idx === 0, action: () => this.closeTabs(this.tabs.slice(0, idx)) },
@@ -307,7 +307,7 @@ const App = {
       { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, disabled: !deadCount, action: () => this.closeTabs(this.tabs.filter((t) => t.state === 'closed')) },
       { label: '모두 닫기', action: () => this.closeTabs([...this.tabs]) },
       '-',
-      { label: '닫은 탭 다시 열기', key: 'Ctrl+Shift+T', disabled: !this.closedStack.length, action: () => this.reopenClosed() },
+      { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), disabled: !this.closedStack.length, action: () => this.reopenClosed() },
     ].filter(Boolean));
   },
 
@@ -346,7 +346,7 @@ async function quickConnect(mode) {
   const protocol = a.protocol || $('#quickProto').value;
   const prof = await api.call('profiles:temp', {
     protocol, host: a.host, port: a.port || (protocol === 'ssh' ? 22 : 21), username: a.username || '',
-    password: a.password, encoding: 'utf8', remoteDir: a.path || '',
+    password: a.password, encoding: 'auto', remoteDir: a.path || '',
   });
   Profiles.temps.set(prof.id, prof);
   // 최근 기록 (비밀번호 제외)
@@ -441,10 +441,12 @@ async function init() {
   });
   renderQuickHistory();
   $('#btnLocalOnly').addEventListener('click', () => Profiles.knownHosts());
+  $('#btnHelp').addEventListener('click', () => Help.open());
   $('#btnProfileMenu').addEventListener('click', (e) => {
     const r = e.target.getBoundingClientRect();
     showMenu(r.left, r.bottom + 2, [
-      { label: '새 프로파일', key: 'Ctrl+N', action: () => Profiles.edit(null) },
+      { label: '서버 추가', key: Keys.label('app.newServer'), action: () => Profiles.edit(null) },
+      { label: '❔ 도움말 / 단축키', key: Keys.label('app.help'), action: () => Help.open() },
       '-',
       { label: '📥 프로파일 가져오기…', action: () => Profiles.importFile() },
       { label: '📤 프로파일 내보내기…', action: () => Profiles.exportAll() },
@@ -470,22 +472,24 @@ async function init() {
   // 전역 단축키
   document.addEventListener('keydown', (e) => {
     if ($('#modalRoot').children.length) return;
-    const k = e.key.toLowerCase();
-    // 터미널 안에서는 Ctrl+N / Ctrl+W 등을 셸(bash)에 넘기고, Ctrl+Shift 조합만 앱이 사용
+    // 터미널 안에서는 Ctrl+N / Ctrl+W 등을 셸(bash)에 넘기고, Shift 를 더한 조합만 앱이 사용 (Keys.match 의 inTerm)
     const inTerm = !!(document.activeElement && document.activeElement.closest('.term-box'));
-    if (e.ctrlKey && k === 'n' && (e.shiftKey || !inTerm)) { e.preventDefault(); Profiles.edit(null); }
-    else if (e.ctrlKey && k === 'w' && (e.shiftKey || !inTerm)) { e.preventDefault(); if (App.active) App.closeTab(App.active); }
-    else if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); App.cycle(e.shiftKey ? -1 : 1); }
-    else if (e.ctrlKey && e.key === 'PageDown') { e.preventDefault(); App.cycle(1); }
-    else if (e.ctrlKey && e.key === 'PageUp') { e.preventDefault(); App.cycle(-1); }
-    else if (e.altKey && !e.ctrlKey && /^[1-9]$/.test(e.key)) {
-      const t = App.tabs[parseInt(e.key, 10) - 1]; if (t) { e.preventDefault(); App.activate(t); }
+    const M = (id) => Keys.match(e, id, inTerm);
+    const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
+    if (M('app.help')) run(() => Help.open());
+    else if (M('app.newServer')) run(() => Profiles.edit(null));
+    else if (M('app.closeTab')) run(() => App.active && App.closeTab(App.active));
+    else if (M('app.prevTab')) run(() => App.cycle(-1));
+    else if (M('app.nextTab')) run(() => App.cycle(1));
+    else if (e.altKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) {
+      const t = App.tabs[parseInt(e.code.slice(5), 10) - 1]; if (t) { e.preventDefault(); App.activate(t); }
     }
-    else if (e.ctrlKey && e.shiftKey && k === 'p') { e.preventDefault(); $('#profileSearch').focus(); }
-    else if (e.ctrlKey && e.shiftKey && k === 't') { e.preventDefault(); App.reopenClosed(); }
-    else if (e.ctrlKey && (e.key === '\\' || e.code === 'Backslash') && (e.shiftKey || !inTerm)) { e.preventDefault(); if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); }
-    else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote') && App.active && App.active.kind === 'files' && App.active.isSSH) { e.preventDefault(); e.stopPropagation(); App.active.toggleTerm(); }
-    else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote') && App.active && App.active.kind === 'term') { e.preventDefault(); e.stopPropagation(); App.active.toggleFiles(); }
+    else if (M('app.searchServer')) run(() => $('#profileSearch').focus());
+    else if (M('app.reopenTab')) run(() => App.reopenClosed());
+    else if (M('app.reconnect') && App.active && App.active.reconnect) run(() => App.active.reconnect());
+    else if (M('app.split')) run(() => { if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); });
+    else if (M('app.togglePanel') && App.active && App.active.kind === 'files' && App.active.isSSH) run(() => App.active.toggleTerm());
+    else if (M('app.togglePanel') && App.active && App.active.kind === 'term') run(() => App.active.toggleFiles());
   }, true);
 
   // 기본 드롭 동작(파일을 창에 놓으면 페이지 이동) 방지
