@@ -11,7 +11,9 @@ const dist = path.join(__dirname, '..', 'dist');
 if (!fs.existsSync(dist)) process.exit(0);
 const { version } = require('../package.json');
 const esc = version.replace(/\./g, '\\.');
-const current = new RegExp(`-${esc}(?![0-9.])`); // 1.4.0 은 남기고 1.4.01·11.4.0 은 아님
+// RemoteManager-1.5.0-portable.exe / -1.5.0-dev-portable.exe 만 지금 버전.
+// 1.5.0 일 때 1.5.0-beta.1, 1.5.01 같은 것은 예전 것으로 본다
+const current = new RegExp(`-${esc}(-dev)?-portable\\.[a-z]+$`, 'i');
 
 for (const name of fs.readdirSync(dist)) {
   const p = path.join(dist, name);

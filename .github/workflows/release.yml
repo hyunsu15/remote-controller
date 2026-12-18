@@ -1,5 +1,6 @@
 # v1.2.0 같은 태그를 푸시하면 Windows 에서 portable exe 를 빌드해 GitHub Release 에 올린다.
 # 버전은 푸시 전에 package.json 에서 올리고, 같은 이름으로 태그를 붙인다 (예: 1.2.0 → v1.2.0).
+# 시험판: v1.5.0-beta.1 처럼 '-' 가 들어간 태그는 Pre-release 로 올리고 Latest 로 만들지 않는다.
 name: Release
 
 on:
@@ -47,13 +48,19 @@ jobs:
           if [ "$(printf '%s\n' "$MSG" | grep -c .)" -ge 2 ]; then
             printf '%s\n' "$MSG" > notes.md
           else
-            PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            # 정식판은 이전 정식판부터 (그 사이 시험판 포함), 시험판은 바로 이전 태그부터
+            case "$GITHUB_REF_NAME" in
+              *-*) PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true) ;;
+              *)   PREV=$(git describe --tags --abbrev=0 --exclude '*-*' "$GITHUB_REF_NAME^" 2>/dev/null || true) ;;
+            esac
             { echo '## 바뀐 점'; git log --no-merges --format='- %s' "${PREV:+$PREV..}$GITHUB_REF_NAME"; } > notes.md
           fi
           cat notes.md
 
       - uses: softprops/action-gh-release@v2
         with:
-          name: RemoteManager ${{ github.ref_name }}
+          name: RemoteManager ${{ github.ref_name }}${{ contains(github.ref_name, '-') && ' (시험판)' || '' }}
           body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           files: dist/*-portable.exe

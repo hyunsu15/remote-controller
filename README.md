@@ -9,17 +9,34 @@ Electron + ssh2 + basic-ftp + xterm.js 로 만들었습니다.
 |---|---|
 | 설치 없이 바로 실행 | [Releases](https://github.com/hyunsu15/remote-controller/releases)에서 `RemoteManager-x.y.z-portable.exe` 를 받아 더블클릭 (다른 PC로 복사해도 됨) |
 | 소스에서 실행 | `npm start` |
-| exe 다시 빌드 | `npm run dist` → `dist\` 폴더 |
+| exe 다시 빌드 | `npm run dist` → `dist\` 폴더 (푸시 전 작업본은 `…-dev-portable.exe`, 예전 버전 exe/zip/pdf 는 자동 정리) |
 
 ### 릴리스
+
+버전은 **푸시할 때만** 올립니다. 그 사이 커밋은 버전을 바꾸지 않고 쌓아 두었다가, 푸시할 때 지난 태그 이후 바뀐 것 전체를 보고 한 번 정합니다.
+
+| 올리는 자리 | 언제 | 커밋 |
+|---|---|---|
+| 마지막 `1.4.0 → 1.4.1` | 버그 수정·문구·작은 UI 다듬기만 | `fix:` 만 |
+| 가운데 `1.4 → 1.5.0` | 새 기능·새 동작이 하나라도 | `feat:` 가 있음 |
+| 앞 `1.x → 2.0.0` | 기존 사용자가 손해 보거나 다시 익혀야 함 (설정·프로파일 파일 호환 깨짐, 기능 제거, 단축키·화면 구성 크게 바뀜) | 본문에 `BREAKING CHANGE:` |
 
 `package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 exe 를 빌드해 Releases 에 올립니다. 릴리스 본문은 **태그 메시지**를 그대로 씁니다 (바뀐 점을 짧게). 태그 메시지가 없으면 이전 태그 이후 커밋 제목 목록으로 채웁니다.
 
 ```
-npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0 (큰 변경이면 major)
+npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0 (fix 만이면 patch, 호환이 깨지면 major)
 git commit -am "chore: v1.2.0"
 git tag -a --cleanup=verbatim v1.2.0 -F 릴리스노트.md   # "## 바뀐 점" + 한 줄짜리 항목 몇 개 (verbatim: # 줄 유지)
 git push origin main v1.2.0
+```
+
+**시험판**: 정식 배포 전에 미리 써 보게 할 때는 `-beta.N` 을 붙입니다. GitHub 에 **Pre-release** 로 올라가고 Latest(기본 다운로드)는 이전 정식판 그대로입니다. 고칠 게 생기면 `beta.2`, 괜찮으면 `-beta` 를 뗀 정식판(`v1.5.0`)을 올립니다.
+
+```
+npm version 1.5.0-beta.1 --no-git-tag-version
+git commit -am "chore: v1.5.0-beta.1"
+git tag -a --cleanup=verbatim v1.5.0-beta.1 -F 릴리스노트.md
+git push origin main v1.5.0-beta.1
 ```
 
 ## 주요 기능
