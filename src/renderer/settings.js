@@ -23,6 +23,7 @@ const Settings = {
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
     rememberLastDir: true,
     confirmCloseTerm: true,
+    termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     filesTermAuto: false,   // 파일 탭을 열 때 아래 터미널도 같이 열기 (SSH)
     filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
@@ -112,6 +113,7 @@ const Settings = {
     const syncDl = () => { dlRow.style.display = d.downloadMode === 'fixed' ? '' : 'none'; };
     const remember = el('input', { type: 'checkbox', checked: d.rememberLastDir });
     const confirmTerm = el('input', { type: 'checkbox', checked: d.confirmCloseTerm });
+    const termSug = el('input', { type: 'checkbox', checked: d.termSuggest !== false });
     const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
     const filesTerm = el('input', { type: 'checkbox', checked: !!d.filesTermAuto });
     const before = { ...this.data };
@@ -136,6 +138,8 @@ const Settings = {
       row('', el('label.check', autoRe, ' 연결이 끊기면 자동으로 다시 연결 (터미널·파일 탭)'),
         '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
+      row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
+        '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
       row('', el('label.check', filesTerm, ' 파일 탭(SSH)을 열 때 아래에 터미널도 같이 열기'), '꺼 두어도 파일 탭 툴바의 "⌨ 터미널" 버튼이나 Ctrl+` 로 언제든 켜고 끌 수 있습니다.'),
       el('div.form-sep', '보안'),
       row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '신뢰하는 호스트 키 관리…')));
@@ -156,11 +160,12 @@ const Settings = {
     d.downloadDir = dlDir.value.trim();
     d.rememberLastDir = remember.checked;
     d.confirmCloseTerm = confirmTerm.checked;
+    d.termSuggest = termSug.checked;
     d.autoReconnect = autoRe.checked;
     d.filesTermAuto = filesTerm.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "로컬 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'autoReconnect', 'filesTermAuto', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'termSuggest', 'autoReconnect', 'filesTermAuto', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     toast('설정을 저장했습니다.', 'ok', 1500);

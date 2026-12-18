@@ -106,11 +106,16 @@ class TerminalTab {
         return;
       }
       if (!this.embedded && App.broadcast.has(this)) {
+        this.suggest.onInput(d);
         for (const t of App.broadcast) if (t.termId && t.state === 'open') api.termWrite(t.termId, d);
         return;
       }
-      if (this.termId) api.termWrite(this.termId, d);
+      if (this.termId) {
+        this.suggest.onInput(d);
+        api.termWrite(this.termId, d);
+      }
     });
+    this.suggest = new TermSuggest(this);
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
@@ -191,6 +196,8 @@ class TerminalTab {
     if (Keys.match(e, 'term.zoomIn')) { this.zoom(1); return false; }
     if (Keys.match(e, 'term.zoomOut')) { this.zoom(-1); return false; }
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyC' && this.term.hasSelection()) { this.copy(); this.term.clearSelection(); return false; }
+    // 흐린 글씨 제안 채우기 (→ / End / Ctrl+→)
+    if (this.state === 'open' && this.suggest.onKey(e)) { e.preventDefault(); return false; }
     // 앱 전체 단축키(F1 등)는 셸로 보내지 않음 — 전역 처리기에서 실행
     if (['app.help', 'app.nextTab', 'app.prevTab', 'app.reopenTab', 'app.searchServer', 'app.togglePanel', 'app.reconnect'].some((id) => Keys.match(e, id, true))) return false;
     if (['app.newServer', 'app.closeTab', 'app.split'].some((id) => Keys.match(e, id, true))) return false;
@@ -214,6 +221,11 @@ class TerminalTab {
       { label: '모두 선택', action: () => this.term.selectAll() },
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
+      { label: '이 서버의 명령 제안 기록 지우기', action: async () => {
+        if (await confirmBox('명령 제안 기록 지우기', `${this.profile.host} 에서 친 명령 기록(흐린 글씨 제안에 쓰는 것)을 지울까요?\n서버의 셸 기록(~/.bash_history)은 그대로입니다.`, { ok: '지우기' })) {
+          TermHistory.clear(this.profile); this.suggest.clear(); toast('지웠습니다.', 'ok', 1200);
+        }
+      } },
       { label: '재연결', action: () => this.reconnect() },
     ]);
   }

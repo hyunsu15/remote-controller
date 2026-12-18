@@ -34,8 +34,14 @@ class Pane {
   build() {
     this.pathInput = el('input.path-input', {
       spellcheck: false,
-      onkeydown: (e) => { if (e.key === 'Enter') this.go(this.pathInput.value.trim()); if (e.key === 'Escape') this.pathInput.value = this.displayPath(); },
+      title: '경로 입력 — 흐린 글씨는 Tab 이나 → 로 채우기, ↓/↑ 다른 후보, Ctrl+Backspace 한 단계 지우기',
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && !e.isComposing) this.goTyped(this.pathInput.value);
+        if (e.key === 'Escape') { this.pathInput.value = this.displayPath(); this.listEl.focus(); }
+      },
     });
+    this.complete = new PathComplete(this, this.pathInput);
+    this.crumbs = new PathCrumbs(this, this.complete);
     this.filterInput = el('input.filter-input', { placeholder: '필터', oninput: () => this.renderList() });
     const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
     this.encSel = this.isRemote ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
@@ -50,7 +56,7 @@ class Pane {
       B('↑', '상위 폴더 (Backspace)', () => this.up()),
       B('⌂', '홈 폴더', () => this.home()),
       B('⟳', '새로고침 (F5)', () => this.refresh()),
-      this.pathInput,
+      this.complete.box,
       B('★', '즐겨찾기 / 최근 폴더', (e) => this.bookmarkMenu(e)),
       B('🔍', '빠른 찾기 (Ctrl+P) — 하위 폴더 전체에서 파일/폴더 이름으로 찾아 바로 이동', () => QuickOpen.open(this)),
       !this.isRemote ? B('…', '폴더 선택', async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); }) : null,
@@ -104,8 +110,10 @@ class Pane {
       const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
       this.cwd = p;
       this.entries = entries;
+      this.complete.cache.set(p, { t: Date.now(), p: Promise.resolve(entries) });
       this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
       this.pathInput.value = this.displayPath();
+      this.crumbs.render();
       this.renderList();
       if (this.isRemote) {
         if (this.tab.lastRemote !== p) this.tab.onRemoteCwd(p);
@@ -115,10 +123,20 @@ class Pane {
       this.requestCompact();
     } catch (e) {
       toast(`${this.isRemote ? '원격' : '로컬'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
-      this.pathInput.value = this.displayPath();
+      if (document.activeElement !== this.pathInput) this.pathInput.value = this.displayPath(); // 입력 중이면 친 값을 남겨 고칠 수 있게
     } finally {
       this.setBusy(null);
     }
+  }
+
+  /** 경로 칸에 친 값으로 이동 (상대 경로·~·파일 경로 처리) */
+  async goTyped(v) {
+    const r = await this.complete.resolve(v);
+    if (!r) return;
+    await this.go(r.dir);
+    if (this.cwd !== r.dir) return; // 실패하면 입력칸에 그대로 두어 고칠 수 있게
+    if (r.select) this.selectByPath(r.select);
+    this.listEl.focus();
   }
 
   refresh() { return this.go(this.cwd, { keepSel: true, noHistory: true }); }
@@ -371,6 +389,7 @@ class Pane {
       else if (M('files.quickOpen')) run(() => QuickOpen.open(this));
       else if (M('files.grep')) run(() => ContentSearch.open(this));
       else if (M('files.filter')) run(() => this.filterInput.focus());
+      else if (M('files.editPath')) run(() => this.crumbs.edit());
       else if (M('files.selectAll')) run(() => { this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); });
       else if (M('files.up')) run(() => this.up());
       else if (M('files.back')) run(() => this.back());

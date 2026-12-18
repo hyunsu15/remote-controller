@@ -260,8 +260,14 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pane-head { display: flex; align-items: center; gap: 2px; padding: 5px 6px; background: var(--bg2); }
 .pane-title { font-weight: 700; font-size: .92rem; padding: 0 6px; color: var(--strong); }
 .pane.remote .pane-title { color: var(--remote-title); }
-.path-input { flex: 1; min-width: 60px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .22rem .55rem; outline: none; font-family: var(--mono); font-size: .92rem; user-select: text; }
+.path-box { flex: 1; min-width: 60px; position: relative; display: flex; overflow: hidden; border-radius: 4px; }
+.path-input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .22rem .55rem; outline: none; font-family: var(--mono); font-size: .92rem; user-select: text; }
 .path-input:focus { border-color: var(--accent); }
+/* 경로 자동완성 흐린 글씨: 입력칸 위에 겹쳐서 친 글자는 투명, 나머지만 흐리게 */
+.pc-ghost { position: absolute; left: 0; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 calc(.55rem + 1px); pointer-events: none;
+  font-family: var(--mono); font-size: .92rem; white-space: pre; }
+.pc-typed { color: transparent; }
+.pc-ghost-text { color: var(--fg2); opacity: .8; }
 .pane-head .enc-select { margin-left: 4px; }
 .pane-tools { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .filter-input { width: 110px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
@@ -567,3 +573,20 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 @keyframes rc-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent2) 35%, transparent); } }
 .tb-sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
 .btn.small.tb-mini { padding-left: 6px; padding-right: 6px; }
+
+/* 터미널 명령 제안 (흐린 글씨) */
+.xterm .term-suggest { pointer-events: none; white-space: pre; overflow: hidden; opacity: .45; display: flex; }
+.xterm .term-suggest > span { display: inline-block; flex: none; }
+
+/* 경로 브레드크럼 (경로 칸 위에 겹침, 입력할 때는 숨김) */
+.crumbs { position: absolute; inset: 0; display: flex; align-items: center; gap: 0; padding: 0 2px; overflow: hidden; cursor: text;
+  background: var(--input); border: 1px solid var(--line); border-radius: 4px; font-size: .92rem; white-space: nowrap; }
+.crumbs:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.crumb-seg { display: flex; align-items: center; flex: none; }
+.crumb, .crumb-sep, .crumb-more { cursor: pointer; border-radius: 3px; line-height: 1.5; }
+.crumb { padding: 0 4px; }
+.crumb.cur { color: var(--strong); font-weight: 600; }
+.crumb-sep { padding: 0 2px; color: var(--fg2); }
+.crumb-more { padding: 0 6px; color: var(--fg2); flex: none; }
+.crumb:hover, .crumb-sep:hover, .crumb-more:hover, .crumb-sep.open { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--strong); }
+.crumb.drop-hover { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: 1px dashed var(--accent); }
