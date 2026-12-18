@@ -640,3 +640,34 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .ns-err { background: rgba(229, 96, 95, .15); border: 1px solid rgba(229, 96, 95, .5); border-radius: 5px; padding: 6px 9px; margin-bottom: 6px; }
 .ns-login { margin-top: 6px; }
 .ns-form > .btn { margin-top: 6px; }
+/* 내 PC: 사이드바 "열 곳" 토글 + 항목별 ◀ ▶ */
+.pc-target { display: flex; align-items: center; gap: 2px; margin: 0 4px 4px; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: .82rem; }
+.pc-target-label { color: var(--fg2); padding: 0 4px 0 2px; flex: none; white-space: nowrap; }
+.pc-target button { white-space: nowrap; }
+.pc-target button { flex: 1; border: 0; background: transparent; color: var(--fg2); border-radius: 4px; padding: 3px 0; cursor: pointer; font: inherit; }
+.pc-target button:hover { background: var(--bg3); color: var(--strong); }
+.pc-side.to-a .pc-to-a, .pc-side.to-b .pc-to-b { background: var(--pc); color: #fff; font-weight: 700; }
+.pc-lr { display: flex; gap: 1px; flex: none; }
+.pc-go { visibility: hidden; border: 0; background: transparent; color: var(--fg2); width: 20px; height: 20px; border-radius: 3px; cursor: pointer; font-size: .72rem; padding: 0; }
+.pc-item:hover .pc-go { visibility: visible; }
+.pc-go:hover { background: var(--pc); color: #fff; }
+/* 클릭하면 열릴 쪽 화살표를 진하게 */
+.pc-side.to-a .pc-item:hover .pc-go-a, .pc-side.to-b .pc-item:hover .pc-go-b { color: var(--pc); font-weight: 700; }
+/* 그 패널이 지금 이 폴더면 화살표를 계속 보여 줌 */
+.pc-item.in-a .pc-go-a, .pc-item.in-b .pc-go-b { visibility: visible; color: var(--pc); }
+.pc-view .pane.pc-place-hover { outline: 2px dashed var(--pc); outline-offset: -3px; }
+.pc-side .pc-item.in-a .pc-go-a, .pc-side .pc-item.in-b .pc-go-b { visibility: visible; color: var(--pc); font-weight: 700; }
+/* 내 PC: 접는 칸 (빠른 위치·네트워크 공유) */
+.pc-fold { cursor: pointer; border-radius: 4px; user-select: none; }
+.pc-fold:hover { background: var(--bg3); }
+.pc-chev { width: 1em; flex: none; color: var(--fg2); font-size: .8em; }
+.pc-fold.folded { color: var(--fg2); font-weight: 600; }
+.pc-fold-note { font-weight: 400; font-size: .78rem; color: var(--fg2); margin-left: 4px; opacity: .8; }
+.pc-fold { white-space: nowrap; min-width: 0; }
+.pc-fold > span:not(.spacer) { flex: none; }
+.pc-fold-note { border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; line-height: 1.4; }
+/* 내 PC: 항목 하나씩 숨기기 */
+.pc-item.is-hidden { opacity: .5; }
+.pc-item.is-hidden .pc-unhide { display: inline; }
+.pc-hidden-toggle { padding: 2px 8px 2px 28px; font-size: .78rem; color: var(--fg2); cursor: pointer; border-radius: 4px; user-select: none; }
+.pc-hidden-toggle:hover { background: var(--bg3); color: var(--strong); }

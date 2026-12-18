@@ -26,6 +26,7 @@ class LocalFilesTab {
   build() {
     this.a = new Pane(this, 'local', { id: 'pcA', title: '왼쪽', cls: 'local' });
     this.b = new Pane(this, 'local', { id: 'pcB', title: '오른쪽', cls: 'local2' });
+    for (const pn of [this.a, this.b]) this.setupPlaceDrop(pn);
     this._active = this.a;
 
     this.copyBtn = el('button.btn.small.accent', { onclick: () => this.sendSelected(false) });
@@ -114,6 +115,7 @@ class LocalFilesTab {
     this.moveBtn.title = `고른 파일을 ${where} 패널의 폴더로 옮기기 (${Keys.label('local.move')}). 원래 자리에서는 없어집니다.`;
     this.a.el.classList.toggle('pc-active', this._active === this.a);
     this.b.el.classList.toggle('pc-active', this._active === this.b);
+    if (this.side) { this.side.classList.toggle('to-a', this._active === this.a); this.side.classList.toggle('to-b', this._active === this.b); }
     const op = this.lastOp;
     this.undoBtn.disabled = !op;
     this.undoBtn.title = op ? `되돌리기: ${op.text} (${Keys.label('local.undo')})` : '되돌릴 작업이 없습니다';
@@ -121,6 +123,7 @@ class LocalFilesTab {
 
   onLocalCwd(pane, p) {
     localStorage.setItem('pcLast_' + pane.pid, p);
+    if (this.side) this.side.querySelectorAll('.pc-item').forEach((r) => this.markRow(r));
     // 처음 연 공유 폴더는 "🌐 네트워크 공유" 최근 목록에 나오도록
     if (NetShare.isUnc(p) && !NetShare.recent().some((x) => x.toLowerCase() === (NetShare.root(p) || '').toLowerCase())) setTimeout(() => this.renderSide(), 50);
   }
@@ -157,6 +160,14 @@ class LocalFilesTab {
     const keepFocus = document.activeElement === this.favFilter;
     side.replaceChildren();
 
+    // 열 곳: 사이드바 항목을 누르면 어느 패널에서 열리는지 (= 활성 패널). 눌러서 바꿀 수 있음
+    side.append(el('div.pc-target', { title: '왼쪽 목록의 폴더를 누르면 여기서 고른 패널에서 열립니다.\n패널을 누르면 그쪽으로 바뀝니다. 항목 옆 ◀ ▶ 로 바로 골라 열 수도 있습니다.' },
+      el('span.pc-target-label', '열 곳'),
+      el('button.pc-to-a', { onclick: () => { this.activePane = this.a; this.a.listEl.focus({ preventScroll: true }); } }, '◀ 왼쪽'),
+      el('button.pc-to-b', { onclick: () => { this.activePane = this.b; this.b.listEl.focus({ preventScroll: true }); } }, '오른쪽 ▶')));
+    side.classList.toggle('to-a', this.activePane === this.a);
+    side.classList.toggle('to-b', this.activePane === this.b);
+
     // ⭐ 즐겨찾기
     side.append(el('div.pc-sec',
       el('span', '⭐ 즐겨찾기'),
@@ -180,54 +191,114 @@ class LocalFilesTab {
     side.append(zone);
 
     // 📍 빠른 위치
-    side.append(el('div.pc-sec', el('span', '📍 빠른 위치')));
-    const pl = el('div.pc-list');
-    for (const p of this.places) pl.append(this.placeItem(p));
     const uses = this.uses || [];
+    const placeItems = [...this.places];
     for (const d of this.drives) {
       const u = uses.find((x) => x.drive && d.toUpperCase().startsWith(x.drive.toUpperCase()));
-      pl.append(this.placeItem({ icon: u ? '🌐' : '💽', label: d.replace(/\\$/, '') + (u ? `  ${u.remote}` : ''), path: d }));
+      placeItems.push({ icon: u ? '🌐' : '💽', label: d.replace(/\\$/, '') + (u ? `  ${u.remote}` : ''), path: d });
     }
-    side.append(pl);
+    side.append(this.foldHead('places', '📍 빠른 위치', placeItems));
+    if (!this.folded('places')) side.append(this.placeList('places', placeItems));
 
     // 🌐 네트워크 공유 폴더
-    side.append(el('div.pc-sec',
-      el('span', '🌐 네트워크 공유'),
-      el('span.spacer'),
-      el('button.icon-btn.tiny', { title: '공유 폴더 열기 (\\서버\공유)', onclick: () => NetShare.open(this.activePane) }, '＋')));
-    const nl = el('div.pc-list');
+    const netItems = [];
     const seen = new Set();
     for (const u of uses.filter((x) => !x.drive)) {
       seen.add(u.remote.toLowerCase());
-      nl.append(this.placeItem({ icon: '🌐', label: u.remote.replace(/^\\\\/, ''), path: u.remote }));
+      netItems.push({ icon: '🌐', label: u.remote.replace(/^\\\\/, ''), path: u.remote });
     }
     for (const r of NetShare.recent()) {
       if (seen.has(r.toLowerCase()) || uses.some((u) => u.drive && u.remote.toLowerCase() === r.toLowerCase())) continue;
-      nl.append(this.placeItem({ icon: '🌐', label: r.replace(/^\\\\/, ''), path: r, recent: true }));
+      netItems.push({ icon: '🌐', label: r.replace(/^\\\\/, ''), path: r, recent: true });
     }
-    side.append(nl);
-    side.append(el('button.btn.small.pc-net-btn', { title: '탐색기 주소창에 넣던 \\서버\공유 주소로 열기. 로그인이 필요하면 물어봅니다.', onclick: () => NetShare.open(this.activePane) }, '🌐 공유 폴더 열기…'));
+    side.append(this.foldHead('net', '🌐 네트워크 공유', netItems,
+      el('button.icon-btn.tiny', { title: '공유 폴더 열기 (\\서버\공유)', onclick: (e) => { e.stopPropagation(); NetShare.open(this.activePane); } }, '＋')));
+    if (!this.folded('net')) side.append(this.placeList('net', netItems), el('button.btn.small.pc-net-btn', { title: '탐색기 주소창에 넣던 \\서버\공유 주소로 열기. 로그인이 필요하면 물어봅니다.', onclick: () => NetShare.open(this.activePane) }, '🌐 공유 폴더 열기…'));
     if (!this.uses && !this._netLoading) { this._netLoading = true; this.loadNet(); }
   }
 
   /** 사이드바 한 줄: 누르면 지금 패널에서 열기, 파일을 끌어 놓으면 그 폴더로 복사/이동 */
-  placeItem(p, { fav, index } = {}) {
+  /** 접을 수 있는 칸 제목. 접힘 상태는 이 PC 에 기억 */
+  folded(key) { return localStorage.getItem('pcFold_' + key) === '1'; }
+  setFolded(key, v) {
+    if (v) localStorage.setItem('pcFold_' + key, '1'); else localStorage.removeItem('pcFold_' + key);
+    this.renderSide();
+  }
+  foldHead(key, label, items, ...extra) {
+    const f = this.folded(key);
+    const hid = items.filter((p) => this.isHiddenPlace(p.path));
+    return el('div.pc-sec.pc-fold' + (f ? '.folded' : ''), {
+      title: f ? '눌러서 다시 보이기' : '눌러서 숨기기 (다시 누르면 보입니다)',
+      onclick: () => this.setFolded(key, !f),
+      oncontextmenu: (e) => {
+        e.preventDefault();
+        showMenu(e.clientX, e.clientY, [
+          { label: f ? `${label} 보이기` : `${label} 숨기기`, action: () => this.setFolded(key, !f) },
+          hid.length && { label: `숨긴 항목 ${hid.length}개 모두 다시 보이기`, action: () => { this.setHiddenPlaces(hid.map((p) => p.path), false); this.setFolded(key, false); } },
+        ].filter(Boolean));
+      },
+    },
+    el('span.pc-chev', f ? '▸' : '▾'), el('span', label),
+    f ? el('span.pc-fold-note', '숨김') : null,
+    el('span.spacer'), ...(f ? [] : extra));
+  }
+
+  /* 항목 하나씩 숨기기 (빠른 위치·네트워크 공유). 경로로 기억 */
+  hiddenPlaces() { try { return new Set(JSON.parse(localStorage.getItem('pcHiddenPlaces') || '[]')); } catch (_) { return new Set(); } }
+  isHiddenPlace(path) { return this.hiddenPlaces().has(String(path).toLowerCase()); }
+  setHiddenPlaces(paths, hide) {
+    const set = this.hiddenPlaces();
+    for (const p of paths) { const k = String(p).toLowerCase(); if (hide) set.add(k); else set.delete(k); }
+    localStorage.setItem('pcHiddenPlaces', JSON.stringify([...set]));
+    this.renderSide();
+  }
+
+  /** 숨긴 항목은 빼고 그리고, 맨 아래 "숨긴 항목 N개" 로 잠깐 보거나 되살린다 */
+  placeList(key, items) {
+    this.peekHidden = this.peekHidden || {};
+    const list = el('div.pc-list');
+    const hid = items.filter((p) => this.isHiddenPlace(p.path));
+    for (const p of items) {
+      const h = hid.includes(p);
+      if (h && !this.peekHidden[key]) continue;
+      list.append(this.placeItem(p, { hideable: true, hidden: h }));
+    }
+    if (hid.length) {
+      const peek = !!this.peekHidden[key];
+      list.append(el('div.pc-hidden-toggle', {
+        title: peek ? '숨긴 항목을 다시 감춥니다' : '숨긴 항목을 흐리게 보여 줍니다. 줄의 ↺ 로 다시 보이게 할 수 있습니다.',
+        onclick: () => { this.peekHidden[key] = !peek; this.renderSide(); },
+      }, peek ? `▴ 숨긴 항목 ${hid.length}개 감추기` : `▾ 숨긴 항목 ${hid.length}개 보기`));
+    }
+    return list;
+  }
+
+  placeItem(p, { fav, index, hideable, hidden } = {}) {
     const row = el('div.pc-item', {
-      title: `${p.path}\n클릭: 지금 패널에서 열기 · Ctrl+클릭: 반대쪽 패널에서 열기\n파일을 끌어 놓으면 이 폴더로 복사 (Shift: 이동)`,
-      draggable: !!fav,
+      title: `${p.path}\n클릭: "열 곳" 패널에서 열기 · ◀ ▶: 왼쪽/오른쪽에서 열기 (Ctrl+클릭: 반대쪽)\n패널로 끌어 놓으면 그 패널에서 열기 · 파일을 이 줄에 끌어 놓으면 이 폴더로 복사 (Shift: 이동)`,
+      draggable: true,
       onclick: (e) => (e.ctrlKey ? this.otherPane(this.activePane) : this.activePane).go(p.path),
       onauxclick: (e) => { if (e.button === 1) this.otherPane(this.activePane).go(p.path); },
-      oncontextmenu: (e) => { e.preventDefault(); this.placeMenu(e, p, fav, index); },
+      oncontextmenu: (e) => { e.preventDefault(); this.placeMenu(e, p, fav, index, hideable); },
     }, el('span.pc-icon', p.icon || '📁'), el('span.pc-label', p.label),
-    fav ? el('button.icon-btn.tiny.pc-x', { title: '즐겨찾기에서 빼기 (폴더는 그대로)', onclick: (e) => { e.stopPropagation(); this.setFavs(this.favs().filter((x) => x.path !== fav.path)); } }, '✕') : null);
-    row.classList.toggle('cur', [this.a.cwd, this.b.cwd].some((c) => c && c.toLowerCase() === p.path.toLowerCase()));
-    // 즐겨찾기 순서 바꾸기 (끌어서)
-    if (fav) {
-      row.addEventListener('dragstart', (e) => {
-        e.dataTransfer.setData('application/x-rm-fav', String(index));
-        e.dataTransfer.effectAllowed = 'move';
-      });
-    }
+    // ◀ ▶: 활성 패널과 상관없이 그쪽에서 열기. 그 패널이 지금 이 폴더면 계속 보임
+    el('span.pc-lr',
+      el('button.pc-go.pc-go-a', { title: '왼쪽 패널에서 열기', onclick: (e) => { e.stopPropagation(); this.openIn(this.a, p.path); } }, '◀'),
+      el('button.pc-go.pc-go-b', { title: '오른쪽 패널에서 열기', onclick: (e) => { e.stopPropagation(); this.openIn(this.b, p.path); } }, '▶')),
+    fav ? el('button.icon-btn.tiny.pc-x', { title: '즐겨찾기에서 빼기 (폴더는 그대로)', onclick: (e) => { e.stopPropagation(); this.setFavs(this.favs().filter((x) => x.path !== fav.path)); } }, '✕') : null,
+    hideable ? el('button.icon-btn.tiny.pc-x' + (hidden ? '.pc-unhide' : ''), {
+      title: hidden ? '다시 보이기' : '이 항목 숨기기 (폴더는 그대로, 아래 "숨긴 항목"에서 되살림)',
+      onclick: (e) => { e.stopPropagation(); this.setHiddenPlaces([p.path], !hidden); },
+    }, hidden ? '↺' : '－') : null);
+    row.dataset.path = p.path;
+    if (hidden) row.classList.add('is-hidden');
+    this.markRow(row);
+    // 끌기: 패널에 놓으면 그 패널에서 열기, 즐겨찾기끼리는 순서 바꾸기
+    row.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('application/x-rm-place', p.path);
+      if (fav) e.dataTransfer.setData('application/x-rm-fav', String(index));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    });
     row.addEventListener('dragover', (e) => {
       const t = e.dataTransfer.types;
       if (fav && t.includes('application/x-rm-fav')) { e.preventDefault(); row.classList.add('reorder'); return; }
@@ -256,8 +327,44 @@ class LocalFilesTab {
     return row;
   }
 
-  placeMenu(e, p, fav, index) {
+  /** 사이드바 줄: 왼쪽/오른쪽 패널이 지금 이 폴더인지 표시 */
+  markRow(row) {
+    const norm = (c) => String(c || '').toLowerCase().replace(/\\+$/, '');
+    const p = norm(row.dataset.path);
+    const inA = !!this.a.cwd && norm(this.a.cwd) === p, inB = !!this.b.cwd && norm(this.b.cwd) === p;
+    row.classList.toggle('cur', inA || inB);
+    row.classList.toggle('in-a', inA);
+    row.classList.toggle('in-b', inB);
+  }
+
+  /** 이 패널에서 열고 그 패널을 활성으로 */
+  openIn(pane, path) {
+    this.activePane = pane;
+    pane.go(path);
+  }
+
+  /** 사이드바 항목을 패널로 끌어 놓으면 그 패널에서 열기 */
+  setupPlaceDrop(pane) {
+    const isPlace = (e) => e.dataTransfer.types.includes('application/x-rm-place');
+    pane.el.addEventListener('dragover', (e) => {
+      if (!isPlace(e)) return;
+      e.preventDefault(); e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      pane.el.classList.add('pc-place-hover');
+    }, true);
+    pane.el.addEventListener('dragleave', (e) => { if (!pane.el.contains(e.relatedTarget)) pane.el.classList.remove('pc-place-hover'); }, true);
+    pane.el.addEventListener('drop', (e) => {
+      if (!isPlace(e)) return;
+      e.preventDefault(); e.stopPropagation();
+      pane.el.classList.remove('pc-place-hover');
+      this.openIn(pane, e.dataTransfer.getData('application/x-rm-place'));
+    }, true);
+    pane.el.addEventListener('dragend', () => pane.el.classList.remove('pc-place-hover'), true);
+  }
+
+  placeMenu(e, p, fav, index, hideable) {
     const list = this.favs();
+    const hidden = hideable && this.isHiddenPlace(p.path);
     showMenu(e.clientX, e.clientY, [
       { label: '왼쪽에서 열기', action: () => this.a.go(p.path) },
       { label: '오른쪽에서 열기', action: () => this.b.go(p.path) },
@@ -277,6 +384,7 @@ class LocalFilesTab {
       fav && index > 0 && { label: '위로', action: () => { list.splice(index - 1, 0, list.splice(index, 1)[0]); this.setFavs(list); } },
       fav && index < list.length - 1 && { label: '아래로', action: () => { list.splice(index + 1, 0, list.splice(index, 1)[0]); this.setFavs(list); } },
       fav && { label: '즐겨찾기에서 빼기 (폴더는 그대로)', danger: true, action: () => this.setFavs(list.filter((x) => x.path !== fav.path)) },
+      hideable && { label: hidden ? '↺ 다시 보이기' : '－ 이 항목 숨기기', action: () => this.setHiddenPlaces([p.path], !hidden) },
       p.recent && { label: '최근 공유 폴더 목록에서 빼기', action: () => { NetShare.forget(p.path); this.renderSide(); } },
       NetShare.isUnc(p.path) && { label: '🔑 다른 계정으로 로그인…', action: () => NetShare.open(this.activePane, { path: NetShare.root(p.path) || p.path, error: '로그인 정보를 넣어 주세요.' }) },
     ].filter((x, i, a) => x && !(x === '-' && (i === 0 || a[i - 1] === '-'))));

@@ -8,7 +8,8 @@
     "start": "electron .",
     "test": "node test/integration.js",
     "test:gui": "electron test/gui-main.js",
-    "dist": "electron-builder --win portable"
+    "predist": "node scripts/clean-dist.js",
+    "dist": "node scripts/dist.js"
   },
   "build": {
     "appId": "local.remote-manager",
