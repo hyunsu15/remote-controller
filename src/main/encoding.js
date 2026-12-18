@@ -102,4 +102,23 @@ function detectKorean(buf, partial) {
   return hangul >= 2 && hangul >= (hangul + other) * 0.6 ? 'cp949' : null;
 }
 
-module.exports = { ENCODINGS, norm, rawToStr, strToRaw, encode, decode, streamDecoder, isAuto, checkUtf8, detectKorean };
+/**
+ * 이름 한 조각(경로의 / 사이)의 인코딩: null(ASCII 뿐) | 'utf8' | 'cp949'
+ * 서버 하나에 UTF-8 이름과 EUC-KR(CP949) 이름이 섞여 있을 때 이름마다 따로 판단하려고 쓴다.
+ */
+function segEnc(rawSeg) {
+  if (!/[\x80-\xff]/.test(rawSeg)) return null;
+  return checkUtf8(Buffer.from(rawSeg, 'latin1')).ok ? 'utf8' : 'cp949';
+}
+
+/** 경로(latin1 바이트 문자열)를 조각마다 알맞은 인코딩으로 읽는다. fallback: 판단이 안 될 때 */
+function rawToStrAuto(raw, fallback = 'utf8') {
+  if (raw == null) return raw;
+  if (!/[\x80-\xff]/.test(raw)) return raw;
+  return raw.split('/').map((seg) => {
+    const e = segEnc(seg);
+    return e ? iconv.decode(Buffer.from(seg, 'latin1'), e) : seg;
+  }).join('/');
+}
+
+module.exports = { ENCODINGS, norm, rawToStr, strToRaw, encode, decode, streamDecoder, isAuto, checkUtf8, detectKorean, segEnc, rawToStrAuto };

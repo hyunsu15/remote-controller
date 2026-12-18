@@ -115,6 +115,10 @@ class Pane {
       const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
       this.cwd = p;
       this.entries = entries;
+      // 인코딩이 섞인 폴더: 적은 쪽 인코딩 이름에 작은 표시
+      const cnt = { utf8: 0, cp949: 0 };
+      for (const e of entries) if (e.nameEnc) cnt[e.nameEnc]++;
+      this.minorEnc = cnt.utf8 && cnt.cp949 ? (cnt.cp949 <= cnt.utf8 ? 'cp949' : 'utf8') : null;
       this.complete.cache.set(p, { t: Date.now(), p: Promise.resolve(entries) });
       this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
       this.pathInput.value = this.displayPath();
@@ -298,13 +302,14 @@ class Pane {
 
   renderRow(e) {
     const cells = [
-      el('div.fc.c-name', { title: e.badName ? '⚠ 현재 인코딩으로 해석할 수 없는 파일명입니다. 인코딩을 바꿔보세요.' : e.name },
+      el('div.fc.c-name', { title: e.badName ? '⚠ 현재 인코딩으로 해석할 수 없는 파일명입니다. 인코딩을 바꿔보세요.' : e.name + (e.nameEnc ? `\n이름 인코딩: ${encLabel(e.nameEnc)}` : '') },
         el('span.ficon', this.icon(e)),
         e.compact
           ? el('span.fname', { title: `→ ${e.compact.path}\n(하위 폴더가 하나뿐인 폴더를 한 줄로 표시. 더블클릭하면 맨 안쪽으로 이동)` },
             e.name, el('span.cmp-seg', e.compact.label.slice(e.compact.label.indexOf('/'))))
           : el('span.fname', e.name),
-        e.isLink ? el('span.link-mark', ' →') : null),
+        e.isLink ? el('span.link-mark', ' →') : null,
+        this.minorEnc && e.nameEnc === this.minorEnc ? el('span.enc-badge', { title: `이 이름은 ${encLabel(e.nameEnc)} 로 저장되어 있습니다. 자동 감지가 이름마다 따로 읽어 함께 보여 줍니다.` }, e.nameEnc === 'cp949' ? 'EUC-KR' : 'UTF-8') : null),
       el('div.fc.c-size', e.isDir ? '' : fmtSize(e.size)),
       el('div.fc.c-mtime', fmtDate(e.mtime)),
     ];
@@ -1046,7 +1051,7 @@ class FilesTab {
   /** 자동 감지가 파일명 인코딩을 바꿨을 때 */
   onAutoEncoding(e) {
     if (this.remote.encSel) this.remote.encSel.setDetected(e);
-    toast(`한글 파일명이 깨져 보여 인코딩을 ${encLabel(e)}(으)로 자동 전환했습니다.\n다르면 원격 패널의 인코딩 칸에서 직접 고르세요.`, 'info', 6000);
+    toast(`이 서버의 한글 이름은 주로 ${encLabel(e)} 입니다.\n자동 감지는 이름마다 따로 읽으므로 UTF-8·EUC-KR 이 섞여 있어도 모두 제대로 보이고, 새로 만드는 이름은 그 폴더의 인코딩을 따릅니다.`, 'info', 6000);
   }
 
   openTerminalHere(dir) {

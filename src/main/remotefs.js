@@ -30,6 +30,7 @@ class BaseFS {
     this.encLocked = false;
     this.encoding = this.encAuto ? 'utf8' : enc.norm(profile.encoding);
     this.rawCache = new Map(); // 표시경로 → raw 경로
+    this.dirEnc = new Map(); // raw 폴더 → 그 안 이름들의 주 인코딩 (자동 감지: 새 이름을 만들 때 씀)
     this.aborters = new Set();
   }
   /** 전송 취소 시 라이브러리 콜백이 오지 않아도 즉시 끝나도록 감싼다 */
@@ -48,33 +49,72 @@ class BaseFS {
     this.encLocked = false;
     this.encoding = this.encAuto ? 'utf8' : enc.norm(e);
     this.rawCache.clear();
+    this.dirEnc.clear();
   }
   /** 화면에 보여줄 인코딩 상태 */
   encInfo() { return { encoding: this.encAuto ? 'auto' : this.encoding, detected: this.encoding }; }
-  /** 자동 감지: 목록의 raw 이름들로 판단. 전환했으면 true */
-  autoDetect(rawNames) {
-    if (!this.encAuto || this.encLocked || !rawNames.length) return false;
-    const d = enc.detectKorean(Buffer.from(rawNames.join('\n'), 'latin1'));
-    if (!d) return false;
+  /**
+   * 자동 감지: 목록의 raw 이름들로 이 폴더의 주 인코딩을 기억하고, 처음 판단되면 서버 기본값으로 삼는다.
+   * 이름은 fromRaw 가 하나하나 따로 읽으므로 UTF-8·EUC-KR 이 섞여 있어도 모두 제대로 보인다.
+   * 서버 기본값이 바뀌었으면 true
+   */
+  autoDetect(rawNames, rawDir) {
+    if (!this.encAuto || !rawNames.length) return false;
+    let u = 0, k = 0;
+    for (const n of rawNames) { const e = enc.segEnc(n); if (e === 'utf8') u++; else if (e === 'cp949') k++; }
+    if (rawDir != null && (u || k)) this.dirEnc.set(rawDir, k > u ? 'cp949' : 'utf8');
+    if (this.encLocked || !(u || k)) return false;
+    const d = k > u ? 'cp949' : 'utf8';
     this.encLocked = true;
     if (d === this.encoding) return false;
     this.encoding = d;
-    this.rawCache.clear();
     if (this.onAutoEncoding) { try { this.onAutoEncoding(d); } catch (_) {} }
     return true;
+  }
+  /** 이 raw 폴더 안에 새 이름을 만들 때 쓸 인코딩 */
+  encFor(rawDir) {
+    if (!this.encAuto) return this.encoding;
+    if (this.dirEnc.has(rawDir)) return this.dirEnc.get(rawDir);
+    // 폴더 안 이름을 모르면, 그 폴더 경로에 있는 마지막 한글 이름의 인코딩을 따른다
+    const segs = String(rawDir).split('/');
+    for (let i = segs.length - 1; i >= 0; i--) { const e = enc.segEnc(segs[i]); if (e) return e; }
+    return this.encoding;
   }
   toRaw(p) {
     p = normRemote(p);
     if (this.rawCache.has(p)) return this.rawCache.get(p);
-    // 부모가 캐시에 있으면 부모 raw + 인코딩된 이름
-    const parent = posix.dirname(p);
-    if (parent !== p && this.rawCache.has(parent)) {
-      const pr = this.rawCache.get(parent);
-      return (pr.endsWith('/') ? pr : pr + '/') + enc.strToRaw(posix.basename(p), this.encoding);
+    // 캐시에 있는 가장 가까운 상위 폴더 raw + 나머지 이름을 그 폴더 인코딩으로
+    const rest = [];
+    let cur = p;
+    while (cur !== '/' && !this.rawCache.has(cur)) { rest.unshift(posix.basename(cur)); cur = posix.dirname(cur); }
+    let raw = this.rawCache.has(cur) ? this.rawCache.get(cur) : '/';
+    for (const name of rest) {
+      const e = this.encFor(raw);
+      raw = (raw.endsWith('/') ? raw : raw + '/') + enc.strToRaw(name, e);
     }
-    return enc.strToRaw(p, this.encoding);
+    return raw;
   }
-  fromRaw(raw) { return enc.rawToStr(raw, this.encoding); }
+  fromRaw(raw) { return this.encAuto ? enc.rawToStrAuto(raw, this.encoding) : enc.rawToStr(raw, this.encoding); }
+  /** 목록 항목용: 이 이름의 인코딩 (자동 감지에서 한글 이름일 때만) */
+  nameEnc(rawName) { return this.encAuto ? enc.segEnc(rawName) : null; }
+  /**
+   * 직접 친 경로처럼 캐시에 없는 한글 경로: 상위 폴더를 차례로 읽어 실제 바이트 이름을 찾아 둔다.
+   * (인코딩이 섞인 서버에서 폴더마다 인코딩이 달라도 찾아 들어갈 수 있게)
+   */
+  async ensureRaw(p, lister) {
+    p = normRemote(p);
+    if (!this.encAuto || this.rawCache.has(p) || !/[^\x00-\x7f]/.test(p)) return;
+    const segs = p.split('/').filter(Boolean);
+    let cur = '/';
+    for (const s of segs) {
+      const next = posix.join(cur, s);
+      if (!this.rawCache.has(next) && /[^\x00-\x7f]/.test(s)) {
+        try { await lister(cur); } catch (_) { return; }
+        if (!this.rawCache.has(next)) return; // 없는 이름 → 원래 오류가 나게
+      }
+      cur = next;
+    }
+  }
 
   /**
    * 빠른 찾기용 하위 항목 전체 목록 (BFS). [{p: 표시경로, d: 폴더여부}]
@@ -169,8 +209,7 @@ class SftpFS extends BaseFS {
     this.conn.on('close', () => { this.closed = true; this.onClose && this.onClose(); });
     this.sftp = await this._newChannel();
     let home = '/';
-    try { home = this.fromRaw(await sftpCall(this.sftp, 'realpath', '.')); } catch (_) {}
-    this.remember(home, enc.strToRaw(home, this.encoding));
+    try { const raw = await sftpCall(this.sftp, 'realpath', '.'); home = this.fromRaw(raw); this.remember(home, raw); } catch (_) { this.remember(home, '/'); }
     this.home = home;
     return home;
   }
@@ -193,9 +232,10 @@ class SftpFS extends BaseFS {
 
   async _list(sftp, dir) {
     dir = normRemote(dir);
+    await this.ensureRaw(dir, (d) => this._list(sftp, d));
     const rawDir = this.toRaw(dir);
     const items = await sftpCall(sftp, 'readdir', rawDir);
-    if (this.autoDetect(items.map((it) => it.filename))) this.remember(this.fromRaw(rawDir), rawDir);
+    this.autoDetect(items.map((it) => it.filename).filter((n) => n !== '.' && n !== '..'), rawDir);
     const out = [];
     const links = [];
     for (const it of items) {
@@ -214,6 +254,7 @@ class SftpFS extends BaseFS {
         owner: parts.length > 3 ? parts[2] : String(a.uid),
         group: parts.length > 3 ? parts[3] : String(a.gid),
         badName: name.includes('�'),
+        nameEnc: this.nameEnc(it.filename),
       };
       if (e.isLink) links.push({ e, rawP });
       out.push(e);
@@ -275,8 +316,12 @@ class SftpFS extends BaseFS {
     if (!opts.pattern) throw new Error('검색어를 입력하세요.');
     const max = Math.min(opts.maxResults || 1000, 5000);
     const rawDir = this.toRaw(normRemote(dir));
-    const rawPat = enc.strToRaw(opts.pattern, this.encoding);
-    const rawInc = search.parseInclude(opts.include).map((g) => enc.strToRaw(g, this.encoding));
+    // 자동 감지 + 한글 검색어: 서버에 두 인코딩이 섞여 있을 수 있으니 UTF-8·EUC-KR 바이트로 모두 찾는다
+    const both = (str) => (this.encAuto && /[^\x00-\x7f]/.test(str)
+      ? [...new Set([enc.strToRaw(str, this.encoding), enc.strToRaw(str, 'utf8'), enc.strToRaw(str, 'cp949')])]
+      : [enc.strToRaw(str, this.encoding)]);
+    const rawPat = both(opts.pattern);
+    const rawInc = search.parseInclude(opts.include).flatMap((g) => both(g));
     const run = (compat) => new Promise((resolve, reject) => {
       const cmd = search.grepCommand(rawDir, rawPat, rawInc, { ...opts, max, compat });
       const timer = setTimeout(() => { try { stream && stream.close(); } catch (_) {} reject(new Error(`시간 초과 (${Math.round((opts.maxMs || 60000) / 1000)}초). 폴더를 좁히거나 파일 패턴을 지정하세요.`)); }, opts.maxMs || 60000);
@@ -506,8 +551,9 @@ class FtpFS extends BaseFS {
   async open() {
     this.client = await this._login();
     this.client.ftp.socket.on('close', () => { this.closed = true; this.onClose && this.onClose(); });
-    const home = this.fromRaw(await this.client.pwd());
-    this.remember(home, enc.strToRaw(home, this.encoding));
+    const rawHome = await this.client.pwd();
+    const home = this.fromRaw(rawHome);
+    this.remember(home, rawHome);
     this.home = home;
     return home;
   }
@@ -519,10 +565,11 @@ class FtpFS extends BaseFS {
 
   async _list(c, dir) {
     dir = normRemote(dir);
+    await this.ensureRaw(dir, (d) => this._list(c, d));
     const rawDir = this.toRaw(dir);
     let items;
     try { items = await c.list(rawDir); } catch (e) { throw humanizeFtpError(e); }
-    if (this.autoDetect(items.map((it) => it.name))) this.remember(this.fromRaw(rawDir), rawDir);
+    this.autoDetect(items.map((it) => (it.name.includes('/') ? it.name.split('/').pop() : it.name)).filter((n) => n !== '.' && n !== '..'), rawDir);
     const out = [];
     for (const it of items) {
       if (it.name === '.' || it.name === '..') continue;
@@ -544,6 +591,7 @@ class FtpFS extends BaseFS {
         perm, mode: it.permissions ? (it.permissions.user << 6) | (it.permissions.group << 3) | it.permissions.world : null,
         owner: it.user ? this.fromRaw(it.user) : '', group: it.group ? this.fromRaw(it.group) : '',
         badName: name.includes('�'),
+        nameEnc: this.nameEnc(rawName),
       });
     }
     return out;

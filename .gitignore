@@ -25,6 +25,7 @@ test/root-utf8/conv/
 test/root-euckr/conv/
 test/ftp-utf8/conv/
 test/ftp-euckr/conv/
+test/root-mixed/
 test/root-utf8/deep/
 test/root-utf8/deep-proj/
 test/**/큰파일.bin

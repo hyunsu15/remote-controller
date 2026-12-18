@@ -320,7 +320,14 @@ function registerIpc() {
     // 내용 인코딩 변환 (예: 서버 EUC-KR 파일을 PC 에서 UTF-8 로 편집)
     const useConv = convert && conv.normPair(convert) && conv.isCandidate(local, conv.parseExts(convert.exts));
     let converted = false;
-    if (useConv) { try { converted = conv.convertFile(local, local, convert.remote, convert.local).changed; } catch (_) {} }
+    let keep = false; // 원래 UTF-8 이던 파일은 저장 후 올릴 때도 그대로 (EUC-KR 로 바꾸지 않음)
+    if (useConv) {
+      try {
+        const r = conv.convertFile(local, local, convert.remote, convert.local);
+        converted = r.changed;
+        keep = conv.keepAsIs(r.kind, convert);
+      } catch (_) {}
+    }
     stopWatcher(id, local);
     let timer = null;
     let lastSig = sig(local);
@@ -332,7 +339,7 @@ function registerIpc() {
         lastSig = s;
         try {
           let src = local, tmp = null;
-          if (useConv) {
+          if (useConv && !keep) {
             const r = conv.convertBuffer(fs.readFileSync(local), convert.local, convert.remote);
             if (r.changed) { tmp = local + '.rmconv'; fs.writeFileSync(tmp, r.buf); src = tmp; }
           }

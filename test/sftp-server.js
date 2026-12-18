@@ -37,8 +37,16 @@ const hostKey = utils.generateKeyPairSync('ed25519').private;
 
 function startServer(port, enc, root) {
   fs.mkdirSync(root, { recursive: true });
-  const dec = (raw) => iconv.decode(Buffer.from(raw, 'latin1'), enc);
-  const encd = (s) => iconv.encode(s, enc).toString('latin1');
+  // mixed: 한 서버에 UTF-8 이름과 EUC-KR 이름이 섞인 경우 흉내 ('옛' 으로 시작하는 이름만 EUC-KR 바이트)
+  const mixed = enc === 'mixed';
+  const cenc = mixed ? 'utf8' : enc; // 파일 내용·명령 출력 인코딩
+  const isUtf8 = (b) => Buffer.from(b.toString('utf8'), 'utf8').equals(b);
+  const dec = mixed
+    ? (raw) => raw.split('/').map((seg) => { const b = Buffer.from(seg, 'latin1'); return iconv.decode(b, isUtf8(b) ? 'utf8' : 'euc-kr'); }).join('/')
+    : (raw) => iconv.decode(Buffer.from(raw, 'latin1'), enc);
+  const encd = mixed
+    ? (s) => s.split('/').map((seg) => iconv.encode(seg, seg.startsWith('옛') ? 'euc-kr' : 'utf8').toString('latin1')).join('/')
+    : (s) => iconv.encode(s, enc).toString('latin1');
   const toDisk = (raw) => {
     const p = path.posix.normalize('/' + dec(raw)).replace(/^\/+/, '');
     return path.join(root, p);
@@ -91,17 +99,20 @@ function startServer(port, enc, root) {
             const base = dir === '/' ? '' : dir.replace(/\/+$/, '');
             try { walk(base); } catch (_) {}
             const out = dirs.map((d) => d + '/').concat(files).join('\n') + '\n';
-            s.write(iconv.encode(out, enc));
+            s.write(Buffer.from(encd(out), 'latin1'));
             s.exit(0); s.end();
             return;
           }
-          const gm = /^grep (-[a-zA-Z]+) (-E|-F) (.*?)-e '((?:[^']|'\\'')*)' -- '((?:[^']|'\\'')*)'/.exec(info.command);
+          const gm = /^grep (-[a-zA-Z]+) (-E|-F) (.*?)((?:-e '(?:[^']|'\\'')*' )+)-- '((?:[^']|'\\'')*)'/.exec(info.command);
           if (gm) {
             // 내용 검색용 grep 흉내
             const un = (x) => x.replace(/'\\''/g, "'");
-            const flags = gm[1], pat = un(gm[4]), dir = un(gm[5]);
+            const flags = gm[1], dir = un(gm[5]);
+            // -e 가 여러 개면 (UTF-8·EUC-KR 바이트) 그중 이 서버 내용 인코딩으로 읽히는 것 하나라도 맞으면
+            const pats = [...gm[4].matchAll(/-e '((?:[^']|'\\'')*)'/g)].map((m) => un(m[1])).filter((x) => !x.includes('\ufffd'));
+            const pat = pats.map((x) => (gm[2] === '-E' ? x : x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('|');
             const incs = [...gm[3].matchAll(/--include='((?:[^']|'\\'')*)'/g)].map((m) => new RegExp('^' + un(m[1]).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'));
-            const re = new RegExp(gm[2] === '-E' ? pat : pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags.includes('i') ? 'i' : '');
+            const re = new RegExp(pat, flags.includes('i') ? 'i' : '');
             const out = [];
             const base = dir === '/' ? '' : dir.replace(/\/+$/, '');
             const walk = (rel) => {
@@ -113,23 +124,23 @@ function startServer(port, enc, root) {
                 if (incs.length && !incs.some((x) => x.test(n))) continue;
                 const buf = fs.readFileSync(full);
                 if (buf.includes(0)) continue;
-                iconv.decode(buf, enc).split(/\r?\n/).forEach((line, i) => { if (re.test(line)) out.push(r + (flags.includes('Z') ? '\0' : ':') + (i + 1) + ':' + line); });
+                iconv.decode(buf, cenc).split(/\r?\n/).forEach((line, i) => { if (re.test(line)) out.push(r + (flags.includes('Z') ? '\0' : ':') + (i + 1) + ':' + line); });
               }
             };
             try { walk(base); } catch (_) {}
-            s.write(iconv.encode(out.join('\n') + (out.length ? '\n' : ''), enc));
+            s.write(Buffer.from(encd(out.join('\n') + (out.length ? '\n' : '')), 'latin1'));
             s.exit(0); s.end();
             return;
           }
           const out = `실행: ${info.command}\n결과: 안녕하세요 (${enc})\n`;
-          s.write(iconv.encode(out, enc));
-          if (/fail/.test(info.command)) { s.stderr.write(iconv.encode('오류 발생\n', enc)); s.exit(3); }
+          s.write(iconv.encode(out, cenc));
+          if (/fail/.test(info.command)) { s.stderr.write(iconv.encode("오류 발생\n", cenc)); s.exit(3); }
           else s.exit(0);
           s.end();
         });
         session.on('shell', (acceptShell) => {
           const s = acceptShell();
-          const w = (t) => s.write(iconv.encode(t, enc));
+          const w = (t) => s.write(iconv.encode(t, cenc));
           w(`테스트 서버에 오신 것을 환영합니다 (${enc})\r\n$ `);
           let line = Buffer.alloc(0);
           let mode = 'sh';
@@ -137,7 +148,7 @@ function startServer(port, enc, root) {
           s.on('data', (d) => {
             for (const b of d) {
               if (b === 13) {
-                const cmd = iconv.decode(line, enc);
+                const cmd = iconv.decode(line, cenc);
                 line = Buffer.alloc(0);
                 s.write('\r\n');
                 if (mode === 'su') {
@@ -247,3 +258,4 @@ function startServer(port, enc, root) {
 const base = __dirname;
 startServer(2222, 'utf8', path.join(base, 'root-utf8'));
 startServer(2223, 'euc-kr', path.join(base, 'root-euckr'));
+startServer(2224, 'mixed', path.join(base, 'root-mixed'));

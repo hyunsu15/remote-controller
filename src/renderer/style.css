@@ -671,3 +671,5 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .pc-item.is-hidden .pc-unhide { display: inline; }
 .pc-hidden-toggle { padding: 2px 8px 2px 28px; font-size: .78rem; color: var(--fg2); cursor: pointer; border-radius: 4px; user-select: none; }
 .pc-hidden-toggle:hover { background: var(--bg3); color: var(--strong); }
+/* 인코딩이 섞인 폴더에서 적은 쪽 인코딩 이름 표시 */
+.enc-badge { flex: none; margin-left: 6px; font-size: .68rem; padding: 0 5px; border-radius: 7px; border: 1px solid var(--line); color: var(--fg2); line-height: 1.5; }

@@ -27,7 +27,9 @@ function grepCommand(rawDir, rawPat, rawIncludes, { ignoreCase, regex, max, comp
   const flags = compat ? '-rnHs' : '-rnIHZs';
   const ex = compat ? '' : SKIP_DIRS.map((d) => `--exclude-dir=${d}`).join(' ');
   const inc = rawIncludes.map((g) => `--include=${q(g)}`).join(' ');
-  return `grep ${flags}${ignoreCase ? 'i' : ''} ${regex ? '-E' : '-F'} ${ex} ${inc} -e ${q(rawPat)} -- ${q(rawDir)} | head -n ${max + 1}`;
+  // rawPat 이 배열이면 여러 바이트 표현(UTF-8·EUC-KR)을 함께 찾는다
+  const pats = (Array.isArray(rawPat) ? rawPat : [rawPat]).map((p) => `-e ${q(p)}`).join(' ');
+  return `grep ${flags}${ignoreCase ? 'i' : ''} ${regex ? '-E' : '-F'} ${ex} ${inc} ${pats} -- ${q(rawDir)} | head -n ${max + 1}`;
 }
 
 /** grep 출력 파싱 (-Z 이면 파일명 뒤 NUL, 아니면 path:line:text) */

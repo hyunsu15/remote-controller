@@ -9,7 +9,7 @@
  */
 const fs = require('fs');
 const iconv = require('iconv-lite');
-const { norm } = require('./encoding');
+const { norm, checkUtf8 } = require('./encoding');
 
 const DEFAULT_EXTS = 'txt,log,csv,tsv,md,ini,conf,cfg,properties,xml,html,htm,jsp,asp,php,js,ts,css,json,yml,yaml,sql,sh,bash,ksh,csh,bat,cmd,ps1,py,java,kt,c,h,cpp,hpp,cs,go,rb,pl,vb,vue,env';
 const MAX = 64 * 1024 * 1024;
@@ -57,18 +57,47 @@ function convertBuffer(buf, from, to) {
   return { buf: out, changed: true, reason: 'converted' };
 }
 
-/** 파일을 변환해 dst 에 쓴다 (src===dst 가능). return { changed, reason, size } */
+/**
+ * 내용이 어떤 인코딩인지: 'utf8' | 'kr'(EUC-KR/CP949) | 'ascii'(한글 없음) | 'binary' | null(모름)
+ * partial: buf 가 파일 앞부분만일 때 (끝에서 잘린 글자 허용)
+ */
+function contentKind(buf, partial) {
+  if (!buf) return null;
+  if (buf.subarray(0, 8192).includes(0)) return 'binary';
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return 'utf8';
+  if (isAscii(buf)) return 'ascii';
+  if (checkUtf8(buf, partial).ok) return 'utf8';
+  let b = buf;
+  if (partial && b.length && b[b.length - 1] >= 0x81) b = b.subarray(0, b.length - 1);
+  return iconv.decode(b, 'cp949').includes('\ufffd') ? null : 'kr';
+}
+
+/**
+ * 올릴 때 변환하지 말아야 하는지: 서버의 원래 파일이 이미 PC 쪽과 같은 인코딩이었으면 그대로 올린다.
+ * (내용 인코딩이 섞인 서버에서 원래 UTF-8 이던 파일이 EUC-KR 로 바뀌어 깨지는 것을 막음)
+ */
+function keepAsIs(origKind, c) {
+  if (!origKind || !c) return false;
+  const local = norm(c.local);
+  if (origKind === 'utf8') return local === 'utf8';
+  if (origKind === 'kr') return local === 'euc-kr' || local === 'cp949';
+  return false;
+}
+
+/** 파일을 변환해 dst 에 쓴다 (src===dst 가능). return { changed, reason, size, kind(변환 전 내용 종류) } */
 function convertFile(src, dst, from, to) {
   const st = fs.statSync(src);
   if (st.size > MAX) return { changed: false, reason: 'too-large', size: st.size };
-  const r = convertBuffer(fs.readFileSync(src), from, to);
+  const orig = fs.readFileSync(src);
+  const kind = contentKind(orig);
+  const r = convertBuffer(orig, from, to);
   if (r.changed) {
     fs.writeFileSync(dst, r.buf);
     try { fs.utimesSync(dst, st.atime, st.mtime); } catch (_) {}
   } else if (src !== dst) {
     fs.copyFileSync(src, dst);
   }
-  return { changed: r.changed, reason: r.reason, size: r.changed ? r.buf.length : st.size };
+  return { changed: r.changed, reason: r.reason, size: r.changed ? r.buf.length : st.size, kind };
 }
 
 /** 변환 설정이 실제로 의미 있는지 (서로 다른 인코딩) */
@@ -76,4 +105,4 @@ function normPair(c) {
   return !!c && norm(c.remote) !== norm(c.local);
 }
 
-module.exports = { normPair, DEFAULT_EXTS, parseExts, isCandidate, convertBuffer, convertFile };
+module.exports = { normPair, DEFAULT_EXTS, parseExts, isCandidate, convertBuffer, convertFile, contentKind, keepAsIs };

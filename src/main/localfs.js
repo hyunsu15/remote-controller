@@ -110,7 +110,7 @@ const isUncServer = (p) => /^\\\\[^\\]+\\?$/.test(String(p || ''));
 function net(args, timeout = 20000) {
   return new Promise((resolve) => {
     execFile('net', args, { encoding: 'buffer', windowsHide: true, timeout }, (err, out, errOut) => {
-      const dec = (b) => (!b || !b.length ? '' : checkUtf8(b) === true ? b.toString('utf8') : iconv.decode(b, 'cp949'));
+      const dec = (b) => (!b || !b.length ? '' : checkUtf8(b).ok ? b.toString('utf8') : iconv.decode(b, 'cp949'));
       resolve({ code: err ? (err.code ?? 1) : 0, timedOut: !!(err && err.killed), out: dec(out), err: dec(errOut) });
     });
   });

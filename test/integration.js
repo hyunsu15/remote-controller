@@ -151,6 +151,65 @@ function runTransfers(fsys, opts) {
     f.close();
   });
 
+  console.log('\n[인코딩이 섞인 서버 (자동 감지: 이름마다 따로)]');
+  {
+    const R = path.join(__dirname, 'root-mixed');
+    fs.rmSync(R, { recursive: true, force: true });
+    fs.mkdirSync(path.join(R, '한글폴더'), { recursive: true });
+    fs.mkdirSync(path.join(R, '옛자료'), { recursive: true });
+    fs.writeFileSync(path.join(R, '보고서.txt'), 'utf8 이름');
+    fs.writeFileSync(path.join(R, '옛자료', '옛문서.txt'), '안녕 옛날 파일');
+    fs.writeFileSync(path.join(R, '옛자료', 'a.txt'), 'x');
+    const mix = { ...base, protocol: 'ssh', port: 2224, encoding: 'auto' };
+    await t('UTF-8·EUC-KR 이름이 한 목록에 모두 제대로 보임', async () => {
+      const f = createRemoteFS(mix, ctx);
+      await f.open();
+      const l = await f.list('/');
+      const names = l.map((x) => x.name).sort().join(',');
+      assert.strictEqual(names, '보고서.txt,옛자료,한글폴더');
+      assert.ok(!l.some((x) => x.badName));
+      assert.strictEqual(l.find((x) => x.name === '옛자료').nameEnc, 'cp949');
+      assert.strictEqual(l.find((x) => x.name === '한글폴더').nameEnc, 'utf8');
+      const kids = await f.list('/옛자료');
+      assert.strictEqual(kids.map((x) => x.name).sort().join(','), 'a.txt,옛문서.txt');
+      f.close();
+    });
+    await t('직접 친 EUC-KR 경로도 열림 (상위 폴더를 읽어 실제 이름을 찾음)', async () => {
+      const f = createRemoteFS(mix, ctx);
+      await f.open();
+      const kids = await f.list('/옛자료'); // 목록을 거치지 않고 바로
+      assert.ok(kids.some((x) => x.name === '옛문서.txt'));
+      f.close();
+    });
+    await t('새 이름은 그 폴더의 인코딩으로 만듦 + 이름 바꾸기', async () => {
+      const f = createRemoteFS(mix, ctx);
+      await f.open();
+      await f.list('/'); await f.list('/옛자료'); await f.list('/한글폴더');
+      const iconv = require('iconv-lite');
+      assert.strictEqual(f.toRaw('/옛자료/새폴더'), f.toRaw('/옛자료') + '/' + iconv.encode('새폴더', 'cp949').toString('latin1'));
+      assert.strictEqual(f.toRaw('/한글폴더/새폴더'), f.toRaw('/한글폴더') + '/' + Buffer.from('새폴더').toString('latin1'));
+      await f.mkdir('/옛자료/새폴더');
+      assert.ok(fs.existsSync(path.join(R, '옛자료', '새폴더')));
+      await f.rename('/옛자료/옛문서.txt', '/옛자료/옛문서2.txt');
+      assert.ok(fs.existsSync(path.join(R, '옛자료', '옛문서2.txt')));
+      const kids = await f.list('/옛자료');
+      assert.ok(kids.some((x) => x.name === '옛문서2.txt' && !x.badName));
+      await f.remove('/옛자료/새폴더', true);
+      assert.ok(!fs.existsSync(path.join(R, '옛자료', '새폴더')));
+      f.close();
+    });
+    await t('빠른 찾기(find)·내용 검색(grep)도 섞인 이름을 읽음', async () => {
+      const f = createRemoteFS(mix, ctx);
+      await f.open();
+      const idx = await f.index('/');
+      assert.ok(idx.entries.some((x) => x.p === '/옛자료/옛문서2.txt'), idx.entries.map((x) => x.p).join(','));
+      const g = await f.grep('/', { pattern: '안녕' });
+      assert.ok(g.results.some((x) => x.path === '/옛자료/옛문서2.txt'), JSON.stringify(g.results));
+      f.close();
+    });
+    fs.rmSync(R, { recursive: true, force: true });
+  }
+
   console.log('\n[SSH 터미널 / 명령 실행]');
   for (const [port, encoding] of [[2222, 'utf8'], [2223, 'euc-kr']]) {
     await t(`터미널 한글 입출력 (${encoding})`, async () => {

@@ -388,6 +388,7 @@ class TransferManager {
         try {
           const r = conv.convertFile(dst, dst, job.convert.remote, job.convert.local);
           if (r.changed) job.converted++;
+          rememberOrig(f, item.src, r.kind);
         } catch (_) { /* 변환 실패 시 원본 그대로 둠 */ }
       }
       job.doneBytes = base + item.size;
@@ -466,7 +467,15 @@ class TransferManager {
       this.emit(job, true);
       let srcFile = item.src;
       let tmp = null;
+      // 서버에 있던 원래 파일이 이미 PC 쪽 인코딩(UTF-8)이면 바꾸지 않고 그대로 올린다
+      let keep = false;
       if (convertThis) {
+        let orig = f.contentOrig && f.contentOrig.get(dst);
+        if (!orig && ex) { try { const h = await f.readHead(dst, 64 * 1024); orig = conv.contentKind(h.buf, h.size > h.buf.length); } catch (_) {} }
+        keep = conv.keepAsIs(orig, job.convert);
+        if (keep) job.keptEnc = (job.keptEnc || 0) + 1;
+      }
+      if (convertThis && !keep) {
         try {
           const r = conv.convertBuffer(fs.readFileSync(item.src), job.convert.local, job.convert.remote);
           if (r.changed) {
@@ -488,6 +497,14 @@ class TransferManager {
       this.emit(job);
     }
   }
+}
+
+/** 받은 파일의 원래 내용 인코딩을 기억 (다시 올릴 때 원래대로 올리려고) */
+function rememberOrig(f, remotePath, kind) {
+  if (!kind || kind === 'ascii' || kind === 'binary') return;
+  if (!f.contentOrig) f.contentOrig = new Map();
+  if (f.contentOrig.size > 20000) f.contentOrig.clear();
+  f.contentOrig.set(remotePath, kind);
 }
 
 function uniqueName(p, exists, P) {

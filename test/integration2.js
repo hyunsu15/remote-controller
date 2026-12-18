@@ -112,7 +112,22 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
       jobs = await runJobs(f, { direction: 'up', destDir: '/conv', convert, items: [{ path: path.join(d, '올림.txt'), name: '올림.txt' }] });
       assert.strictEqual(jobs[0].converted, 1);
       assert.strictEqual(iconv.decode(fs.readFileSync(path.join(s.root, 'conv', '올림.txt')), 'euc-kr'), '업로드 한글');
+      // 받은 파일을 다시 올리기: 원래 EUC-KR 이던 것만 EUC-KR 로, 원래 UTF-8 이던 것은 그대로 (내용 인코딩이 섞인 서버)
+      for (const n of ['euc.txt', 'utf.txt']) {
+        jobs = await runJobs(f, { direction: 'up', destDir: '/conv', convert, items: [{ path: path.join(d, 'conv', n), name: n }] });
+        assert.strictEqual(jobs[0].status, 'done', JSON.stringify(jobs[0]));
+      }
+      assert.strictEqual(iconv.decode(fs.readFileSync(path.join(s.root, 'conv', 'euc.txt')), 'euc-kr'), '한글 내용입니다\n둘째 줄');
+      assert.strictEqual(fs.readFileSync(path.join(s.root, 'conv', 'utf.txt'), 'utf8'), '이미 UTF-8 입니다');
       f.close();
+      // 새로 연결해 기억이 없어도: 서버에 있는 원래 파일을 보고 판단
+      const f2 = createRemoteFS({ ...base, ...s, encoding: 'euc-kr', password: PASS }, ctx);
+      await f2.open();
+      fs.writeFileSync(path.join(d, 'conv', 'utf.txt'), '이미 UTF-8 입니다 (고침)');
+      jobs = await runJobs(f2, { direction: 'up', destDir: '/conv', convert, items: [{ path: path.join(d, 'conv', 'utf.txt'), name: 'utf.txt' }] });
+      assert.strictEqual(jobs[0].converted, 0, JSON.stringify(jobs[0]));
+      assert.strictEqual(fs.readFileSync(path.join(s.root, 'conv', 'utf.txt'), 'utf8'), '이미 UTF-8 입니다 (고침)');
+      f2.close();
     });
   }
 
