@@ -230,15 +230,19 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 /* ---------- 파일 관리자 ---------- */
 .files-body { flex: 1; display: flex; min-height: 0; }
 /* 터미널 ↔ 파일 결합 패널 (Dock): 어느 쪽을 먼저 열었든 같은 모양 */
-.dock-wrap { flex: none; display: flex; flex-direction: column; min-height: 120px; border-top: 1px solid var(--line); }
+.dock-wrap { flex: none; display: flex; flex-direction: column; min-height: 80px; border-top: 1px solid var(--line); }
 .dock-wrap.hidden, .dock-split.hidden, .link-tools.hidden { display: none; }
+.dock-wrap.grow { flex: 1 1 0; } /* 터미널 탭에 붙은 파일 패널: 터미널 높이를 뺀 나머지 */
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .files-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .toolbar.compact { padding: 2px 6px; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
 .toolbar.compact .btn.small { padding: 1px 7px; }
 .toolbar.compact .panel-title { font-weight: 600; font-size: .85rem; color: var(--fg2, var(--muted)); }
 .toolbar.compact select { max-width: 9rem; }
-.splitter-h.dock-split { background: var(--line); height: 4px; }
+/* 경계선: 보이는 선은 얇게, 잡는 곳은 넓게 (위아래 4px 씩 투명 테두리) */
+.splitter-h.dock-split { height: 10px; margin: -3px 0; position: relative; z-index: 5; background: var(--line); background-clip: content-box; border-top: 3px solid transparent; border-bottom: 3px solid transparent; box-sizing: border-box; }
+.splitter-h.dock-split:hover, body.dragging .splitter-h.dock-split { background-color: var(--accent2); }
+.btn.tb-mini.font-size { min-width: 2.2em; font-variant-numeric: tabular-nums; color: var(--fg2); }
 .btn.connected::after { content: ' ●'; color: var(--ok, #3fb950); font-size: .7em; }
 .splitter-v.inner { background: var(--line); width: 3px; }
 .files-body.vertical { flex-direction: column; }

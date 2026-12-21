@@ -280,7 +280,7 @@ app.on('browser-window-created', (_e, win) => {
           o('mousedown', r.left + 20, r.top + 8, h); o('mousemove', c.left + 200, c.top + c.height * ${yFrac}); o('mousemove', c.left + 210, c.top + c.height * ${yFrac} + 2); o('mouseup', 0, 0); return true; })()`;
         await js(dragTo(`__t1.files.el.querySelector('.panel-title')`, 0.2));
         await wait(500);
-        const order = `(() => { const a = __t1.box.getBoundingClientRect().top, b = __t1.dock.wrap.getBoundingClientRect().top; return (b < a ? 'files-top' : 'files-bottom') + ' pos=' + DockPrefs.pos; })()`;
+        const order = `(() => { const a = __t1.box.getBoundingClientRect().top, b = __t1.dock.wrap.getBoundingClientRect().top; return (b < a ? 'files-top' : 'files-bottom') + ' term=' + DockPrefs.termPos; })()`;
         logs.push('term files drag panel to top: ' + await js(order));
         await shot('15b3-terminal-files-swapped');
         // 터미널 툴바를 끌어 위로 → 원래대로
@@ -294,7 +294,7 @@ app.on('browser-window-created', (_e, win) => {
         await js(`App.activate(__f3); true`);
         await wait(500);
         logs.push('files tab layout v: ' + await js(`(() => { const l = __f3.local.el.getBoundingClientRect(), r = __f3.remote.el.getBoundingClientRect(); return 'remoteBelow=' + (r.top >= l.bottom - 1) + ' lh=' + Math.round(l.height) + ' rh=' + Math.round(r.height); })()`));
-        await js(`__f3.toggleTerm(true); __f3.dock.setPos('top'); true`);
+        await js(`__f3.toggleTerm(true); __f3.dock.setTermPos('top'); true`);
         await wait(600);
         logs.push('files tab term top: ' + await js(`(() => __f3.dock.wrap.getBoundingClientRect().top < __f3.body.getBoundingClientRect().top)()`));
         // 연결 버튼(📂·🔗)은 어느 쪽이든 터미널 툴바에
@@ -302,7 +302,7 @@ app.on('browser-window-created', (_e, win) => {
           ' term-tab=' + await js(`__t1.linkBox.contains(__t1.dock.cdBtn) && !__t1.linkBox.classList.contains('hidden')`) +
           ' files-toolbar-has-cd=' + await js(`[...__f3.el.firstChild.querySelectorAll('button')].some(b => /cd|따라가기/.test(b.textContent))`));
         await shot('15b4-files-vertical-term-top');
-        await js(`__f3.dock.setPos('bottom'); __f3.toggleTerm(false); Settings.set('filesLayout', 'h'); App.activate(__t1); true`);
+        await js(`__f3.dock.setTermPos('bottom'); __f3.toggleTerm(false); Settings.set('filesLayout', 'h'); App.activate(__t1); true`);
         await wait(500);
         await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'\`', code:'Backquote', ctrlKey:true, bubbles:true})); true`);
         await wait(300);

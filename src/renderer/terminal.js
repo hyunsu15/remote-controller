@@ -72,8 +72,9 @@ class TerminalTab {
         // 자주 바꾸지 않는 표시 설정은 맨 뒤
         el('span.tb-sep'),
         this.encSel,
-        el('button.btn.small.tb-mini', { title: `글자 작게 (${Keys.label('term.zoomOut')})`, onclick: () => this.zoom(-1) }, 'A-'),
-        el('button.btn.small.tb-mini', { title: `글자 크게 (${Keys.label('term.zoomIn')})`, onclick: () => this.zoom(1) }, 'A+'),
+        el('button.btn.small.tb-mini', { title: `글자 작게 (${Keys.label('term.zoomOut')}, Ctrl+휠 아래)`, onclick: () => this.zoom(-1) }, 'A-'),
+        this.sizeEl = el('button.btn.small.tb-mini.font-size', { title: '터미널 글자 크기 (px) — 눌러서 기본(14)으로', onclick: () => Settings.set('termFontSize', 14) }, String(this.fontSize)),
+        el('button.btn.small.tb-mini', { title: `글자 크게 (${Keys.label('term.zoomIn')}, Ctrl+휠 위)`, onclick: () => this.zoom(1) }, 'A+'),
         ...(E && this.opts.tailTools ? this.opts.tailTools : [])),
       this.box = el('div.term-box'),
       // 같은 서버 파일 관리자 패널 (파일 탭의 터미널 패널과 같은 Dock)
@@ -111,6 +112,13 @@ class TerminalTab {
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
+    // Ctrl+휠: 글자 크기 (xterm 이 스크롤로 쓰기 전에 가로챔)
+    this.box.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.zoom(e.deltaY < 0 ? 1 : -1);
+    }, { capture: true, passive: false });
     this.box.addEventListener('contextmenu', (e) => { e.preventDefault(); this.rightClick(e); });
     this.ro = new ResizeObserver(() => this.doFit());
     this.ro.observe(this.box);
@@ -181,6 +189,7 @@ class TerminalTab {
   applySettings() {
     this.fontSize = Settings.get('termFontSize') || 14;
     this.term.options.fontSize = this.fontSize;
+    if (this.sizeEl) this.sizeEl.textContent = String(this.fontSize);
     this.term.options.fontFamily = Settings.get('termFont');
     this.term.options.theme = Settings.termTheme();
     this.doFit();
