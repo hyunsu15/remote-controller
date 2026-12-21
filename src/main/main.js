@@ -8,7 +8,9 @@ const os = require('os');
 const crypto = require('crypto');
 
 const { ProfileStore } = require('./profiles');
-const { KnownHosts, TerminalSession, execOnce } = require('./ssh');
+const { KnownHosts, TerminalSession, execOnce, connectSSH } = require('./ssh');
+const pwc = require('./pwchange');
+const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
 const localfs = require('./localfs');
 const { TransferManager } = require('./transfer');
@@ -25,6 +27,8 @@ const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession
 const fsSess = new Map();  // id → RemoteFS
 const watchers = new Map(); // fsId → [{watcher, ...}]
+const tails = new Map();   // id → TailSession
+const pwAsks = new Map();  // 로그인 중 비밀번호 변경 질문 id → resolve
 let idSeq = 0;
 const newId = (p) => p + (++idSeq) + '_' + Date.now().toString(36);
 
@@ -32,13 +36,38 @@ function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 
+/** 로그인 중 서버가 비밀번호 변경을 요구 → 화면에 새 비밀번호를 물어봄 */
+function askPwChange(info) {
+  return new Promise((resolve) => {
+    const id = 'pw' + (++idSeq);
+    pwAsks.set(id, resolve);
+    send('pwchange:ask', id, info);
+    setTimeout(() => { if (pwAsks.has(id)) { pwAsks.delete(id); resolve(null); } }, 5 * 60 * 1000);
+  });
+}
+
 /** 접속 컨텍스트: 호스트 키 확인 대화상자 */
 function sshCtx() {
   return {
     knownHosts,
+    // 로그인 중 비밀번호 변경 요구 (keyboard-interactive / 서버의 변경 요청)
+    askPwChange: async ({ profile, text, kind }) => {
+      const ans = await askPwChange({ profileId: profile.id, name: profile.name || profile.host, host: profile.host, username: profile.username || '', text, kind });
+      if (ans && ans.next && ans.save !== false) { try { store.beginPwChange(profile.id, ans.next, ans.label); } catch (_) {} }
+      return ans;
+    },
+    onPwChanged: (profile, ans) => {
+      if (ans.save === false) return;
+      const r = store.finishPwChange(profile.id, true, ans.peers);
+      send('pw:changed', { profileId: profile.id, peers: r ? r.peers : 0, during: 'login' });
+    },
     // 비밀번호 모음 중 성공한 항목 기억
     onAuth: (profile, cand) => {
-      if (!cand || !cand.key || cand.key === 'override') return;
+      if (!cand || !cand.key || cand.key === 'override' || cand.key === 'changed') return;
+      if (cand.key === 'pending') {
+        if (store.markWorking(profile.id, 'pending')) send('pw:changed', { profileId: profile.id, peers: 0, during: 'confirm' });
+        return;
+      }
       const changed = store.markWorking(profile.id, cand.key);
       // 성공한 모음 항목이 바뀌었을 때만 알림 (매번 알리면 번거로움)
       if (changed && cand.key.startsWith('list:')) send('auth:used', { profileId: profile.id, label: cand.label });
@@ -244,6 +273,71 @@ function registerIpc() {
   handle('term:setEncoding', (id, e) => { const t = terms.get(id); if (t) { t.setEncoding(e); return t.encInfo(); } });
   handle('term:close', (id) => { const t = terms.get(id); if (t) { t.close(); terms.delete(id); } });
 
+  /* ---- 서버 비밀번호 변경 ---- */
+  handle('pwchange:answer', (id, ans) => { const r = pwAsks.get(id); if (r) { pwAsks.delete(id); r(ans || null); } });
+  /** 새 비밀번호를 저장한 뒤 결과 반영 (보내기 전에 begin, 끝나면 finish) */
+  const runChange = async (profileId, ans, fn) => {
+    if (!ans || !ans.next) throw new Error('새 비밀번호를 입력하세요.');
+    const save = ans.save !== false;
+    if (save) store.beginPwChange(profileId, ans.next, ans.label);
+    let r;
+    try { r = await fn(); } catch (e) { if (save) store.finishPwChange(profileId, false); throw e; }
+    if (save) {
+      if (r.result === 'ok') r.peers = (store.finishPwChange(profileId, true, ans.peers) || {}).peers || 0;
+      else if (r.result === 'fail') store.finishPwChange(profileId, false);
+      // unknown: 저장해 둔 새 비밀번호를 남겨 다음 접속 때 먼저 시도
+    }
+    return r;
+  };
+  /** 이 터미널에 떠 있는 passwd 대화(로그인 직후 강제 변경)에 자동 응답 */
+  handle('term:changePw', async (termId, ans) => {
+    const t = terms.get(termId);
+    if (!t || t.closed) throw new Error('터미널이 연결되어 있지 않습니다.');
+    const current = ans.current || t.password;
+    if (!current) throw new Error('현재 비밀번호를 입력하세요. (키로 접속한 경우 저장된 비밀번호가 없습니다)');
+    if (ans.next === current) throw new Error('새 비밀번호가 지금 비밀번호와 같습니다.');
+    const r = await runChange(t.profile.id, ans, () => t.changePassword({
+      current, next: ans.next, onStatus: (m) => send('script:status', termId, { state: 'info', message: m }),
+    }));
+    if (r.result === 'ok') t.password = ans.next;
+    return r;
+  });
+  /** 따로 접속해서(보이지 않는 셸) passwd 실행 — 프로파일 메뉴, 터미널 메뉴 */
+  handle('pw:change', async (profileId, ans) => {
+    const prof = store.getFull(profileId);
+    if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 는 서버에서 명령을 실행할 수 없어 비밀번호를 바꿀 수 없습니다. 서버 관리자에게 요청하거나 SSH 로 접속하세요.');
+    const conn = await connectSSH(prof, sshCtx());
+    try {
+      const current = ans.current || (conn.authCandidate && conn.authCandidate.password) || prof.password;
+      if (!current) throw new Error('현재 비밀번호를 입력하세요. (키로 접속한 경우 저장된 비밀번호가 없습니다)');
+      if (ans.next === current) throw new Error('새 비밀번호가 지금 비밀번호와 같습니다.');
+      return await runChange(profileId, ans, () => pwc.changeOnConn(conn, { current, next: ans.next, encoding: prof.encoding }));
+    } finally { try { conn.end(); } catch (_) {} }
+  });
+  /** 같은 비밀번호를 쓰는 다른 프로파일 (termId 가 있으면 그 터미널이 실제로 쓴 비밀번호 기준) */
+  handle('pw:peers', (profileId, termId) => {
+    const t = termId ? terms.get(termId) : null;
+    let pw = t && t.password;
+    if (!pw) { try { const f = store.getFull(profileId); pw = (f.candidates[0] && f.candidates[0].password) || f.password; } catch (_) {} }
+    return store.peersWithPassword(profileId, pw);
+  });
+  /** 직접 passwd 로 바꾼 비밀번호를 목록 맨 앞에 */
+  handle('profiles:addPwFront', (id, entry) => store.addPwFront(id, entry));
+
+  /* ---- 로그 실시간 보기 (tail -f) ---- */
+  handle('tail:start', async (profileId, rawPath, opts) => {
+    const prof = profileFor(profileId, opts && opts.override);
+    const id = opts && opts.id ? opts.id : newId('l');
+    const old = tails.get(id);
+    if (old) old.stop();
+    const t = new TailSession(id, prof, rawPath, opts || {}, send);
+    tails.set(id, t);
+    try { await t.start(sshCtx()); } catch (e) { tails.delete(id); throw e; }
+    return { id, mode: t.mode, encoding: t.encoding };
+  });
+  handle('tail:stop', (id) => { const t = tails.get(id); if (t) { t.stop(); tails.delete(id); } });
+  handle('fs:rawPath', (id, p) => getFs(id).toRaw(p));
+
   /* ---- 원격 파일 ---- */
   const getFs = (id) => {
     const f = fsSess.get(id);
@@ -405,9 +499,13 @@ function registerIpc() {
   handle('clip:write', (t) => clipboard.writeText(String(t || '')));
 
   /* ---- 전송 ---- */
-  handle('xfer:enqueue', (opts) => transfers.enqueue(getFs(opts.sessId), opts));
+  handle('xfer:enqueue', (opts) => {
+    // 서버 간 전송: 보내는 쪽 세션(srcSessId)에서 읽어 받는 쪽(sessId)에 바로 쓴다
+    if (opts.direction === 'relay') return transfers.enqueue(getFs(opts.sessId), { ...opts, srcFs: getFs(opts.srcSessId) });
+    return transfers.enqueue(getFs(opts.sessId), opts);
+  });
   handle('xfer:cancel', (jid) => transfers.cancel(jid));
-  handle('xfer:retry', (jid, sessId) => transfers.retry(jid, sessId ? getFs(sessId) : null, sessId));
+  handle('xfer:retry', (jid, sessId) => transfers.retry(jid, sessId ? getFs(sessId) : null, sessId, (sid) => getFs(sid)));
   handle('xfer:local', (opts) => transfers.enqueueLocal(opts));
   handle('xfer:undo', (ids) => transfers.undo(ids));
   handle('xfer:clear', () => transfers.clearFinished());
@@ -516,6 +614,7 @@ if (!gotLock) {
     if (scheduler) scheduler.stop();
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();
+    for (const t of tails.values()) t.stop();
     for (const f of fsSess.values()) f.close();
     app.quit();
   });

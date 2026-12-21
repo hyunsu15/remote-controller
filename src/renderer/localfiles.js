@@ -437,8 +437,7 @@ class LocalFilesTab {
     const raw = ev.dataTransfer.getData(DND_TYPE);
     if (raw) {
       const d = JSON.parse(raw);
-      if (d.tabUid !== this.uid) { toast('서버 파일 탭에서는 여기로 바로 놓을 수 없습니다. 그 탭의 왼쪽(내 PC) 패널로 먼저 받으세요.', 'error', 5000); return null; }
-      return d.items;
+      return d.items; // 다른 탭의 내 PC 패널에서 끌어온 것도 내 PC 경로
     }
     // Windows 탐색기에서 끌어온 것
     const paths = [...ev.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
@@ -450,6 +449,13 @@ class LocalFilesTab {
   async dropFromEvent(ev, destDir) {
     const move = ev.shiftKey;
     this.hideHint();
+    // 서버 파일 탭의 원격 패널에서 끌어옴 → 그 탭에서 여기로 다운로드
+    const raw = ev.dataTransfer.getData(DND_TYPE);
+    if (raw) {
+      const d = JSON.parse(raw);
+      const src = d.tabUid !== this.uid && d.side === 'remote' && FilesTabs.get(d.tabUid);
+      if (src) return src.transfer('down', d.items, destDir);
+    }
     const items = await this.itemsFromEvent(ev);
     if (items) this.run(items, destDir, move, { quietSame: true });
   }

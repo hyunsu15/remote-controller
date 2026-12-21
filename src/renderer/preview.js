@@ -36,6 +36,7 @@ const Preview = {
       actions: (cur) => [
         { label: pane.isRemote ? '✎ 편집' : '열기', run: () => { const e = pane.entries.find((x) => x.path === cur.path); if (e) pane.open(e); } },
         pane.isRemote && { label: '◀ 다운로드', run: () => { pane.selectByPath(cur.path); pane.transferSelected(); } },
+        pane.isRemote && tab.isSSH && { label: '📜 실시간 보기', run: () => tab.openTail(cur) },
         { label: '경로 복사', run: () => { api.call('clip:write', cur.path); toast('복사됨', 'info', 900); } },
       ].filter(Boolean),
     });

@@ -27,6 +27,8 @@ fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({
     P('p2', '레거시 SSH (EUC-KR)', '운영', 'ssh', 2223, 'euc-kr', '#e5605f'),
     P('p3', 'FTP 서버 (UTF-8)', '개발', 'ftp', 2121, 'utf8', '#e5b84f'),
     P('p4', '레거시 FTP (EUC-KR)', '운영', 'ftp', 2122, 'euc-kr', '#c678dd'),
+    P('p6', '만료 예고 서버', '운영', 'ssh', 2227, 'utf8', '#56b6c2'),
+    P('p7', '비밀번호 만료 서버', '운영', 'ssh', 2225, 'utf8', '#d19a66'),
   ],
 }));
 
@@ -278,7 +280,7 @@ app.on('browser-window-created', (_e, win) => {
           o('mousedown', r.left + 20, r.top + 8, h); o('mousemove', c.left + 200, c.top + c.height * ${yFrac}); o('mousemove', c.left + 210, c.top + c.height * ${yFrac} + 2); o('mouseup', 0, 0); return true; })()`;
         await js(dragTo(`__t1.files.el.querySelector('.panel-title')`, 0.2));
         await wait(500);
-        const order = `(() => { const a = __t1.box.getBoundingClientRect().top, b = __t1.filesWrap.getBoundingClientRect().top; return (b < a ? 'files-top' : 'files-bottom') + ' pos=' + __t1.filesPos; })()`;
+        const order = `(() => { const a = __t1.box.getBoundingClientRect().top, b = __t1.dock.wrap.getBoundingClientRect().top; return (b < a ? 'files-top' : 'files-bottom') + ' pos=' + DockPrefs.pos; })()`;
         logs.push('term files drag panel to top: ' + await js(order));
         await shot('15b3-terminal-files-swapped');
         // 터미널 툴바를 끌어 위로 → 원래대로
@@ -292,15 +294,121 @@ app.on('browser-window-created', (_e, win) => {
         await js(`App.activate(__f3); true`);
         await wait(500);
         logs.push('files tab layout v: ' + await js(`(() => { const l = __f3.local.el.getBoundingClientRect(), r = __f3.remote.el.getBoundingClientRect(); return 'remoteBelow=' + (r.top >= l.bottom - 1) + ' lh=' + Math.round(l.height) + ' rh=' + Math.round(r.height); })()`));
-        await js(`__f3.toggleTerm(true); __f3.setTermPos('top'); true`);
+        await js(`__f3.toggleTerm(true); __f3.dock.setPos('top'); true`);
         await wait(600);
-        logs.push('files tab term top: ' + await js(`(() => __f3.termWrap.getBoundingClientRect().top < __f3.body.getBoundingClientRect().top)()`));
+        logs.push('files tab term top: ' + await js(`(() => __f3.dock.wrap.getBoundingClientRect().top < __f3.body.getBoundingClientRect().top)()`));
+        // 연결 버튼(📂·🔗)은 어느 쪽이든 터미널 툴바에
+        logs.push('link tools in term toolbar: files-tab=' + await js(`__f3.term.linkBox.contains(__f3.dock.followBtn) && !__f3.term.linkBox.classList.contains('hidden')`) +
+          ' term-tab=' + await js(`__t1.linkBox.contains(__t1.dock.cdBtn) && !__t1.linkBox.classList.contains('hidden')`) +
+          ' files-toolbar-has-cd=' + await js(`[...__f3.el.firstChild.querySelectorAll('button')].some(b => /cd|따라가기/.test(b.textContent))`));
         await shot('15b4-files-vertical-term-top');
-        await js(`__f3.setTermPos('bottom'); __f3.toggleTerm(false); Settings.set('filesLayout', 'h'); App.activate(__t1); true`);
+        await js(`__f3.dock.setPos('bottom'); __f3.toggleTerm(false); Settings.set('filesLayout', 'h'); App.activate(__t1); true`);
         await wait(500);
         await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'\`', code:'Backquote', ctrlKey:true, bubbles:true})); true`);
         await wait(300);
         logs.push('term files ctrl+` hides keeps session: shown=' + await js(`__t1.filesShown`) + ' state=' + await js(`__t1.files.state`));
+        // 🔗 터미널→파일 따라가기: 터미널에서 cd 하면 원격 패널이 따라옴
+        await js(`__t1.toggleFiles(true); DockPrefs.follow = 't2f'; for (const d of Dock.all) d.drawFollow(); __t1.sendText("cd /english\\r"); true`);
+        await wait(1500);
+        logs.push('follow t2f: term cwd=' + await js(`__t1.cwd`) + ' files remote=' + await js(`__t1.files.remote.cwd`) + ' btn=' + await js(`__t1.dock.followBtn.textContent`));
+        await shot('15b5-follow-term-to-files');
+        // 파일→터미널: 원격 패널에서 폴더를 옮기면 터미널이 cd
+        await js(`DockPrefs.follow = 'f2t'; __t1.files.remote.go('/deep-proj'); true`);
+        await wait(1200);
+        logs.push('follow f2t: term cwd=' + await js(`__t1.cwd`));
+        await js(`DockPrefs.follow = 'off'; for (const d of Dock.all) d.drawFollow(); __t1.toggleFiles(false); true`);
+        // 처음 열 때 먼저 열린 쪽 폴더: 터미널에서 cd 한 뒤 파일 패널을 처음 열면 그 폴더에서 시작
+        await js(`window.__t8 = App.openTerminal(Profiles.byId('p1')); true`);
+        await wait(2500);
+        await js(`__t8.sendText("cd /deep-proj\\r"); true`);
+        await wait(800);
+        await js(`__t8.toggleFiles(true); true`);
+        await wait(2500);
+        logs.push('files opened at term cwd: ' + await js(`__t8.files.remote.cwd`));
+        await js(`App.closeTab(__t8, { noConfirm: true }); true`);
+        await wait(500);
+      }
+
+      // ---- 비밀번호: 만료 예고 / 만료 시 변경 창 / 변경 창 모양 ----
+      {
+        await js(`window.__t6 = App.openTerminal(Profiles.byId('p6')); true`);
+        await wait(2500);
+        logs.push('pw warn chip: ' + await js(`!__t6.pwChip.classList.contains('hidden') && __t6.pwChip.textContent`));
+        await shot('26a-pw-warn-chip');
+        await js(`window.__t7 = App.openTerminal(Profiles.byId('p7')); true`);
+        await wait(3000);
+        logs.push('pw expired dialog: ' + await js(`document.querySelector('.modal .modal-title, .modal h3')?.textContent || [...document.querySelectorAll('.modal')].map(m=>m.textContent.slice(0,40)).join('|')`));
+        await js(`(() => { const b = [...document.querySelectorAll('.modal button')].find(x => x.textContent.includes('생성')); b && b.click(); })(); true`);
+        await wait(300);
+        logs.push('pw generated len: ' + await js(`(() => { const i = document.querySelectorAll('.modal input[autocomplete=new-password]'); return i.length && i[0].value.length + ' match=' + (i[0].value === i[1].value) + ' meter=' + document.querySelector('.pw-meter')?.textContent; })()`));
+        await shot('26b-pw-expired-dialog');
+        await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소')?.click(); true`);
+        await wait(500);
+        await js(`App.closeTab(__t7, { noConfirm: true }); App.closeTab(__t6, { noConfirm: true }); true`);
+        await wait(500);
+        // 프로파일 메뉴의 변경 항목 + 목록 방식 저장 안내
+        await js(`Profiles.menu(Profiles.byId('p5'), 300, 150); true`);
+        await wait(300);
+        logs.push('profile menu pw item: ' + await js(`[...document.querySelectorAll('.ctx-item')].some(x => x.textContent.includes('비밀번호 변경'))`));
+        await js(`hideMenu(); PwChange.dialog(Profiles.byId('p5'), { reason: 'manual', peers: [{ id: 'p1', name: '테스트 SSH (UTF-8)', host: '127.0.0.1', username: 'test', sameUser: true }] }); true`);
+        await wait(400);
+        await shot('26c-pw-change-dialog-multi');
+        await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소')?.click(); true`);
+        await wait(300);
+      }
+
+      // ---- 로그 실시간 보기 ----
+      {
+        const logF = path.join(__dirname, 'root-utf8', 'gui-앱.log');
+        fs.writeFileSync(logF, Array.from({ length: 30 }, (_, i) => `2026-12-21 10:00:${String(i).padStart(2, '0')} INFO 요청 처리 ${i}`).join('\n') + '\n');
+        await js(`App.activate(__f3); __f3.remote.go('/'); true`);
+        await wait(800);
+        await js(`window.__lt = null; __f3.openTail({ name: 'gui-앱.log', path: '/gui-앱.log' }).then(() => { window.__lt = App.tabs[App.tabs.length - 1]; }); true`);
+        await wait(2500);
+        fs.appendFileSync(logF, '2026-12-21 10:01:00 ERROR 연결 실패 db\n2026-12-21 10:01:01 WARN 느린 응답\n2026-12-21 10:01:02 INFO 끝\n');
+        await wait(1200);
+        logs.push('tail: kind=' + await js(`__lt && __lt.kind`) + ' state=' + await js(`__lt.state`) + ' lines=' + await js(`__lt.lines.length`) + ' err=' + await js(`__lt.out.querySelectorAll('.tl.err').length`) + ' warn=' + await js(`__lt.out.querySelectorAll('.tl.warn').length`));
+        await js(`__lt.hl.value = '요청, db'; __lt.redraw(); true`);
+        await wait(200);
+        await shot('27a-tail');
+        await js(`__lt.filter.value = '/ERROR|WARN/'; __lt.redraw(); true`);
+        await wait(200);
+        logs.push('tail filter shows: ' + await js(`__lt.out.childElementCount`));
+        await js(`__lt.setPaused(true); true`);
+        fs.appendFileSync(logF, '2026-12-21 10:02:00 ERROR 멈춘 동안\n');
+        await wait(1200);
+        logs.push('tail paused btn: ' + await js(`__lt.pauseBtn.textContent`));
+        await shot('27b-tail-filter-paused');
+        await js(`__lt.setPaused(false); App.closeTab(__lt); true`);
+        await wait(500);
+        logs.push('tail reopen kind: ' + await js(`(App.reopenClosed(), App.tabs[App.tabs.length - 1].kind)`));
+        await wait(1500);
+        await js(`App.closeTab(App.tabs[App.tabs.length - 1]); true`);
+        fs.rmSync(logF, { force: true });
+      }
+
+      // ---- 서버 간 전송 (UTF-8 SSH → EUC-KR SSH) ----
+      {
+        const srcF = path.join(__dirname, 'root-utf8', 'gui-보낼파일.txt');
+        const dstF = path.join(__dirname, 'root-euckr', 'gui-보낼파일.txt');
+        fs.writeFileSync(srcF, '서버 간 전송 내용\n');
+        fs.rmSync(dstF, { force: true });
+        await js(`App.activate(__f3); __f3.remote.go('/'); __f1.remote.go('/'); true`);
+        await wait(1200);
+        await js(`__f3.remote.selectByPath('/gui-보낼파일.txt'); __f3.sendToOther(__f3.remote.selected()); true`);
+        await wait(400);
+        logs.push('send-to-other choices: ' + await js(`[...document.querySelectorAll('.relay-pick')].map(x => x.textContent).join(' | ')`));
+        await shot('28a-relay-pick');
+        await js(`(() => { const r = [...document.querySelectorAll('.relay-pick')].find(x => x.textContent.includes('EUC-KR')); r.querySelector('input').click(); [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='다음').click(); })(); true`);
+        await wait(500);
+        await shot('28b-relay-confirm');
+        await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='보내기')?.click(); true`);
+        await wait(2500);
+        logs.push('relay result: exists=' + fs.existsSync(dstF) + ' content=' + (fs.existsSync(dstF) ? JSON.stringify(fs.readFileSync(dstF, 'utf8')) : '') + ' row=' + await js(`[...document.querySelectorAll('.xrow')].map(r => r.textContent).find(t => t.includes('보낼파일'))`));
+        logs.push('relay refreshed dst: ' + await js(`__f1.remote.entries.some(e => e.name === 'gui-보낼파일.txt')`));
+        await shot('28c-relay-done');
+        fs.rmSync(srcF, { force: true });
+        fs.rmSync(dstF, { force: true });
       }
 
       // ---- 좌우 분할 + 동시 입력 ----

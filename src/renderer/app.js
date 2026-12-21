@@ -134,6 +134,17 @@ const App = {
     const b = tab.btn;
     b.addEventListener('dragstart', (e) => { this.dragTab = tab; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-rm-tab', '1'); b.classList.add('dragging'); });
     b.addEventListener('dragend', () => { this.dragTab = null; b.classList.remove('dragging'); document.querySelectorAll('.tab.drop-l,.tab.drop-r').forEach((x) => x.classList.remove('drop-l', 'drop-r')); });
+    // 파일을 끌고 탭 위에 잠시 머물면 그 탭으로 바뀜 (다른 서버 탭에 놓아 서버 간 전송)
+    let springTimer = null;
+    const isFileDrag = (e) => !this.dragTab && (e.dataTransfer.types.includes(DND_TYPE) || e.dataTransfer.types.includes('Files'));
+    b.addEventListener('dragenter', (e) => {
+      if (!isFileDrag(e) || this.isVisible(tab)) return;
+      clearTimeout(springTimer);
+      b.classList.add('spring');
+      springTimer = setTimeout(() => { b.classList.remove('spring'); this.activate(tab); }, 600);
+    });
+    b.addEventListener('dragleave', (e) => { if (!b.contains(e.relatedTarget)) { clearTimeout(springTimer); b.classList.remove('spring'); } });
+    b.addEventListener('drop', () => { clearTimeout(springTimer); b.classList.remove('spring'); });
     b.addEventListener('dragover', (e) => {
       if (!this.dragTab || this.dragTab === tab || this.dragTab.pinned !== tab.pinned) return;
       e.preventDefault();
@@ -205,6 +216,8 @@ const App = {
     let info = null;
     if ((tab.kind === 'term' || tab.kind === 'files') && tab.profile) {
       info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote : undefined };
+    } else if (tab.kind === 'tail' && tab.profile) {
+      info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^📜 /, '') } };
     } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title };
     if (!info) return;
     this.closedStack.push(info);
@@ -219,6 +232,7 @@ const App = {
     if (info.kind === 'local') return this.openLocal();
     const p = (info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id));
     if (!p) return toast('프로파일이 삭제되어 다시 열 수 없습니다.', 'error');
+    if (info.kind === 'tail') return this.openTail({ ...info.src, profile: p });
     if (info.kind === 'term') this.openTerminal(p);
     else this.openFiles(p, { remoteDir: info.remoteDir });
   },
@@ -283,7 +297,9 @@ const App = {
     const deadCount = this.tabs.filter((t) => t.state === 'closed').length;
     showMenu(e.clientX, e.clientY, [
       tab.profile && { label: '같은 연결 새 탭', action: () => (tab.kind === 'term' ? this.openTerminal(tab.profile) : this.openFiles(tab.profile)) },
-      tab.kind === 'term' && { label: tab.filesShown ? '아래 파일 관리자 숨기기' : '아래에 파일 관리자 붙이기', key: Keys.label('app.togglePanel'), action: () => tab.toggleFiles() },
+      tab.kind === 'term' && { label: tab.filesShown ? '🗂 파일 관리자 패널 숨기기' : '🗂 파일 관리자 패널 붙이기', key: Keys.label('app.togglePanel'), action: () => tab.toggleFiles() },
+      tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
+      tab.kind === 'files' && tab.isSSH && { label: tab.termShown ? '⌨ 터미널 패널 숨기기' : '⌨ 터미널 패널 붙이기', key: Keys.label('app.togglePanel'), action: () => tab.toggleTerm() },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 열기', action: () => this.openTerminal(tab.profile) },
       tab.profile && !tab.profile.temp && { label: '프로파일 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
@@ -314,6 +330,11 @@ const App = {
 
   openTerminal(profile) {
     return this.addTab(new TerminalTab(profile));
+  },
+
+  /** 원격 로그 실시간 보기 */
+  openTail(src) {
+    return this.addTab(new TailTab(src));
   },
 
   openFiles(profile, opts) {

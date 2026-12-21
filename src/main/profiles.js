@@ -7,6 +7,10 @@
  * 비밀번호 목록(pwList): 프로파일마다 자주 바뀌는 비밀번호 n개를 두고, pwMode 가 'multi' 이면
  * 접속 시 차례로 시도한다. 성공한 항목은 기억해 다음 접속 때 가장 먼저 시도한다.
  * (v2 까지 있던 앱 전체 공용 모음(vault)은 v3 에서 각 프로파일의 목록으로 옮겨진다)
+ *
+ * 서버 비밀번호 변경: 새 비밀번호를 서버에 보내기 "전에" pendingPwEnc 에 먼저 저장해 둔다.
+ * 성공하면 목록(또는 단일 비밀번호)으로 옮기고, 실패하면 지운다. 결과를 모르면(도중에 끊김) 남겨 두고
+ * 다음 접속 때 가장 먼저 시도한다 — 서버에서는 바뀌었는데 앱이 새 비밀번호를 잃는 일이 없도록.
  */
 const fs = require('fs');
 const path = require('path');
@@ -116,6 +120,8 @@ class ProfileStore {
     }
     // 비밀번호 목록은 이름만 (비밀번호는 화면에 보내지 않음)
     v.pwList = (p.pwList || []).map((e) => ({ id: e.id, label: e.label, updatedAt: e.updatedAt, lastOk: p.lastPwKey === 'list:' + e.id }));
+    v.has_pending = !!(p.pendingPwEnc || p._pendingPw);
+    delete v.pendingPwEnc; delete v._pendingPw; delete v._pendingLabel;
     return v;
   }
 
@@ -134,6 +140,9 @@ class ProfileStore {
       delete full['_' + f];
     }
     delete full.pwList;
+    full.pendingPw = p._pendingPw != null ? p._pendingPw : this.unseal(p.pendingPwEnc);
+    full.pendingPwLabel = p._pendingLabel || p.pendingPwLabel || '';
+    delete full.pendingPwEnc; delete full._pendingPw; delete full._pendingLabel;
     full.candidates = this.candidates({ ...full, pwList: p.pwList });
     return full;
   }
@@ -153,12 +162,20 @@ class ProfileStore {
     }
     const i = out.findIndex((o) => o.key === full.lastPwKey);
     if (i > 0) out.unshift(...out.splice(i, 1));
+    // 변경 결과를 모르는 새 비밀번호는 가장 먼저 (서버에서 바뀌었을 가능성이 크다)
+    if (full.pendingPw) {
+      const j = out.findIndex((o) => o.password === full.pendingPw);
+      if (j >= 0) out.splice(j, 1);
+      out.unshift({ key: 'pending', password: full.pendingPw, label: (full.pendingPwLabel || '새 비밀번호') + ' (변경 확인 중)' });
+    }
     return out;
   }
 
   /** 접속에 성공한 후보를 기억 */
   markWorking(id, key) {
-    if (!key || key === 'override') return false;
+    if (!key || key === 'override' || key === 'changed') return false;
+    // 결과를 몰랐던 새 비밀번호로 접속됨 → 변경이 된 것이니 확정
+    if (key === 'pending') return !!this.finishPwChange(id, true);
     const p = this.find(id);
     if (!p || p.lastPwKey === key) return false;
     p.lastPwKey = key;
@@ -235,6 +252,98 @@ class ProfileStore {
     return this.save({ id, pwMode: 'multi' });
   }
 
+  /* ---------------- 서버 비밀번호 변경 ---------------- */
+  /** 서버에 보내기 전에 새 비밀번호를 먼저 저장 */
+  beginPwChange(id, password, label) {
+    const p = this.find(id);
+    if (!p) throw new Error('프로파일을 찾을 수 없습니다.');
+    if (!password) throw new Error('새 비밀번호가 비어 있습니다.');
+    if (this.temps.has(id)) { p._pendingPw = password; p._pendingLabel = label || ''; return; }
+    p.pendingPwEnc = this.seal(password);
+    p.pendingPwLabel = label || '';
+    p.pendingAt = Date.now();
+    this.persist();
+  }
+
+  /**
+   * 변경 결과 반영. ok: 성공 → 새 비밀번호를 목록 맨 앞(최근)으로, 실패 → 버림.
+   * peers: 같은 비밀번호를 쓰던 다른 프로파일 id (그 목록에도 새 비밀번호 추가)
+   * return { peers: n } | null
+   */
+  finishPwChange(id, ok, peers) {
+    const p = this.find(id);
+    if (!p) return null;
+    const temp = this.temps.has(id);
+    const pw = temp ? p._pendingPw : this.unseal(p.pendingPwEnc);
+    const label = (temp ? p._pendingLabel : p.pendingPwLabel) || defaultPwLabel();
+    delete p.pendingPwEnc; delete p.pendingPwLabel; delete p.pendingAt; delete p._pendingPw; delete p._pendingLabel;
+    if (!ok || !pw) { if (!temp) this.persist(); return null; }
+    if (temp) { p._password = pw; return { peers: 0 }; }
+    this.putNewPw(p, pw, label);
+    let n = 0;
+    for (const pid of peers || []) {
+      const q = this.data.profiles.find((x) => x.id === pid);
+      if (q && q !== p) { this.putNewPw(q, pw, label, true); n++; }
+    }
+    this.persist();
+    return { peers: n };
+  }
+
+  /**
+   * 새 비밀번호를 지금 쓰는 비밀번호로: 목록 방식이면 맨 앞에 추가(예전 것은 남김), 하나 방식이면 바꿈.
+   * keepOld: 실제로 바뀌었는지 모르는 다른 프로파일 → 하나 방식이어도 목록 방식으로 바꿔 예전 비밀번호를 남긴다
+   */
+  putNewPw(p, pw, label, keepOld) {
+    if (keepOld && p.pwMode !== 'multi') {
+      const old = this.unseal(p.passwordEnc);
+      p.pwMode = 'multi';
+      p.pwList = p.pwList || [];
+      if (old && old !== pw) {
+        const e = { id: crypto.randomUUID(), label: '기존 비밀번호', secretEnc: p.passwordEnc, updatedAt: Date.now() };
+        p.pwList.unshift(e);
+      }
+      p.passwordEnc = '';
+    }
+    if (p.pwMode === 'multi') {
+      p.pwList = p.pwList || [];
+      let e = p.pwList.find((x) => this.unseal(x.secretEnc) === pw);
+      if (e) p.pwList = p.pwList.filter((x) => x !== e);
+      else e = { id: crypto.randomUUID(), label: label || defaultPwLabel(), secretEnc: this.seal(pw), updatedAt: Date.now() };
+      p.pwList.unshift(e);
+      p.lastPwKey = 'list:' + e.id;
+    } else {
+      p.passwordEnc = this.seal(pw);
+      p.lastPwKey = 'profile';
+    }
+    p.updatedAt = Date.now();
+  }
+
+  /** 같은 비밀번호를 쓰는 다른 프로파일 (같은 계정이 여러 서버에 있는 경우) */
+  peersWithPassword(id, password) {
+    if (!password) return [];
+    const me = this.find(id);
+    const out = [];
+    for (const q of this.data.profiles) {
+      if (q.id === id) continue;
+      if ((q.protocol || 'ssh') !== 'ssh') continue;
+      let full;
+      try { full = this.getFull(q.id); } catch (_) { continue; }
+      if (!full.candidates.some((c) => c.password === password)) continue;
+      out.push({ id: q.id, name: q.name || q.host, host: q.host, username: q.username || '', sameUser: !!me && (q.username || '') === (me.username || '') });
+    }
+    return out;
+  }
+
+  /** 사용자가 직접 바꾼 비밀번호를 목록 맨 앞에 추가하고 다음 접속 때 먼저 쓰게 */
+  addPwFront(id, { label, password }) {
+    const p = this.data.profiles.find((x) => x.id === id);
+    if (!p) throw new Error('프로파일을 찾을 수 없습니다.');
+    if (!password) throw new Error('비밀번호를 입력하세요.');
+    this.putNewPw(p, password, label);
+    this.persist();
+    return this.publicView(p);
+  }
+
   /**
    * 저장된 비밀번호 보기 (편집 화면의 👁 버튼, 사용자가 누를 때만)
    * entryId: 목록 항목 id | 'profile'(단일 비밀번호) | 'passphrase'(키 암호)
@@ -277,6 +386,7 @@ class ProfileStore {
     if (!src) throw new Error('프로파일 없음');
     const copy = JSON.parse(JSON.stringify(src));
     copy.id = crypto.randomUUID();
+    delete copy.pendingPwEnc; delete copy.pendingPwLabel; delete copy.pendingAt;
     copy.name = (src.name || src.host) + ' (복사본)';
     copy.createdAt = copy.updatedAt = Date.now();
     this.data.profiles.push(copy);
@@ -315,7 +425,7 @@ class ProfileStore {
     for (const p of sel) {
       const full = this.getFull(p.id);
       const e = { ...full };
-      delete e.candidates;
+      delete e.candidates; delete e.pendingPw; delete e.pendingPwLabel; delete e.pendingAt;
       for (const f of SECRET_FIELDS) {
         delete e[f];
         if (includeSecrets && full[f]) e[f + 'Gcm'] = gcmEncrypt(key, full[f]);
@@ -422,6 +532,11 @@ class ProfileStore {
     }
     return { added, replaced, total: added + replaced };
   }
+}
+
+function defaultPwLabel() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')} 변경`;
 }
 
 function defaultPort(protocol) {

@@ -89,6 +89,7 @@ const Profiles = {
         ...Bookmarks.norm(p.bookmarks).slice(0, 15).map((b) => ({ label: '★ ' + Bookmarks.label(b), action: () => App.openFiles(p, { remoteDir: b.path, localDir: b.local }) })),
       ] : []),
       '-',
+      this.isSSH(p) && { label: '🔑 서버 비밀번호 변경…', action: () => PwChange.forProfile(p) },
       { label: '편집', key: 'F2', action: () => this.edit(p) },
       { label: '복제', action: () => this.duplicate(p) },
       { label: '📤 이 프로파일 내보내기…', action: () => this.exportAll([p.id]) },

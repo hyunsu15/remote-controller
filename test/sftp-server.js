@@ -35,8 +35,17 @@ const USER = 'test';
 const PASS = '테스트pw';
 const hostKey = utils.generateKeyPairSync('ed25519').private;
 
-function startServer(port, enc, root) {
+/**
+ * opts.expire: 'shell' = 로그인하면 셸에서 비밀번호 변경을 강제 (passwd 흉내, 바꾸면 연결 끊김)
+ *              'kbd'   = keyboard-interactive 인증 중에 새 비밀번호를 물음
+ * opts.warn: 만료 예고 일수 (로그인 배너에 "will expire in N days")
+ * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
+ */
+function startServer(port, enc, root, opts = {}) {
   fs.mkdirSync(root, { recursive: true });
+  const st = { pass: opts.pass || PASS, expired: !!opts.expire };
+  const ruleCheck = (np) => (np.length < 8 ? 'BAD PASSWORD: The password is shorter than 8 characters'
+    : np === st.pass ? 'BAD PASSWORD: The password is the same as the old one' : null);
   // mixed: 한 서버에 UTF-8 이름과 EUC-KR 이름이 섞인 경우 흉내 ('옛' 으로 시작하는 이름만 EUC-KR 바이트)
   const mixed = enc === 'mixed';
   const cenc = mixed ? 'utf8' : enc; // 파일 내용·명령 출력 인코딩
@@ -65,15 +74,23 @@ function startServer(port, enc, root) {
     // MaxAuthTries 흉내: 비밀번호 3번 틀리면 연결 끊기
     const rejectPw = (ctx) => { if (++fails >= 3) { ctx.reject(); setTimeout(() => client.end(), 10); } else ctx.reject(); };
     client.on('authentication', (ctx) => {
-      if (ctx.method === 'password') {
-        if (ctx.username === USER && ctx.password === PASS) return ctx.accept();
+      if (ctx.method === 'password' && opts.expire !== 'kbd') {
+        if (ctx.username === USER && ctx.password === st.pass) return ctx.accept();
         return rejectPw(ctx);
       }
       if (ctx.method === 'keyboard-interactive') {
         return ctx.prompt([{ prompt: 'Password: ', echo: false }], (answers) => {
-          if (ctx.username === USER && answers[0] === PASS) ctx.accept(); else rejectPw(ctx);
+          if (ctx.username !== USER || answers[0] !== st.pass) return rejectPw(ctx);
+          if (opts.expire !== 'kbd' || !st.expired) return ctx.accept();
+          // 만료: 같은 인증 안에서 새 비밀번호를 물음 (PAM 의 chauthtok 흉내)
+          ctx.prompt([{ prompt: 'New password: ', echo: false }, { prompt: 'Retype new password: ', echo: false }],
+            'Password change', 'You are required to change your password immediately (password expired)', (a) => {
+              if (a[0] !== a[1] || ruleCheck(a[0] || '')) return ctx.reject();
+              st.pass = a[0]; st.expired = false; ctx.accept();
+            });
         });
       }
+      if (opts.expire === 'kbd') return ctx.reject(['keyboard-interactive']);
       ctx.reject(['password', 'keyboard-interactive']);
     });
     client.on('ready', () => {
@@ -132,6 +149,32 @@ function startServer(port, enc, root) {
             s.exit(0); s.end();
             return;
           }
+          const tm = /^tail -n (\d+) -F '((?:[^']|'\\'')*)'/.exec(info.command);
+          if (tm) {
+            // 로그 실시간 보기용 tail -F 흉내: 마지막 N 줄, 그 뒤 덧붙는 내용
+            const raw = Buffer.from(tm[2].replace(/'\\''/g, "'"), 'utf8').toString('latin1');
+            const file = toDisk(raw);
+            let pos = 0;
+            try {
+              const buf = fs.readFileSync(file);
+              const lines = buf.toString('latin1').split('\n');
+              if (lines[lines.length - 1] === '') lines.pop();
+              const n = parseInt(tm[1], 10);
+              const last = n ? lines.slice(-n).join('\n') + (lines.length ? '\n' : '') : '';
+              s.write(Buffer.from(last, 'latin1'));
+              pos = buf.length;
+            } catch (e) { s.write(`tail: cannot open '${tm[2]}' for reading: No such file or directory\n`); s.exit(1); s.end(); return; }
+            const iv = setInterval(() => {
+              try {
+                const size = fs.statSync(file).size;
+                if (size < pos) { s.write('tail: file truncated\n'); pos = 0; }
+                if (size > pos) { const fd = fs.openSync(file, 'r'); const b = Buffer.alloc(size - pos); fs.readSync(fd, b, 0, b.length, pos); fs.closeSync(fd); pos = size; s.write(b); }
+              } catch (_) {}
+            }, 150);
+            s.on('close', () => clearInterval(iv));
+            s.on('data', () => {});
+            return;
+          }
           const out = `실행: ${info.command}\n결과: 안녕하세요 (${enc})\n`;
           s.write(iconv.encode(out, cenc));
           if (/fail/.test(info.command)) { s.stderr.write(iconv.encode("오류 발생\n", cenc)); s.exit(3); }
@@ -141,16 +184,55 @@ function startServer(port, enc, root) {
         session.on('shell', (acceptShell) => {
           const s = acceptShell();
           const w = (t) => s.write(iconv.encode(t, cenc));
-          w(`테스트 서버에 오신 것을 환영합니다 (${enc})\r\n$ `);
           let line = Buffer.alloc(0);
           let mode = 'sh';
           let prompt = '$ ';
+          // passwd 흉내: pw = { step, forced, tries, next }
+          let pw = null;
+          const startPw = (forced) => { pw = { step: 'cur', forced, tries: 0 }; mode = 'pw'; w('Changing password for test.\r\nCurrent password: '); };
+          const pwInput = (x) => {
+            if (pw.step === 'cur') {
+              if (x !== st.pass) { w('passwd: Authentication token manipulation error\r\npasswd: password unchanged\r\n'); return endPw(false); }
+              pw.step = 'new'; w('New password: '); return;
+            }
+            if (pw.step === 'new') {
+              const bad = ruleCheck(x);
+              if (bad) {
+                w(bad + '\r\n');
+                if (++pw.tries >= 3) { w('passwd: Have exhausted maximum number of retries for service\r\npasswd: password unchanged\r\n'); return endPw(false); }
+                w('New password: '); return;
+              }
+              pw.next = x; pw.step = 'retype'; w('Retype new password: '); return;
+            }
+            if (x !== pw.next) { w('Sorry, passwords do not match.\r\npasswd: Authentication token manipulation error\r\npasswd: password unchanged\r\n'); return endPw(false); }
+            st.pass = x; st.expired = false;
+            w('passwd: all authentication tokens updated successfully.\r\n');
+            endPw(true);
+          };
+          const endPw = (ok) => {
+            const forced = pw.forced;
+            pw = null; mode = 'sh';
+            // 로그인 때 강제로 바꾸게 한 경우: 성공하든 실패하든 연결 끊기 (실제 서버와 같음)
+            if (forced) { setTimeout(() => { s.exit(ok ? 0 : 1); s.end(); client.end(); }, 50); return; }
+            w(prompt);
+          };
+          w(`테스트 서버에 오신 것을 환영합니다 (${enc})\r\n`);
+          if (opts.expire === 'shell' && st.expired) {
+            w('WARNING: Your password has expired.\r\nYou must change your password now and login again!\r\n');
+            startPw(true);
+          } else {
+            if (opts.warn) w(`Warning: your password will expire in ${opts.warn} days\r\n`);
+            w('$ ');
+          }
           s.on('data', (d) => {
             for (const b of d) {
+              if (b === 3 && mode === 'pw') { w('^C\r\n'); line = Buffer.alloc(0); endPw(false); continue; }
               if (b === 13) {
                 const cmd = iconv.decode(line, cenc);
                 line = Buffer.alloc(0);
                 s.write('\r\n');
+                if (mode === 'pw') { pwInput(cmd); continue; }
+                if (/^(env LC_ALL=C LANG=C )?passwd\s*$/.test(cmd)) { startPw(false); continue; }
                 if (mode === 'su') {
                   mode = 'sh';
                   if (cmd === PASS) { prompt = '# '; w('인증 성공\r\n'); } else w('su: 인증 실패\r\n');
@@ -169,7 +251,7 @@ function startServer(port, enc, root) {
                 if (line.length) { line = line.subarray(0, -1); s.write('\b \b'); }
               } else {
                 line = Buffer.concat([line, Buffer.from([b])]);
-                if (mode !== 'su') s.write(Buffer.from([b])); // 비밀번호는 화면에 안 보이게
+                if (mode !== 'su' && mode !== 'pw') s.write(Buffer.from([b])); // 비밀번호는 화면에 안 보이게
               }
             }
           });
@@ -218,6 +300,7 @@ function startServer(port, enc, root) {
           sftp.on('FSTAT', (id, h) => { const o = getH(h); fs.fstat(o.fd, (e, st) => (e ? err(id, e) : sftp.attrs(id, toAttrs(st)))); });
           sftp.on('READ', (id, h, off, len) => {
             const o = getH(h);
+            if (!o || o.fd == null) return sftp.status(id, STATUS_CODE.FAILURE, 'invalid handle'); // 닫힌 핸들 (실제 서버와 같게)
             const buf = Buffer.alloc(len);
             fs.read(o.fd, buf, 0, len, off, (e, n) => {
               if (e) return err(id, e);
@@ -227,6 +310,7 @@ function startServer(port, enc, root) {
           });
           sftp.on('WRITE', (id, h, off, data) => {
             const o = getH(h);
+            if (!o || o.fd == null) return sftp.status(id, STATUS_CODE.FAILURE, 'invalid handle');
             fs.write(o.fd, data, 0, data.length, off, (e) => (e ? err(id, e) : sftp.status(id, STATUS_CODE.OK)));
           });
           sftp.on('CLOSE', (id, h) => {
@@ -255,7 +339,22 @@ function startServer(port, enc, root) {
   }).listen(port, '127.0.0.1', () => console.log(`SSH/SFTP test server (${enc}) on 127.0.0.1:${port}  root=${root}`));
 }
 
-const base = __dirname;
-startServer(2222, 'utf8', path.join(base, 'root-utf8'));
-startServer(2223, 'euc-kr', path.join(base, 'root-euckr'));
-startServer(2224, 'mixed', path.join(base, 'root-mixed'));
+module.exports = { startServer, USER, PASS };
+
+// 직접 실행할 때만 기본 서버들을 띄운다 (test/integration4.js 는 따로 띄움)
+if (require.main === module && process.argv[2] === 'pwtest') {
+  // test/integration4.js 가 매번 새로 띄우는 비밀번호 변경 시험 서버 (비밀번호가 처음 상태)
+  const base = __dirname;
+  startServer(2235, 'utf8', path.join(base, 'root-utf8'), { expire: 'shell' });
+  startServer(2236, 'utf8', path.join(base, 'root-utf8'), { expire: 'kbd' });
+  startServer(2237, 'utf8', path.join(base, 'root-utf8'), { warn: 5 });
+} else if (require.main === module) {
+  const base = __dirname;
+  startServer(2222, 'utf8', path.join(base, 'root-utf8'));
+  startServer(2223, 'euc-kr', path.join(base, 'root-euckr'));
+  startServer(2224, 'mixed', path.join(base, 'root-mixed'));
+  // 비밀번호 변경 시험용 (비밀번호가 바뀌면 서버를 다시 켤 때까지 새 비밀번호로만 들어감)
+  startServer(2225, 'utf8', path.join(base, 'root-utf8'), { expire: 'shell' });
+  startServer(2226, 'utf8', path.join(base, 'root-utf8'), { expire: 'kbd' });
+  startServer(2227, 'utf8', path.join(base, 'root-utf8'), { warn: 5 });
+}

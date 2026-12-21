@@ -170,6 +170,52 @@ app.whenReady().then(() => {
     assert.strictEqual(ss.rawExt(s2.id), '.cmd');
     assert.strictEqual(ss.rawExt(s1.id), '.txt');
 
+    // ---- 서버 비밀번호 변경: 보내기 전에 저장(pending) → 성공/실패/모름 ----
+    {
+      const ps = new ProfileStore();
+      const one = ps.save({ name: '단일', host: 'c1', username: 'u', password: 'old1' });
+      const mul = ps.save({ name: '목록2', host: 'c2', username: 'u', pwMode: 'multi', pwList: [{ label: 'a', password: 'old1' }, { label: 'b', password: 'other' }] });
+      const ftp = ps.save({ name: 'ftp', host: 'c3', protocol: 'ftp', username: 'u', password: 'old1' });
+      // 같은 비밀번호를 쓰는 SSH 프로파일 (FTP 제외)
+      assert.deepStrictEqual(ps.peersWithPassword(one.id, 'old1').map((x) => x.id), [mul.id]);
+      // 실패 → 버림
+      ps.beginPwChange(one.id, 'new1', '새');
+      assert.strictEqual(ps.getFull(one.id).candidates[0].key, 'pending', '결과 모르는 새 비밀번호가 맨 앞');
+      assert.ok(!JSON.stringify(ps.list()).includes('pendingPwEnc'));
+      assert.strictEqual(ps.list().find((x) => x.id === one.id).has_pending, true);
+      ps.finishPwChange(one.id, false);
+      assert.strictEqual(ps.getFull(one.id).candidates[0].key, 'profile');
+      assert.strictEqual(ps.getFull(one.id).password, 'old1');
+      // 성공 (단일 방식) + 같은 비밀번호 쓰던 목록 프로파일에도
+      const two = ps.save({ name: '단일2', host: 'c4', username: 'u', password: 'old1' });
+      ps.beginPwChange(one.id, 'new1', '2026-12 변경');
+      const r = ps.finishPwChange(one.id, true, [mul.id, two.id]);
+      assert.strictEqual(r.peers, 2);
+      // 단일 비밀번호였던 다른 프로파일: 목록 방식으로 바뀌고 예전 비밀번호도 남음
+      assert.deepStrictEqual(ps.getFull(two.id).candidates.map((c) => c.password), ['new1', 'old1']);
+      assert.strictEqual(ps.list().find((x) => x.id === two.id).pwMode, 'multi');
+      assert.strictEqual(ps.getFull(one.id).password, 'new1');
+      const m2 = ps.getFull(mul.id);
+      assert.strictEqual(m2.candidates[0].password, 'new1', '목록 맨 앞 + 최근 성공으로');
+      assert.deepStrictEqual(ps.list().find((x) => x.id === mul.id).pwList.map((x) => x.label), ['2026-12 변경', 'a', 'b'], '예전 비밀번호는 남김');
+      // 모름(도중에 끊김) → 남아 있다가 그 비밀번호로 접속되면 확정
+      ps.beginPwChange(mul.id, 'new2', '셋째');
+      assert.strictEqual(ps.getFull(mul.id).candidates[0].key, 'pending');
+      assert.ok(ps.markWorking(mul.id, 'pending'));
+      const m3 = ps.list().find((x) => x.id === mul.id);
+      assert.strictEqual(m3.pwList[0].label, '셋째');
+      assert.strictEqual(m3.has_pending, false);
+      // 복제·내보내기에는 pending 이 따라가지 않음
+      ps.beginPwChange(one.id, 'new9', 'x');
+      const dup = ps.duplicate(one.id);
+      assert.ok(!ps.list().find((x) => x.id === dup.id).has_pending);
+      ps.finishPwChange(one.id, false);
+      // 직접 passwd 로 바꾼 비밀번호를 맨 앞에
+      ps.addPwFront(mul.id, { label: '직접', password: 'manual1' });
+      assert.strictEqual(ps.getFull(mul.id).candidates[0].password, 'manual1');
+      void ftp;
+    }
+
     console.log('PROFILE TESTS OK');
   } catch (e) { console.log('PROFILE TESTS FAIL', e.stack); }
   try { fs.rmSync(ud, { recursive: true, force: true }); } catch (_) {}

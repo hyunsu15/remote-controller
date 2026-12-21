@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Client } = require('ssh2');
 const enc = require('./encoding');
+const pwc = require('./pwchange');
 
 /* ---------------- known hosts ---------------- */
 class KnownHosts {
@@ -31,7 +32,9 @@ class KnownHosts {
  * 비밀번호 후보(profile.candidates)를 차례로 시도한다. 서버가 시도 횟수 초과(MaxAuthTries)로
  * 연결을 끊으면 남은 후보로 다시 접속한다. 성공한 후보는 conn.authCandidate 에 기록되고 ctx.onAuth 로 알린다.
  * @param profile  비밀값 포함 프로파일 (getFull 결과)
- * @param ctx      { knownHosts, askHostKey(info) => Promise<boolean>, onAuth?(profile, candidate) }
+ * @param ctx      { knownHosts, askHostKey(info) => Promise<boolean>, onAuth?(profile, candidate),
+ *                   askPwChange?({profile, text}) => Promise<{next, current?}|null>  (서버가 로그인 중에 비밀번호 변경을 요구할 때),
+ *                   onPwChanged?(profile, answer) }
  */
 async function connectSSH(profile, ctx) {
   let cands = profile.candidates;
@@ -45,6 +48,11 @@ async function connectSSH(profile, ctx) {
   for (let round = 0; round <= cands.length; round++) {
     const r = await connectOnce(profile, ctx, cands, start, privateKey && round === 0 ? privateKey : null);
     if (r.conn) {
+      if (r.changed) {
+        // 로그인하면서 비밀번호를 바꿈 → 이 연결의 비밀번호는 새 것
+        r.candidate = { key: 'changed', password: r.changed.next, label: '새 비밀번호' };
+        if (ctx.onPwChanged) { try { ctx.onPwChanged(profile, r.changed); } catch (_) {} }
+      }
       r.conn.authCandidate = r.candidate || null;
       if (r.candidate && ctx.onAuth) { try { ctx.onAuth(profile, r.candidate); } catch (_) {} }
       return r.conn;
@@ -69,12 +77,50 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
     let lastType = null;
     let keyPending = !!privateKey;
     let authPhase = false;
+    let changeAns = null;     // 로그인 중 비밀번호 변경 답 (새 비밀번호)
     const done = (r) => {
       if (settled) return;
       settled = true;
       if (!r.conn) { try { conn.end(); } catch (_) {} }
       resolve({ ...r, next: idx, authPhase });
     };
+
+    /**
+     * keyboard-interactive 응답. 보통은 모든 프롬프트에 비밀번호를 넣지만,
+     * 서버가 만료된 비밀번호를 바꾸라고 하면(새 비밀번호/다시 입력) 사용자에게 새 비밀번호를 묻는다.
+     */
+    const kbd = (pw) => (name, instructions, _lang, prompts, finish) => {
+      if (!prompts || !prompts.length) return finish([]);
+      if (!pwc.isChangeRound(name, instructions, prompts)) return finish(prompts.map(() => pw));
+      const answer = (ans) => finish(prompts.map((p) => {
+        const k = pwc.classifyPrompt(p.prompt);
+        if (k === 'new' || k === 'retype') return ans.next;
+        if (k === 'current' && ans.current) return ans.current;
+        return pw;
+      }));
+      if (changeAns) return answer(changeAns); // 새 비밀번호와 확인을 따로 묻는 서버
+      if (!ctx.askPwChange) return finish(prompts.map(() => '')); // 예약 실행 등: 물어볼 사람이 없음 → 실패
+      clearTimeout(conn._readyTimeout); // 사람이 입력하는 동안 접속 시간 초과(20초)로 끊기지 않게
+      const text = [name, instructions, ...prompts.map((p) => p.prompt)].filter(Boolean).join('\n');
+      ctx.askPwChange({ profile, text, kind: 'kbd' }).then((ans) => {
+        if (!ans || !ans.next) { done({ error: new Error('인증 실패: 서버가 비밀번호 변경을 요구했지만 취소했습니다.') }); return finish(prompts.map(() => '')); }
+        changeAns = ans;
+        answer(ans);
+      }, () => finish(prompts.map(() => '')));
+    };
+
+    // password 방식에서 서버가 SSH_MSG_USERAUTH_PASSWD_CHANGEREQ 로 변경을 요구하는 경우
+    conn.on('change password', (prompt, change) => {
+      if (!ctx.askPwChange || !current) { done({ error: new Error('인증 실패: 서버가 비밀번호 변경을 요구합니다. (' + (prompt || '') + ')') }); return; }
+      clearTimeout(conn._readyTimeout);
+      ctx.askPwChange({ profile, text: prompt || 'Password change requested', kind: 'passwd-req' }).then((ans) => {
+        if (!ans || !ans.next) { done({ error: new Error('인증 실패: 서버가 비밀번호 변경을 요구했지만 취소했습니다.') }); return; }
+        changeAns = ans;
+        conn.config.username = profile.username || '';
+        conn.config.password = ans.current || current.password; // ssh2 가 이 값을 예전 비밀번호로 보낸다
+        change(ans.next);
+      }, () => done({ error: new Error('인증 실패') }));
+    });
 
     const cfg = {
       host: profile.host,
@@ -111,8 +157,7 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
         if (lastType === 'password' && current && known && !methodsLeft.includes('password') &&
             methodsLeft.includes('keyboard-interactive')) {
           lastType = 'keyboard-interactive';
-          const pw = current.password;
-          return cb({ type: 'keyboard-interactive', username: user, prompt: (n, i, l, prompts, finish) => finish(prompts.map(() => pw)) });
+          return cb({ type: 'keyboard-interactive', username: user, prompt: kbd(current.password) });
         }
         if (idx >= cands.length) return cb(false);
         current = cands[idx++];
@@ -120,13 +165,13 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
         if (allows('password')) { lastType = 'password'; return cb({ type: 'password', username: user, password: pw }); }
         if (allows('keyboard-interactive')) {
           lastType = 'keyboard-interactive';
-          return cb({ type: 'keyboard-interactive', username: user, prompt: (n, i, l, prompts, finish) => finish(prompts.map(() => pw)) });
+          return cb({ type: 'keyboard-interactive', username: user, prompt: kbd(pw) });
         }
         return cb(false);
       },
     };
 
-    conn.on('ready', () => done({ conn, candidate: current }));
+    conn.on('ready', () => done({ conn, candidate: current, changed: changeAns }));
     conn.on('error', (err) => done({ error: humanizeSshError(err) }));
     conn.on('close', () => done({ error: new Error('연결이 닫혔습니다.') }));
     try { conn.connect(cfg); } catch (e) { done({ error: e }); }
@@ -165,6 +210,7 @@ class TerminalSession {
     this.conn = null;
     this.stream = null;
     this.closed = false;
+    this.pwText = '';
   }
 
   /** cwd: 재연결 때 돌아갈 폴더 (끊기기 전 위치) */
@@ -189,6 +235,7 @@ class TerminalSession {
         resolve();
       });
     });
+    this.openedAt = Date.now();
     // 앞에 공백: HISTCONTROL=ignorespace 인 셸에서는 기록에 남지 않는다
     if (cwd && cwd !== '~') this.write(' cd ' + shellPath(cwd) + '\r');
     if (this.profile.startupCmd) {
@@ -216,7 +263,40 @@ class TerminalSession {
       this.recent = ((this.recent || '') + s).slice(-2000);
       this.lastDataAt = Date.now();
       if (this.automation) this.automation.feed(s);
+      else this.watchPw(s);
     }
+  }
+
+  /**
+   * 비밀번호 관련 출력 감시:
+   *  - 로그인 직후 "비밀번호가 만료되었습니다" → 화면에 변경 창을 띄우게 알림 (한 번만)
+   *  - "N일 후 만료" 예고 → 툴바에 표시
+   *  - 사용자가 직접 passwd 로 바꾼 뒤 성공 메시지 → 새 비밀번호를 목록에 넣을지 물어봄
+   */
+  watchPw(s) {
+    this.pwText = (this.pwText + s).slice(-3000);
+    const early = Date.now() - (this.openedAt || 0) < 30000;
+    const plain = pwc.strip(this.pwText);
+    if (early && !this.pwExpiredSent && pwc.P.expired.test(plain)) {
+      this.pwExpiredSent = true;
+      this.send('term:pwExpired', this.id, { text: plain.split(/\r\n|\r|\n/).filter((x) => x.trim()).slice(-6).join('\n') });
+    }
+    if (early && !this.pwWarnSent && !this.pwExpiredSent) {
+      const d = pwc.warnDays(plain);
+      if (d != null) { this.pwWarnSent = true; this.send('term:pwWarn', this.id, d); }
+    }
+    if (pwc.P.manualOk.test(plain)) {
+      this.pwText = '';
+      this.send('term:pwChanged', this.id);
+    }
+  }
+
+  /** 이 셸에 떠 있는 passwd 대화(로그인 직후 강제 변경)에 자동 응답 */
+  async changePassword({ current, next, onStatus }) {
+    const ch = new pwc.PwChanger({ current, next, onStatus, write: (x) => this.write(x) });
+    this.pwText = '';
+    await this.runAutomation(ch);
+    return ch.result;
   }
 
   /** 자동화 스크립트 실행 (Automation 인스턴스) */
@@ -225,7 +305,8 @@ class TerminalSession {
     auto.tail = this.recent || '';
     auto.lastData = this.lastDataAt || 0;
     this.automation = auto;
-    try { await auto.run(); } finally { this.automation = null; }
+    try { auto.result = await auto.run(); } finally { this.automation = null; }
+    return auto.result;
   }
 
   stopAutomation() { if (this.automation) this.automation.stop(); }

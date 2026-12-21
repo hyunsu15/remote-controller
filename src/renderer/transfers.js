@@ -71,7 +71,7 @@ const Transfers = {
     const statusText = j.undone ? '되돌림' : {
       queued: '대기', running: local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '오류', cancelled: '취소됨', skipped: '건너뜀',
     }[j.status];
-    const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
+    const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], relay: ['⇄', '서버 간 전송 (내 PC 를 거치지 않음)'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
     const s = this.speed.get(j.id);
     const bps = s ? s.bps : 0;
     const eta = j.status === 'running' && bps > 0 && j.totalBytes ? fmtDuration((j.totalBytes - j.doneBytes) / bps) : '';
@@ -109,7 +109,7 @@ const Transfers = {
       try { await api.call('xfer:retry', j.id, null); this.rows.get(j.id)?.remove(); this.rows.delete(j.id); this.jobs.delete(j.id); this.summary(); } catch (e) { toast('다시 시도 실패: ' + e.message, 'error'); }
       return;
     }
-    const tab = App.tabs.flatMap((t) => [t, t.files]).find((t) => t && t.kind === 'files' && t.uid === j.tabUid);
+    const tab = FilesTabs.get(j.tabUid);
     if (!tab) return toast('이 전송을 시작한 파일 탭이 닫혀 있어 다시 시도할 수 없습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).', 'error', 6000);
     if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 재연결 후 다시 시도하세요.', 'error');
     try {

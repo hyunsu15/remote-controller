@@ -5,6 +5,8 @@
  * - 폴더는 하나의 작업으로 묶어서 재귀 전송 (전체 바이트/파일 수 진행률)
  * - 같은 이름이 있을 때: ask(물어보기) / overwrite / skip / newer(다르거나 새로운 경우만)
  * - direction 'copy' / 'move': 내 PC 안에서 복사·이동 (되돌리기 기록을 남김)
+ * - direction 'relay': 서버 간 전송. 보내는 서버(srcFs)에서 읽는 스트림을 받는 서버(fsys)에 바로 쓴다
+ *   (내 PC 디스크를 거치지 않음, 내용은 바이트 그대로). 대기열은 받는 쪽 세션 것을 쓴다.
  */
 const fs = require('fs');
 const path = require('path');
@@ -12,6 +14,7 @@ const posix = path.posix;
 const os = require('os');
 const { safeLocalName, isNetworkFresh } = require('./localfs');
 const conv = require('./convert');
+const { Transform, pipeline } = require('stream');
 
 let seq = 0;
 
@@ -29,7 +32,7 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, cancelled, sticky, lastEmit, item, undo, ...rest } = job;
+    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, ...rest } = job;
     rest.canUndo = !!(undo && (undo.created.length || undo.moved.length)) && !job.undone;
     return rest;
   }
@@ -74,6 +77,7 @@ class TransferManager {
         converted: 0, resumed: 0,
         tabUid: opts.tabUid || null,
         local: !!opts.local,
+        srcFs: opts.srcFs || null, srcSessId: opts.srcSessId || null, srcLabel: opts.srcLabel || '',
         item: it,
         fsys, cancelled: false, sticky: opts.resume ? 'resume' : null,
       };
@@ -120,25 +124,32 @@ class TransferManager {
       job.cancelled = true;
       // 대기 중인 "덮어쓰기?" 질문이 있으면 취소
       for (const [k, a] of this.asks) if (a.jobId === id) { a.resolve({ action: 'cancel' }); this.asks.delete(k); }
+      if (job.relayAbort) job.relayAbort();
       job.fsys.abortTransfers();
     }
   }
 
   /** 실패/취소된 작업 다시 하기: 받다 만 파일은 이어받고, 다 받은 파일은 건너뜀 */
-  retry(id, fsys, sessId) {
+  retry(id, fsys, sessId, getFs) {
     const job = this.jobs.get(id);
     if (!job) throw new Error('작업이 없습니다.');
     if (['queued', 'running'].includes(job.status)) throw new Error('아직 진행 중인 작업입니다.');
     this.jobs.delete(id);
     if (job.local) return this.enqueueLocal({ tabUid: job.tabUid, label: job.label, move: job.direction === 'move', items: [job.item], destDir: job.destDir });
+    let srcFs = null;
+    if (job.direction === 'relay') {
+      try { srcFs = getFs(job.srcSessId); } catch (_) { this.jobs.set(id, job); throw new Error('보내는 서버의 파일 탭이 닫혀 다시 할 수 없습니다. 그 서버 탭을 다시 열고 보내세요.'); }
+    }
     return this.enqueue(fsys, {
       sessId, label: job.label, direction: job.direction, items: [job.item], destDir: job.destDir,
       convert: job.convert, tabUid: job.tabUid, resume: true,
+      srcFs, srcSessId: job.srcSessId, srcLabel: job.srcLabel,
     });
   }
 
   cancelSession(sessId) {
-    for (const j of this.jobs.values()) if (j.sessId === sessId && (j.status === 'queued' || j.status === 'running')) this.cancel(j.id);
+    // 보내는 쪽 탭이 닫혀도 그 서버에서 읽던 서버 간 전송은 멈춘다
+    for (const j of this.jobs.values()) if ((j.sessId === sessId || j.srcSessId === sessId) && (j.status === 'queued' || j.status === 'running')) this.cancel(j.id);
   }
 
   clearFinished() {
@@ -190,7 +201,95 @@ class TransferManager {
     this.emit(job, true);
     if (job.local) await this.runLocal(job);
     else if (job.direction === 'down') await this.runDownload(job);
+    else if (job.direction === 'relay') await this.runRelay(job);
     else await this.runUpload(job);
+  }
+
+  /* -------- 서버 → 서버 (내 PC 를 거치지 않고 스트림으로) -------- */
+  async runRelay(job) {
+    const src = job.srcFs;
+    const dst = job.fsys;
+    if (!src) throw new Error('보내는 서버 연결이 없습니다.');
+    const plan = [];
+    const dirs = [];
+    const rootDst = posix.join(job.destDir, job.name);
+    if (job.isDir) {
+      job.current = '목록 수집 중…';
+      this.emit(job, true);
+      const walk = async (sdir, ddir) => {
+        if (job.cancelled) throw new Error('cancelled');
+        dirs.push(ddir);
+        for (const k of await src.xlist(sdir)) {
+          const dp = posix.join(ddir, k.name);
+          if (k.isDir) { if (!k.isLink) await walk(k.path, dp); continue; } // 링크된 폴더는 순환 위험 → 건너뜀
+          plan.push({ src: k.path, dst: dp, size: k.size || 0, mtime: k.mtime || 0 });
+          job.totalBytes += k.size || 0;
+          job.files++;
+        }
+        this.emit(job);
+      };
+      await walk(job.src, rootDst);
+      for (const d of dirs) {
+        if (job.cancelled) throw new Error('cancelled');
+        job.current = '폴더 생성: ' + d;
+        this.emit(job);
+        await dst.xmkdir(d);
+      }
+    } else {
+      plan.push({ src: job.src, dst: rootDst, size: job.item.size || 0, mtime: job.item.mtime || 0 });
+      job.totalBytes = job.item.size || 0;
+    }
+
+    const listings = new Map();
+    const existingOf = async (rp) => {
+      const dir = posix.dirname(rp);
+      if (!listings.has(dir)) {
+        const m = new Map();
+        try { for (const e of await dst.xlist(dir)) m.set(e.name, e); } catch (_) {}
+        listings.set(dir, m);
+      }
+      return listings.get(dir).get(posix.basename(rp));
+    };
+
+    for (const item of plan) {
+      if (job.cancelled) throw new Error('cancelled');
+      let dstPath = item.dst;
+      let offset = 0;
+      const ex = await existingOf(dstPath);
+      if (ex) {
+        if (ex.isDir) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dstPath);
+        const r = await this.resolveConflict(job, item, dstPath, { size: ex.size, mtime: ex.mtime });
+        if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
+        if (r === 'resume' && ex.size < item.size) offset = ex.size;
+        if (r === 'rename') {
+          const names = listings.get(posix.dirname(dstPath));
+          dstPath = uniqueName(dstPath, (n) => names.has(n), posix);
+        }
+      }
+      job.current = item.src + ' → ' + dstPath + (offset ? `  (이어 보내기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
+      const base = job.doneBytes;
+      this.emit(job, true);
+      const rs = await src.readStream(item.src, offset);
+      let n = offset;
+      const counter = new Transform({
+        transform: (chunk, _e, cb) => { n += chunk.length; job.doneBytes = base + Math.min(n, item.size); this.emit(job); cb(null, chunk); },
+      });
+      job.relayAbort = () => { try { rs.destroy(new Error('cancelled')); } catch (_) {} };
+      pipeline(rs, counter, () => {});
+      try {
+        await dst.writeFrom(counter, dstPath, item.mtime, offset);
+      } catch (e) {
+        if (job.cancelled) throw new Error('cancelled');
+        throw new Error(`${item.src}: ${e.message}`);
+      } finally {
+        job.relayAbort = null;
+        try { rs.destroy(); } catch (_) {}
+      }
+      if (offset) job.resumed++;
+      job.doneBytes = base + item.size;
+      job.filesDone++;
+      this.emit(job);
+    }
   }
 
   /* -------- 내 PC 안에서 복사 / 이동 -------- */

@@ -21,12 +21,14 @@ function pendTerm(id, ev) {
 
 class TerminalTab {
   /**
-   * opts.embedded: 파일 탭 아래 패널로 붙는 터미널 (탭 목록에 안 나옴)
-   * opts.tools: 패널 툴바에 넣을 추가 버튼들, opts.onOpen: 연결될 때마다 호출, opts.onState: 상태 변경 알림
+   * opts.embedded: 파일 탭에 붙는 터미널 패널 (탭 목록에 안 나옴)
+   * opts.link: 파일과 묶어 주는 Dock, opts.tailTools: 패널 툴바 끝 버튼들
+   * opts.onOpen: 연결될 때마다 호출, opts.onState: 상태 변경 알림
    */
   constructor(profile, opts = {}) {
     this.opts = opts;
     this.embedded = !!opts.embedded;
+    this.link = opts.link || null;
     this.kind = 'term';
     this.profile = profile;
     this.title = profile.name || profile.host;
@@ -50,16 +52,20 @@ class TerminalTab {
       else if (st.hidden) this.setStatus('closed', '연결 끊김 · 탭을 열면 다시 연결');
       else if (st.cancelled) { this.setStatus('closed', '연결 끊김'); this.term.write('\x1b[90m[자동 재연결을 취소했습니다. Enter 를 누르면 다시 연결합니다.]\x1b[0m\r\n'); }
     });
+    // 파일과 묶인 경우 📂 현재 폴더로 · 🔗 따라가기 (Dock 이 채움)
+    this.linkBox = el('span.inline.link-tools.hidden');
+    if (!E) this.link = this.dock = new Dock(this, 'files');
     this.el = el(E ? 'div.term-panel' : 'div.tabview.term-view',
       el('div.toolbar' + (E ? '.compact' : ''),
         E ? el('span.panel-title', { title: '끌어서 파일과 위/아래 자리 바꾸기' }, '⠿ ⌨ 터미널') : null,
         this.status,
         this.reBtn, this.retry.cancelBtn,
         this.scriptChip, this.scriptStop,
+        this.pwChip = el('button.btn.small.pw-chip.hidden', { onclick: () => PwChange.open(this, { reason: 'warn' }) }),
         el('span.spacer'),
-        ...(E && this.opts.tools ? this.opts.tools : []),
+        this.linkBox,
         el('button.btn.small', { title: '자동화 스크립트 실행 (비밀번호 자동 입력 등)', onclick: (e) => this.scriptMenu(e) }, '▶ 스크립트'),
-        E ? null : (this.filesBtn = el('button.btn.small', { title: 'IDE 처럼 아래에 같은 서버의 파일 관리자를 붙이거나 숨깁니다 (Ctrl+`)\n숨겨도 연결은 유지됩니다.', onclick: () => this.toggleFiles() }, '🗂 파일')),
+        E ? null : (this.filesBtn = el('button.btn.small', { title: `IDE 처럼 같은 서버의 파일 관리자를 붙이거나 숨깁니다 (${Keys.label('app.togglePanel')})\n숨겨도 연결은 유지됩니다.`, onclick: () => this.toggleFiles() }, '🗂 파일')),
         E ? null : el('button.btn.small', { title: '같은 서버로 새 터미널', onclick: () => App.openTerminal(this.profile) }, '＋ 복제'),
         E ? null : el('button.btn.small', { title: '같은 서버 터미널을 오른쪽에 나란히 (Ctrl+Shift+\\)', onclick: () => App.splitNew(this) }, '⫿ 분할'),
         E ? null : (this.bcBtn = el('button.btn.small', { title: '여러 터미널에 같은 입력 보내기', onclick: (e) => { const r = e.target.getBoundingClientRect(); App.broadcastMenu(this, r.left, r.bottom + 2); } }, '📡 동시 입력')),
@@ -70,23 +76,9 @@ class TerminalTab {
         el('button.btn.small.tb-mini', { title: `글자 크게 (${Keys.label('term.zoomIn')})`, onclick: () => this.zoom(1) }, 'A+'),
         ...(E && this.opts.tailTools ? this.opts.tailTools : [])),
       this.box = el('div.term-box'),
-      // 아래에 붙는 파일 관리자 패널 (파일 탭의 아래 터미널과 같은 방식)
-      ...(E ? [] : [this.filesSplit = el('div.splitter-h.term-split.hidden'), this.filesWrap = el('div.term-files.hidden')]));
-    if (!E) {
-      this.filesWrap.style.height = (parseInt(localStorage.getItem('termFilesH'), 10) || 320) + 'px';
-      this.filesPos = localStorage.getItem('termFilesPos') === 'top' ? 'top' : 'bottom';
-      // 툴바를 끌어 위/아래에 놓으면 터미널 ↔ 파일 자리 바꾸기
-      makeDockDrag(this.el.firstChild, this.el, (z) => this.setFilesPos(z === 'top' ? 'bottom' : 'top'), () => this.filesShown);
-      makeSplitter(this.filesSplit, {
-        cursor: 'row-resize',
-        onMove: (_dx, _dy, ev) => {
-          const r = this.el.getBoundingClientRect();
-          const h = Math.max(160, Math.min(r.height - 120, this.filesPos === 'top' ? ev.clientY - r.top : r.bottom - ev.clientY));
-          this.filesWrap.style.height = h + 'px';
-          localStorage.setItem('termFilesH', String(Math.round(h)));
-        },
-      });
-    }
+      // 같은 서버 파일 관리자 패널 (파일 탭의 터미널 패널과 같은 Dock)
+      ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
+    if (this.dock) { this.dock.btn = this.filesBtn; this.dock.attach(); }
 
     this.term = new Terminal({
       fontFamily: Settings.get('termFont'),
@@ -124,69 +116,18 @@ class TerminalTab {
     this.ro.observe(this.box);
   }
 
-  /* ---------- 아래 파일 패널 ---------- */
-  get filesShown() { return !!this.filesWrap && !this.filesWrap.classList.contains('hidden'); }
+  /* ---------- 붙는 파일 패널 (Dock) ---------- */
+  get files() { return this.dock ? this.dock.panel : null; }
+  get filesShown() { return !!this.dock && this.dock.shown; }
+  toggleFiles(force) { if (this.dock) this.dock.toggle(force); }
+  closeFiles() { return this.dock ? this.dock.close() : undefined; }
+  focusMain() { setTimeout(() => this.term.focus(), 0); }
 
-  applyFilesPos() {
-    this.el.classList.toggle('dock-top', this.filesPos === 'top');
-    this.el.classList.toggle('has-dock', this.filesShown);
-  }
-
-  setFilesPos(pos) {
-    if (pos !== 'top' && pos !== 'bottom') return;
-    this.filesPos = pos;
-    localStorage.setItem('termFilesPos', pos);
-    this.applyFilesPos();
-    setTimeout(() => this.doFit(), 0);
-  }
-
-  toggleFiles(force) {
-    if (this.embedded) return;
-    const show = force == null ? !this.filesShown : !!force;
-    this.filesWrap.classList.toggle('hidden', !show);
-    this.filesSplit.classList.toggle('hidden', !show);
-    this.filesBtn.classList.toggle('on', show);
-    this.applyFilesPos();
-    if (show) {
-      if (!this.files) {
-        this.files = new FilesTab(this.profile, {
-          embedded: true, host: this,
-          tailTools: [
-            el('button.btn.small', { title: '같은 서버 파일 관리자를 새 탭으로 열기', onclick: () => App.openFiles(this.profile, { remoteDir: this.files && this.files.remote.cwd }) }, '↗ 새 탭'),
-            el('button.btn.small', { title: '터미널과 파일 위/아래 자리 바꾸기 (툴바를 끌어서도 바꿀 수 있습니다)', onclick: () => this.setFilesPos(this.filesPos === 'top' ? 'bottom' : 'top') }, '⇅'),
-            el('button.btn.small', { title: '숨기기 (연결 유지, Ctrl+`)', onclick: () => this.toggleFiles(false) }, '▾'),
-            el('button.btn.small', { title: '파일 연결 종료', onclick: () => this.closeFiles() }, '✕'),
-          ],
-        });
-        const orig = this.files.setStatus.bind(this.files);
-        this.files.setStatus = (st, text) => { orig(st, text); this.filesBtn.classList.toggle('connected', st === 'open'); };
-        this.filesWrap.append(this.files.el);
-        makeDockDrag(this.files.el.firstChild, this.el, (z) => this.setFilesPos(z));
-      }
-      this.files.onShow();
-    } else {
-      setTimeout(() => this.term.focus(), 0);
-    }
-    setTimeout(() => this.doFit(), 0);
-  }
-
-  async closeFiles() {
-    if (!this.files) return;
-    const f = this.files;
-    this.files = null;
-    this.toggleFiles(false);
-    await f.onClose();
-    f.el.remove();
-    this.filesBtn.classList.remove('connected');
-  }
-
-  /** 파일 패널에서 요청한 cd. quiet: 터미널로 포커스 옮기지 않음 */
-  cdTo(dir, quiet) {
-    if (!dir) return;
-    if (this.state !== 'open') return quiet ? undefined : toast('터미널이 연결되어 있지 않습니다.', 'error');
-    const q = "'" + dir.replace(/'/g, "'\\''") + "'";
-    this.sendText(`cd ${q}\r`);
-    if (!quiet) this.term.focus();
+  /** 프롬프트·창 제목에서 읽은 현재 폴더 */
+  setCwd(d) {
+    if (!d || d === this.cwd) return;
+    this.cwd = d;
+    if (this.link) this.link.onTermCwd(d);
   }
 
   onKey(e) {
@@ -227,6 +168,8 @@ class TerminalTab {
         }
       } },
       { label: '재연결', action: () => this.reconnect() },
+      '-',
+      { label: '🔑 이 서버 비밀번호 변경…', disabled: this.state !== 'open', action: () => PwChange.open(this, { reason: 'manual' }) },
     ]);
   }
 
@@ -318,13 +261,13 @@ class TerminalTab {
     this.mount();
     setTimeout(() => { this.doFit(); this.term.focus(); }, 0);
     this.retry.onShow();
-    if (this.files && this.filesShown) this.files.retry.onShow();
+    if (this.dock) this.dock.onHostShow();
   }
 
   /* ---------- 현재 폴더 추적 (재연결 때 그 폴더로 돌아가기) ---------- */
   watchCwd() {
     this.cwd = null;
-    const take = (d) => { if (d && (d[0] === '/' || d[0] === '~') && this.state === 'open') this.cwd = d.replace(/\s+$/, ''); };
+    const take = (d) => { if (d && (d[0] === '/' || d[0] === '~') && this.state === 'open') this.setCwd(d.replace(/\s+$/, '')); };
     // 1) OSC 7 (file://host/path) — 일부 배포판 셸이 보내 준다
     try {
       this.term.parser.registerOscHandler(7, (data) => {
@@ -349,7 +292,7 @@ class TerminalTab {
     if (!line || line.length > 400) return;
     const m = /(?:^|\s)[\w.-]+@[\w.-]+:\s?((?:~|\/)[^\r\n]*?)\s?[$#%>]\s?$/.exec(line)
       || /\[[\w.-]+@[\w.-]+\s+((?:~|\/)[^\]]*)\]\s?[$#]\s?$/.exec(line);
-    if (m && this.state === 'open') this.cwd = m[1];
+    if (m && this.state === 'open') this.setCwd(m[1]);
   }
 
   /** 다시 연결된 지점 표시 (위는 이전 셸 로그) */
@@ -468,7 +411,7 @@ class TerminalTab {
     }
     this.retry.stop();
     this.ro.disconnect();
-    if (this.files) { const f = this.files; this.files = null; await f.onClose().catch(() => {}); }
+    if (this.dock) await this.dock.dispose();
     if (this.termId) { TermRegistry.delete(this.termId); await api.call('term:close', this.termId).catch(() => {}); }
     this.term.dispose();
     return true;
@@ -486,4 +429,15 @@ class TerminalTab {
 api.on('term:data', (id, s) => { const t = TermRegistry.get(id); if (t) t.onData(s); else pendTerm(id, ['data', s]); });
 api.on('script:status', (id, st) => { const t = TermRegistry.get(id); if (t) t.onScriptStatus(st); });
 api.on('term:autoEncoding', (id, e) => { const t = TermRegistry.get(id); if (t) t.onAutoEncoding(e); else pendTerm(id, ['enc', e]); });
+// 비밀번호: 로그인하자마자 만료 → 변경 창, N일 후 만료 → 툴바 표시, 직접 passwd 성공 → 새 비밀번호 저장 제안
+api.on('term:pwExpired', (id, info) => { const t = TermRegistry.get(id); if (t) PwChange.open(t, { reason: 'expired', text: info.text }); });
+api.on('term:pwWarn', (id, days) => {
+  const t = TermRegistry.get(id);
+  if (!t) return;
+  t.pwWarnDays = days;
+  t.pwChip.textContent = `🔑 ${days}일 후 만료`;
+  t.pwChip.title = '비밀번호가 곧 만료됩니다. 눌러서 지금 바꾸기 (새 비밀번호는 목록에 저장)';
+  t.pwChip.classList.remove('hidden');
+});
+api.on('term:pwChanged', (id) => { const t = TermRegistry.get(id); if (t && !PwChange.busy) PwChange.afterManual(t); });
 api.on('term:exit', (id, msg, reason) => { const t = TermRegistry.get(id); if (t) t.onExit(msg, reason); else pendTerm(id, ['exit', msg, reason]); });

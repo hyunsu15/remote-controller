@@ -456,6 +456,31 @@ class SftpFS extends BaseFS {
     }
   }
 
+  /* ---- 서버 간 전송(relay): 한 서버에서 읽는 스트림을 다른 서버에 바로 쓴다 ---- */
+  /** offset 부터 읽는 스트림 */
+  async readStream(remote, offset = 0) {
+    const s = await this._xchan();
+    const rs = s.createReadStream(this.toRaw(remote), offset > 0 ? { start: offset } : {});
+    return rs;
+  }
+
+  /** readable 을 원격 파일에 씀. offset > 0 이면 그 위치부터 이어 씀 */
+  async writeFrom(readable, remote, mtime, offset = 0) {
+    const s = await this._xchan();
+    const raw = this.toRaw(remote);
+    await this.cancellable(new Promise((resolve, reject) => {
+      const ws = s.createWriteStream(raw, offset > 0 ? { flags: 'r+', start: offset } : {});
+      readable.on('error', (e) => { ws.destroy(); reject(e); });
+      ws.on('error', (e) => { readable.destroy(); reject(sftpErr(e)); });
+      ws.on('close', resolve);
+      readable.pipe(ws);
+    }));
+    this.remember(remote, raw);
+    if (mtime) {
+      try { await sftpCall(s, 'utimes', raw, Math.floor(Date.now() / 1000), Math.floor(mtime / 1000)); } catch (_) {}
+    }
+  }
+
   abortTransfers() {
     this.abortAll();
     if (this.xsftp) { try { this.xsftp.end(); } catch (_) {} this.xsftp = null; }
@@ -690,6 +715,28 @@ class FtpFS extends BaseFS {
         else await c.uploadFrom(local, this.toRaw(remote));
       } catch (e) { throw humanizeFtpError(e); }
       finally { c.trackProgress(); }
+    });
+  }
+
+  /* ---- 서버 간 전송(relay) ---- */
+  async readStream(remote, offset = 0) {
+    const { PassThrough } = require('stream');
+    const pass = new PassThrough({ highWaterMark: 1024 * 1024 });
+    // basic-ftp 는 받기가 끝나면 대상 스트림을 스스로 닫는다
+    this.xrun((c) => c.downloadTo(pass, this.toRaw(remote), offset > 0 ? offset : 0))
+      .catch((e) => pass.destroy(e && e.message === 'cancelled' ? e : humanizeFtpError(e)));
+    return pass;
+  }
+
+  writeFrom(readable, remote, _mtime, offset = 0) {
+    return this.xrun(async (c) => {
+      let srcErr = null;
+      readable.on('error', (e) => { srcErr = e; });
+      try {
+        if (offset > 0) await c.appendFrom(readable, this.toRaw(remote));
+        else await c.uploadFrom(readable, this.toRaw(remote));
+      } catch (e) { throw srcErr || humanizeFtpError(e); }
+      if (srcErr) throw srcErr;
     });
   }
 

@@ -2,6 +2,7 @@
 /* 파일 관리자 탭: 왼쪽 로컬 / 오른쪽 원격 (SFTP/FTP), 드래그앤드롭 전송 */
 
 const FilesRegistry = new Map(); // fsId → FilesTab
+const FilesTabs = new Map(); // uid → FilesTab (탭·터미널에 붙은 패널 모두, 서버 간 전송에서 보내는 쪽 찾기)
 const DND_TYPE = 'application/x-remotemanager';
 let tabUidSeq = 0;
 
@@ -104,7 +105,7 @@ class Pane {
   }
 
   /** 성공하면 true, 실패하면 false */
-  async go(p, { keepSel = false, noHistory = false, netRetry = false } = {}) {
+  async go(p, { keepSel = false, noHistory = false, netRetry = false, quiet = false } = {}) {
     if (!p) return;
     if (!this.isRemote && (p === '내 PC')) p = '::drives';
     if (this.isRemote && !this.tab.fsId) return;
@@ -139,7 +140,7 @@ class Pane {
       this.setBusy(null);
       // 공유 폴더가 로그인을 요구하면 로그인 창 (한 번만: 로그인 직후 또 실패하면 오류만)
       if (!this.isRemote && !netRetry && NetShare.onGoError(this, p, e)) return false;
-      toast(`${this.isRemote ? '원격' : '로컬'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
+      if (!quiet) toast(`${this.isRemote ? '원격' : '로컬'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
       if (document.activeElement !== this.pathInput) this.pathInput.value = this.displayPath(); // 입력 중이면 친 값을 남겨 고칠 수 있게
       return false;
     } finally {
@@ -438,9 +439,11 @@ class Pane {
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.tab.editRemote(one) },
       one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
+      one && !one.isDir && this.tab.isSSH && { label: '📜 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       s.length && { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       s.length && { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
+      s.length && { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
       '-',
       { label: '🔍 빠른 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
       this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
@@ -453,7 +456,7 @@ class Pane {
       s.length && { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
-      this.tab.isSSH && { label: this.tab.embedded ? '위 터미널에서 이 폴더로 이동' : '아래 터미널에서 이 폴더로 이동', action: () => this.tab.termCd(this.cwd) },
+      this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(one && one.isDir ? one.path : this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ] : [
@@ -667,7 +670,7 @@ class Pane {
       const raw = ev.dataTransfer.getData(DND_TYPE);
       if (raw) {
         const d = JSON.parse(raw);
-        if (d.tabUid !== this.tab.uid) return toast('다른 탭 사이의 직접 전송은 지원하지 않습니다. 로컬을 거쳐 전송하세요.', 'error', 5000);
+        if (d.tabUid !== this.tab.uid) return this.tab.dropFromOtherTab(d, this, destDir);
         if (d.side === this.side) return this.moveInto(d.items, destDir);
         return this.tab.transfer(this.isRemote ? 'up' : 'down', d.items, destDir);
       }
@@ -697,15 +700,17 @@ class Pane {
 
 class FilesTab {
   /**
-   * opts.embedded: 터미널 탭 아래에 붙는 파일 패널 (탭 목록에 안 나옴)
-   * opts.host: 패널을 품은 TerminalTab, opts.tailTools: 패널 툴바 끝 버튼들
+   * opts.embedded: 터미널 탭에 붙는 파일 패널 (탭 목록에 안 나옴)
+   * opts.link: 터미널과 묶어 주는 Dock, opts.tailTools: 패널 툴바 끝 버튼들, opts.onState: 상태 변경 알림
    */
-  constructor(profile, { remoteDir, localDir, embedded, host, tailTools } = {}) {
+  constructor(profile, { remoteDir, localDir, embedded, link, tailTools, onState } = {}) {
     this.kind = 'files';
     this.embedded = !!embedded;
-    this.host = host || null;
+    this.link = link || null;
+    this.onStateCb = onState || null;
     this.tailTools = tailTools || [];
     this.uid = 'ft' + (++tabUidSeq);
+    FilesTabs.set(this.uid, this);
     this.profile = profile;
     this.title = '🗂 ' + (profile.name || profile.host);
     this.color = profile.color;
@@ -737,29 +742,9 @@ class FilesTab {
         localStorage.setItem(this.vertical ? 'filesSplitV' : 'filesSplit', String(v));
       },
     });
-    // IDE 처럼 아래에 붙는 터미널 패널 (SSH 만)
-    this.termSplit = el('div.splitter-h.term-split.hidden');
-    this.termWrap = el('div.files-term.hidden');
-    this.termWrap.style.height = (parseInt(localStorage.getItem('filesTermH'), 10) || 240) + 'px';
-    this.termPos = localStorage.getItem('filesTermPos') === 'top' ? 'top' : 'bottom';
-    makeSplitter(this.termSplit, {
-      cursor: 'row-resize',
-      onMove: (_dx, _dy, ev) => {
-        const r = this.el.getBoundingClientRect();
-        const h = Math.max(90, Math.min(r.height - 160, this.termPos === 'top' ? ev.clientY - r.top : r.bottom - ev.clientY));
-        this.termWrap.style.height = h + 'px';
-        localStorage.setItem('filesTermH', String(Math.round(h)));
-      },
-    });
-    this.termFollow = localStorage.getItem('filesTermFollow') === '1';
     const E = this.embedded;
-    if (E) {
-      this.followBtn = el('button.btn.small', {
-        title: '원격 패널에서 폴더를 옮기면 위 터미널도 cd 로 따라갑니다.\n(vi 같은 프로그램이 실행 중이면 그 안에 입력되니 주의)',
-        onclick: () => { this.termFollow = !this.termFollow; localStorage.setItem('filesTermFollow', this.termFollow ? '1' : '0'); this.drawFollow(); if (this.termFollow) this.termCd(this.remote.cwd, true); },
-      });
-      this.drawFollow();
-    }
+    // 같은 서버 터미널 패널 (SSH 만, 터미널 탭에 붙는 파일 패널과 같은 Dock)
+    if (this.isSSH && !E) this.link = this.dock = new Dock(this, 'term');
     this.reBtn = reconnectBtn(() => this.reconnect(), E);
     this.retry = new AutoReconnect(this, (st) => {
       if (st.left) this.setStatus('closed', `연결 끊김 · ${st.left}초 후 다시 연결`);
@@ -776,17 +761,11 @@ class FilesTab {
         el('button.btn.small', { title: '파일 내용에서 찾기 (Ctrl+Shift+F)\n원격은 SSH 로 서버에서 grep 을 실행합니다', onclick: () => ContentSearch.open(this.activePane) }, '🔎 내용 검색'),
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e) }),
         this.layoutBtn = el('button.btn.small', { onclick: () => Settings.set('filesLayout', this.vertical ? 'h' : 'v') }),
-        E ? el('button.btn.small', { title: '위 터미널을 원격 패널의 현재 폴더로 cd', onclick: () => this.termCd(this.remote.cwd) }, '⌨ 이 폴더로 cd') : null,
-        E ? this.followBtn : null,
-        this.isSSH && !E ? (this.termBtn = el('button.btn.small', { title: 'IDE 처럼 아래에 같은 서버의 터미널을 붙이거나 숨깁니다 (Ctrl+`)\n숨겨도 연결은 유지됩니다.', onclick: () => this.toggleTerm() }, '⌨ 터미널')) : null,
+        this.dock ? (this.termBtn = el('button.btn.small', { title: `IDE 처럼 같은 서버의 터미널을 붙이거나 숨깁니다 (${Keys.label('app.togglePanel')})\n숨겨도 연결은 유지됩니다.`, onclick: () => this.toggleTerm() }, '⌨ 터미널')) : null,
         ...(E ? this.tailTools : [])),
-      this.body, this.termSplit, this.termWrap);
+      this.body, ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
     this.applyLayout();
-    if (!E) {
-      this.applyTermPos();
-      // 툴바를 끌어 위/아래에 놓으면 파일 ↔ 터미널 자리 바꾸기
-      makeDockDrag(this.el.firstChild, this.el, (z) => this.setTermPos(z === 'top' ? 'bottom' : 'top'), () => this.termShown);
-    }
+    if (this.dock) { this.dock.btn = this.termBtn; this.dock.attach(); }
   }
 
   /** 로컬/원격 좌우 ↔ 위아래 (환경 설정 filesLayout) */
@@ -799,100 +778,21 @@ class FilesTab {
     this.layoutBtn.title = `로컬/원격 배치: 지금 ${this.vertical ? '위/아래' : '좌/우'} — 누르면 ${this.vertical ? '좌/우' : '위/아래'}로 (모든 파일 창에 적용, 환경 설정에서도 변경)`;
   }
 
-  /* ---------- 터미널 패널 위치 (위/아래) ---------- */
-  applyTermPos() {
-    this.el.classList.toggle('dock-top', this.termPos === 'top');
-    this.el.classList.toggle('has-dock', this.termShown);
-  }
+  /* ---------- 붙는 터미널 패널 (Dock) ---------- */
+  get term() { return this.dock ? this.dock.panel : null; }
+  get termShown() { return !!this.dock && this.dock.shown; }
+  toggleTerm(force) { if (this.dock) this.dock.toggle(force); }
+  closeTerm() { return this.dock ? this.dock.close() : undefined; }
+  focusMain() { setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0); }
 
-  setTermPos(pos) {
-    if (pos !== 'top' && pos !== 'bottom') return;
-    this.termPos = pos;
-    localStorage.setItem('filesTermPos', pos);
-    this.applyTermPos();
-    setTimeout(() => this.term && this.term.doFit(), 0);
-  }
-
-  /* ---------- 아래 터미널 패널 ---------- */
-  get termShown() { return !this.termWrap.classList.contains('hidden'); }
-
-  toggleTerm(force) {
-    if (!this.isSSH || this.embedded) return;
-    const show = force == null ? !this.termShown : !!force;
-    this.termWrap.classList.toggle('hidden', !show);
-    this.termSplit.classList.toggle('hidden', !show);
-    this.termBtn.classList.toggle('on', show);
-    this.applyTermPos();
-    if (show) {
-      if (!this.term) this.createTerm();
-      this.term.onShow();
-    } else {
-      setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
-    }
-  }
-
-  createTerm() {
-    this.followBtn = el('button.btn.small', {
-      title: '원격 패널에서 폴더를 옮기면 터미널도 cd 로 따라갑니다.\n(vi 같은 프로그램이 실행 중이면 그 안에 입력되니 주의)',
-      onclick: () => { this.termFollow = !this.termFollow; localStorage.setItem('filesTermFollow', this.termFollow ? '1' : '0'); this.drawFollow(); if (this.termFollow) this.termCd(this.remote.cwd); },
-    });
-    this.term = new TerminalTab(this.profile, {
-      embedded: true,
-      tools: [
-        el('button.btn.small', { title: '원격 패널의 현재 폴더로 cd', onclick: () => this.termCd(this.remote.cwd) }, '📂 현재 폴더로'),
-        this.followBtn,
-        el('button.btn.small', { title: '같은 서버 터미널을 새 탭으로 열기', onclick: () => this.openTerminalHere(this.remote.cwd) }, '↗ 새 탭'),
-      ],
-      tailTools: [
-        el('button.btn.small', { title: '파일과 터미널 위/아래 자리 바꾸기 (툴바를 끌어서도 바꿀 수 있습니다)', onclick: () => this.setTermPos(this.termPos === 'top' ? 'bottom' : 'top') }, '⇅'),
-        el('button.btn.small', { title: '숨기기 (연결 유지, Ctrl+`)', onclick: () => this.toggleTerm(false) }, '▾'),
-        el('button.btn.small', { title: '터미널 연결 종료', onclick: () => this.closeTerm() }, '✕'),
-      ],
-      onOpen: () => {
-        const d = this.pendingCd || this.remote.cwd;
-        this.pendingCd = null;
-        if (d) setTimeout(() => this.termCd(d, true), 250);
-        else this.cdOnFirstRemote = true; // 원격 패널이 아직 연결 중이면 첫 폴더가 열릴 때 이동
-      },
-      onState: (st) => { if (this.termBtn) this.termBtn.classList.toggle('connected', st === 'open'); },
-    });
-    this.drawFollow();
-    this.termWrap.append(this.term.el);
-    makeDockDrag(this.term.el.firstChild, this.el, (z) => this.setTermPos(z));
-  }
-
-  drawFollow() {
-    if (!this.followBtn) return;
-    this.followBtn.textContent = this.termFollow ? '🔗 따라가기: 켬' : '🔗 따라가기: 끔';
-    this.followBtn.classList.toggle('on', this.termFollow);
-  }
-
-  async closeTerm() {
-    if (!this.term) return;
-    const t = this.term;
-    this.term = null;
-    this.toggleTerm(false);
-    await t.onClose(true);
-    t.el.remove();
-    if (this.termBtn) this.termBtn.classList.remove('connected');
-  }
-
-  /** 아래 터미널에서 cd. quiet: 연결 직후 자동 이동 */
+  /** 묶인 터미널에서 cd (파일 탭이면 터미널 패널을 열고). quiet: 자동 이동 */
   termCd(dir, quiet) {
     if (!dir || !this.isSSH) return;
-    if (this.embedded) { if (this.host) this.host.cdTo(dir, quiet); return; }
-    if (!this.term || !this.termShown) this.toggleTerm(true);
-    if (this.term.state !== 'open') { this.pendingCd = dir; return; }
-    const q = "'" + dir.replace(/'/g, "'\\''") + "'";
-    this.term.sendText(`cd ${q}\r`);
-    if (!quiet) this.term.term.focus();
+    if (this.link) this.link.termCd(dir, quiet);
+    else if (!quiet) this.openTerminalHere(dir);
   }
 
-  onRemoteCwd(dir) {
-    if (this.embedded) { if (this.termFollow) this.termCd(dir, true); return; }
-    if (!this.term || this.term.state !== 'open') return;
-    if (this.termFollow || this.cdOnFirstRemote) { this.cdOnFirstRemote = false; this.termCd(dir, true); }
-  }
+  onRemoteCwd(dir) { if (this.link) this.link.onFilesCwd(dir); }
 
   applySettings() {
     if (this.term) this.term.applySettings();
@@ -953,10 +853,9 @@ class FilesTab {
       this.connect();
       if (this.isSSH && !this.embedded && Settings.get('filesTermAuto')) this.toggleTerm(true);
     }
-    if (this.term && this.termShown) setTimeout(() => this.term && this.term.doFit(), 0);
     setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
     this.retry.onShow();
-    if (this.term && this.termShown) this.term.retry.onShow();
+    if (this.dock) this.dock.onHostShow();
   }
 
   setStatus(state, text) {
@@ -964,7 +863,7 @@ class FilesTab {
     this.statusEl.className = 'status ' + state;
     this.statusEl.textContent = text;
     if (this.reBtn) this.reBtn.setState(state);
-    if (!this.embedded) App.updateTab(this);
+    if (this.embedded) { if (this.onStateCb) this.onStateCb(state); } else App.updateTab(this);
   }
 
   /** auto: 끊긴 뒤 자동 재연결 시도 */
@@ -1004,6 +903,8 @@ class FilesTab {
       this.retry.reset();
       this.remote.setBusy(null);
       let start = this.lastRemote || this.initialRemote;
+      // 터미널 폴더(~, ~/x)에서 시작하는 경우
+      if (start && start[0] === '~') start = start === '~' ? r.home : (r.home === '/' ? '' : r.home.replace(/\/+$/, '')) + '/' + start.slice(2);
       if (!start && !p.remoteDir && Settings.get('rememberLastDir') && !p.temp) {
         const last = localStorage.getItem('lastDir_' + p.id);
         if (last) { try { await api.call('fs:list', r.id, last); start = last; } catch (_) {} }
@@ -1054,6 +955,15 @@ class FilesTab {
     toast(`이 서버의 한글 이름은 주로 ${encLabel(e)} 입니다.\n자동 감지는 이름마다 따로 읽으므로 UTF-8·EUC-KR 이 섞여 있어도 모두 제대로 보이고, 새로 만드는 이름은 그 폴더의 인코딩을 따릅니다.`, 'info', 6000);
   }
 
+  /** 원격 파일을 실시간 보기 탭으로 (tail -F) */
+  async openTail(entry) {
+    if (!this.isSSH) return toast('FTP 서버는 실시간 보기를 쓸 수 없습니다.', 'error');
+    try {
+      const raw = await api.call('fs:rawPath', this.fsId, entry.path);
+      App.openTail({ profile: this.profile, path: entry.path, raw, name: entry.name });
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
   openTerminalHere(dir) {
     const t = App.openTerminal(this.profile);
     if (dir) {
@@ -1078,6 +988,84 @@ class FilesTab {
     } catch (e) { toast('전송 시작 실패: ' + e.message, 'error'); }
   }
 
+  /* ---------- 다른 탭에서 끌어온 것 ---------- */
+  /**
+   * 다른 파일 탭(또는 터미널에 붙은 파일 패널)에서 끌어다 놓음.
+   *  원격 → 이 탭 원격: 서버 간 직접 전송 / 내 PC → 이 탭 원격: 업로드 / 원격 → 이 탭 내 PC: 그 탭에서 다운로드
+   */
+  async dropFromOtherTab(d, pane, destDir) {
+    // 내 PC 쪽 (다른 파일 탭의 왼쪽 패널, 내 PC 탭)
+    if (d.side === 'local') {
+      if (pane.isRemote) return this.transfer('up', d.items, destDir);
+      return api.call('xfer:local', { tabUid: this.uid, label: '내 PC', move: false, items: d.items, destDir }).then(() => Transfers.expand(), (e) => toast(e.message, 'error'));
+    }
+    const src = FilesTabs.get(d.tabUid);
+    if (!src) return toast('끌어온 파일 탭이 닫혔습니다.', 'error');
+    if (!pane.isRemote) return src.transfer('down', d.items, destDir);
+    return this.relayFrom(src, d.items, destDir);
+  }
+
+  /** src 탭 서버의 items 를 이 탭 서버의 destDir 로 바로 보냄 (내 PC 를 거치지 않음) */
+  async relayFrom(src, items, destDir) {
+    if (!this.fsId) return toast('이 탭이 서버에 연결되어 있지 않습니다.', 'error');
+    if (!src.fsId) return toast('보내는 쪽 파일 탭이 서버에 연결되어 있지 않습니다.', 'error');
+    if (!destDir || destDir === '::drives') return toast('대상 폴더를 먼저 여세요.', 'error');
+    items = items.filter((x) => x.name && x.name !== '..');
+    if (!items.length) return;
+    const from = src.profile.name || src.profile.host;
+    const to = this.profile.name || this.profile.host;
+    if (src.fsId === this.fsId) return toast('같은 연결입니다. 같은 패널 안에서 끌면 이동됩니다.', 'info');
+    if (localStorage.getItem('relayNoAsk') !== '1') {
+      const noAsk = el('input', { type: 'checkbox' });
+      const what = items.length === 1 ? `${items[0].isDir ? '📁 ' : ''}${items[0].name}` : `${items.length}개 항목`;
+      const ok = await modal({
+        title: '⇄ 서버 간 전송',
+        width: 520,
+        body: el('div',
+          el('div', `${what}`),
+          el('div.xfer-route', el('b', from), ' → ', el('b', to), el('span.muted', `  ${destDir}`)),
+          el('div.hint', '내 PC 를 거치지 않고 한 서버에서 읽는 대로 다른 서버에 씁니다. 파일 내용은 바이트 그대로 보내고(인코딩 변환 없음), 이름은 받는 서버의 인코딩으로 만듭니다.'),
+          el('label.check', noAsk, ' 다음부터 묻지 않기')),
+        buttons: [{ label: '취소', value: false }, { label: '보내기', primary: true, value: true }],
+      });
+      if (!ok) return;
+      if (noAsk.checked) localStorage.setItem('relayNoAsk', '1');
+    }
+    try {
+      await api.call('xfer:enqueue', {
+        sessId: this.fsId, srcSessId: src.fsId, direction: 'relay',
+        label: `${from} → ${to}`, srcLabel: from, tabUid: this.uid,
+        items, destDir,
+      });
+      Transfers.expand();
+    } catch (e) { toast('전송 시작 실패: ' + e.message, 'error'); }
+  }
+
+  /** 선택한 원격 항목을 다른 서버로 (연결된 다른 파일 탭 고르기) */
+  async sendToOther(items) {
+    const others = [...FilesTabs.values()].filter((t) => t !== this && t.fsId && t.fsId !== this.fsId && t.remote.cwd);
+    if (!others.length) {
+      return alertBox('다른 서버로 보내기', '받을 서버의 파일 관리자 탭(또는 터미널의 🗂 파일 패널)을 먼저 열어 받을 폴더로 가세요.\n그다음 이 메뉴를 쓰거나, 파일을 그 탭으로 끌어다 놓으면 됩니다 (탭 제목 위에 잠시 올리면 그 탭으로 바뀝니다).');
+    }
+    let pick = 0;
+    const rows = others.map((t, i) => el('label.check.relay-pick',
+      el('input', { type: 'radio', name: 'relaypick', checked: i === 0, onchange: () => { pick = i; } }),
+      el('b', ` ${t.profile.name || t.profile.host}`),
+      el('span.muted.small', `  ${t.embedded ? '(터미널의 파일 패널) ' : ''}${t.remote.cwd}`)));
+    const v = await modal({
+      title: '⇄ 다른 서버로 보내기',
+      width: 560,
+      body: el('div',
+        el('div.hint', `${items.length === 1 ? items[0].name : items.length + '개 항목'} 을(를) 받을 곳 — 그 탭의 원격 패널에 열린 폴더로 보냅니다.`),
+        el('div.relay-list', rows)),
+      buttons: [{ label: '취소', value: null }, { label: '다음', primary: true, value: () => pick }],
+    });
+    if (v == null) return;
+    const dst = others[v];
+    if (!FilesTabs.has(dst.uid)) return toast('받을 탭이 닫혔습니다.', 'error');
+    return dst.relayFrom(this, items, dst.remote.cwd);
+  }
+
   async editRemote(e, opener) {
     if (e.size > 50 * 1024 * 1024 && !(await confirmBox('큰 파일 열기', `${e.name} (${fmtSize(e.size)}) 은 큰 파일입니다. 내려받아 열까요?`))) return;
     this.remote.setBusy(`${e.name} 내려받는 중…`);
@@ -1090,7 +1078,8 @@ class FilesTab {
 
   async onClose() {
     this.retry.stop();
-    if (this.term) { const t = this.term; this.term = null; await t.onClose(true); }
+    FilesTabs.delete(this.uid);
+    if (this.dock) await this.dock.dispose();
     if (this.fsId) {
       FilesRegistry.delete(this.fsId);
       await api.call('fs:close', this.fsId).catch(() => {});
@@ -1104,5 +1093,5 @@ api.on('fs:closed', (id) => { const t = FilesRegistry.get(id); if (t) t.onClosed
 api.on('xfer:finished', ({ sessId, direction }) => {
   const t = FilesRegistry.get(sessId);
   if (!t) return;
-  (direction === 'up' ? t.remote : t.local).refresh();
+  (direction === 'up' || direction === 'relay' ? t.remote : t.local).refresh();
 });
