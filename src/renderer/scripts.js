@@ -15,7 +15,7 @@ const REMOTE_HELP = `한 줄에 명령 하나씩 터미널에 입력합니다. �
 @timeout 300             이후 명령의 제한 시간(초, 기본 120)
 @prompt 패턴             셸 프롬프트 모양 직접 지정 (예: SQL> )
 @echo 메시지             상태 표시줄에 메시지
-치환: {password} = 접속에 성공한 비밀번호, {pw:목록이름} = 프로파일 비밀번호 목록의 항목, {user} {host} {port}
+치환: {password} = 접속에 성공한 비밀번호, {pw:목록이름} = 서버 비밀번호 목록의 항목, {user} {host} {port}
 패턴은 정규식, 앞에 (?i) 를 붙이면 대소문자 무시.
 비밀번호 프롬프트(Password:, 암호:, 비밀번호:)는 "기본 자동 응답"이 켜져 있으면 {password} 로 자동 입력됩니다.
 
@@ -29,8 +29,8 @@ exit`;
 
 const LOCAL_HELP = `이 PC에서 스크립트를 실행하고 출력을 아래 창에 보여줍니다. 출력 창에 직접 입력할 수도 있습니다.
 프롬프트 자동 응답: 출력 끝이 패턴과 맞으면 응답을 입력합니다. (cmd 의 set /p, PowerShell Read-Host, Python input() 등)
-환경변수: RM_HOST RM_PORT RM_USER RM_PROTOCOL RM_PASSWORD  (대상 프로파일을 고른 경우)
-          RM_PW_1, RM_PW_1_LABEL, RM_PW_2 …   (대상 프로파일의 비밀번호 목록, 옵션을 켠 경우)
+환경변수: RM_HOST RM_PORT RM_USER RM_PROTOCOL RM_PASSWORD  (대상 서버를 고른 경우)
+          RM_PW_1, RM_PW_1_LABEL, RM_PW_2 …   (대상 서버의 비밀번호 목록, 옵션을 켠 경우)
 비밀번호는 임시 파일에 쓰지 않고 환경변수/표준입력으로만 전달됩니다.
 
 cmd 예)  set /p PW=Password:     → 자동 응답으로 비밀번호가 들어감
@@ -164,7 +164,7 @@ class ScriptsTab {
     const ok = await modal({
       title: '📤 스크립트 내보내기', width: 560,
       body: el('div',
-        el('div.hint', '고른 스크립트를 파일(.json) 하나로 저장합니다. 대상 서버는 호스트/사용자 정보로 저장되어, 다른 PC에서 같은 서버 프로파일이 있으면 자동으로 연결됩니다. 비밀번호는 들어가지 않습니다 (자동 응답 규칙에 직접 적은 값은 그대로 들어가니 주의하세요).'),
+        el('div.hint', '고른 스크립트를 파일(.json) 하나로 저장합니다. 대상 서버는 호스트/사용자 정보로 저장되어, 다른 PC의 목록에 같은 서버가 있으면 자동으로 연결됩니다. 비밀번호는 들어가지 않습니다 (자동 응답 규칙에 직접 적은 값은 그대로 들어가니 주의하세요).'),
         el('div.inline', { style: { margin: '8px 0 4px' } },
           el('button.btn.small', { type: 'button', onclick: () => { this.items.forEach((x) => sel.add(x.id)); draw(); } }, '전체 선택'),
           el('button.btn.small', { type: 'button', onclick: () => { sel.clear(); draw(); } }, '선택 해제'),
@@ -201,7 +201,7 @@ class ScriptsTab {
       const ok = await modal({
         title: '📥 스크립트 가져오기', width: 560,
         body: el('div', el('div.hint.break', peek.file), list,
-          el('div.hint', '새 스크립트로 추가합니다. 대상 서버는 이 PC의 프로파일 중 같은 호스트/사용자를 찾아 연결합니다.')),
+          el('div.hint', '새 스크립트로 추가합니다. 대상 서버는 이 PC의 서버 목록에서 같은 호스트/사용자를 찾아 연결합니다.')),
         buttons: [{ label: '취소', value: false }, { label: '가져오기', primary: true, value: true,
           validate: () => { if (!sel.size) { toast('가져올 스크립트를 고르세요.', 'error'); return false; } return true; } }],
       });
@@ -229,7 +229,7 @@ class ScriptsTab {
     try {
       const res = await api.call('scripts:import', peek.file, opts);
       await this.reload(res.ids[0]);
-      toast(`스크립트 ${res.count}개를 가져왔습니다.` + (res.unmatched ? `\n대상 서버 ${res.unmatched}개는 이 PC에 같은 프로파일이 없어 비워 두었습니다.` : ''), 'ok', 5000);
+      toast(`스크립트 ${res.count}개를 가져왔습니다.` + (res.unmatched ? `\n대상 서버 ${res.unmatched}개는 이 PC의 목록에 같은 서버가 없어 비워 두었습니다.` : ''), 'ok', 5000);
     } catch (e) { toast('가져오기 실패: ' + e.message, 'error', 5000); }
   }
 
@@ -277,7 +277,7 @@ class ScriptsTab {
         profs.map((p) => el('option', { value: p.id }, `${p.group ? p.group + ' / ' : ''}${p.name || p.host}  (${p.username || ''}@${p.host})`)));
       f.target.value = sc.target || '';
     } else {
-      if (!profs.length) tlist.append(el('span.muted', 'SSH 프로파일이 없습니다.'));
+      if (!profs.length) tlist.append(el('span.muted', 'SSH 서버가 없습니다.'));
       for (const p of profs) {
         const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
         cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); });
@@ -326,15 +326,15 @@ class ScriptsTab {
         contentRow,
         row('인수', f.args),
         row('작업 폴더', f.cwd),
-        row('대상 프로파일', f.target, '고르면 RM_HOST / RM_USER / RM_PASSWORD 등이 환경변수로 들어가고 {password} 자동 응답에 쓰입니다.'),
+        row('대상 서버', f.target, '고르면 RM_HOST / RM_USER / RM_PASSWORD 등이 환경변수로 들어가고 {password} 자동 응답에 쓰입니다.'),
         row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
-        row('', el('label.check', f.vaultEnv, ' 대상 프로파일의 비밀번호 목록 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공')),
+        row('', el('label.check', f.vaultEnv, ' 대상 서버의 비밀번호 목록 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공')),
         row('', el('details.help', el('summary', '도움말'), el('pre', LOCAL_HELP))));
       syncFile();
     } else {
       parts.push(
         row('명령', f.content),
-        row('대상 서버', tlist, '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 툴바의 "▶ 스크립트"로도 실행할 수 있습니다.'),
+        row('대상 서버', tlist, '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
         row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
         row('', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP))));
     }

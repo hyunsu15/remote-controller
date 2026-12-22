@@ -311,6 +311,76 @@ class SftpFS extends BaseFS {
     return this.bfsIndex(dir, opts);
   }
 
+  /** 명령을 실행해 출력(latin1 원본 바이트)을 돌려준다. isCancelled 가 참이 되면 멈춘다 */
+  _execRaw(cmd, isCancelled = () => false) {
+    return new Promise((resolve, reject) => {
+      let stream = null, done = false;
+      const end = (fn, v) => { if (done) return; done = true; clearInterval(timer); fn(v); };
+      const timer = setInterval(() => {
+        if (!this.closed && !isCancelled()) return;
+        try { if (stream) stream.close(); } catch (_) {}
+        end(reject, new Error('cancelled'));
+      }, 200);
+      try {
+        this.conn.exec(Buffer.from(cmd, 'latin1'), (err, s) => {
+          if (err) return end(reject, err);
+          stream = s;
+          if (done) { try { s.close(); } catch (_) {} return; }
+          const chunks = [];
+          s.on('data', (d) => chunks.push(d));
+          s.stderr.on('data', () => {});
+          s.on('error', (e) => end(reject, e));
+          s.on('close', () => end(resolve, Buffer.concat(chunks).toString('latin1')));
+        });
+      } catch (e) { end(reject, e); }
+    });
+  }
+
+  /** 이 서버에서 쓸 수 있는 SHA-256 명령. 빈 파일의 값이 맞게 나오는지로 확인한다 (없으면 null) */
+  async _hashTool(isCancelled) {
+    if (this.hashTool !== undefined) return this.hashTool;
+    for (const t of ['sha256sum', 'shasum -a 256', 'openssl dgst -sha256 -r']) {
+      let out = '';
+      try { out = await this._execRaw(`${t} /dev/null`, isCancelled); } catch (e) { if (e.message === 'cancelled') throw e; }
+      if (/^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\b/m.test(out)) return (this.hashTool = t);
+    }
+    return (this.hashTool = null);
+  }
+
+  /**
+   * 서버에서 체크섬(SHA-256)을 구한다. 파일을 받지 않는다. files: [{path, size}] → Map(표시경로 → 16진수)
+   * 읽지 못한 파일은 결과에 없다 (부르는 쪽이 "확인 못 함" 으로 다뤄야 함).
+   */
+  async hashFiles(files, { isCancelled = () => false, onProgress } = {}) {
+    const tool = await this._hashTool(isCancelled);
+    if (!tool) throw new Error('이 서버에서는 체크섬을 구할 수 없습니다 (명령을 실행할 수 없는 계정이거나 sha256sum 이 없음). 비교 기준을 "크기 + 수정 시간"으로 바꾸세요.');
+    const out = new Map();
+    let batch = [], len = 0, bytes = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const byRaw = new Map(batch.map((b) => [b.raw, b.path]));
+      const text = await this._execRaw(`${tool} ${batch.map((b) => "'" + b.raw.replace(/'/g, "'\\''") + "'").join(' ')}`, isCancelled);
+      for (const line of text.split('\n')) {
+        const m = /^(\\?)([0-9a-f]{64}) [ *](.+?)\r?$/i.exec(line);
+        if (!m) continue;
+        const raw = m[1] ? m[3].replace(/\\([\\nr])/g, (_, c) => ({ n: '\n', r: '\r' }[c] || '\\')) : m[3]; // \ 가 든 이름은 앞에 \ 를 붙여 알려 준다
+        const p = byRaw.get(raw);
+        if (p) out.set(p, m[2].toLowerCase());
+      }
+      if (onProgress) onProgress(batch.length);
+      batch = []; len = 0; bytes = 0;
+    };
+    for (const f of files) {
+      const raw = this.toRaw(f.path);
+      if (/[\r\n]/.test(raw)) continue;
+      // 명령 한 줄이 너무 길어지지 않게, 큰 파일은 나눠서 진행 상황이 보이게
+      if (batch.length && (len + raw.length > 30000 || batch.length >= 200 || bytes + f.size > 256 * 1024 * 1024)) await flush();
+      batch.push({ raw, path: f.path }); len += raw.length + 3; bytes += f.size;
+    }
+    await flush();
+    return out;
+  }
+
   /** SSH 로 grep 을 실행해 파일 내용 검색 */
   async grep(dir, opts = {}) {
     if (!opts.pattern) throw new Error('검색어를 입력하세요.');
@@ -625,7 +695,7 @@ class FtpFS extends BaseFS {
   list(dir) { return this.run((c) => this._list(c, dir)); }
   xlist(dir) { return this.xrun((c) => this._list(c, dir)); }
 
-  async grep() { throw new Error('FTP 는 서버에서 명령을 실행할 수 없어 내용 검색을 지원하지 않습니다. SSH(SFTP) 프로파일로 접속하세요.'); }
+  async grep() { throw new Error('FTP 는 서버에서 명령을 실행할 수 없어 내용 검색을 지원하지 않습니다. SSH(SFTP) 로 접속하세요.'); }
 
   mkdir(p) {
     return this.run(async (c) => {
@@ -763,7 +833,7 @@ function humanizeFtpError(e) {
   if (/550/.test(m)) return new Error('요청 거부(파일 없음/권한 없음/이미 존재): ' + m);
   if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (호스트/포트 확인): ' + m);
   if (/ETIMEDOUT|Timeout/i.test(m)) return new Error('시간 초과: ' + m);
-  if (/certificate|self.signed|CERT_/i.test(m)) return new Error('TLS 인증서 검증 실패. 프로파일의 "인증서 검증 안 함" 옵션을 확인하세요. (' + m + ')');
+  if (/certificate|self.signed|CERT_/i.test(m)) return new Error('TLS 인증서 검증 실패. 서버 편집 → 고급 설정의 "서버 인증서 검증 안 함" 옵션을 확인하세요. (' + m + ')');
   return e instanceof Error ? e : new Error(m);
 }
 

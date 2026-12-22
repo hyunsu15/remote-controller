@@ -136,7 +136,7 @@ const QuickOpen = {
     });
 
     modal({
-      title: `🔍 빠른 찾기 — ${pane.isRemote ? '서버' : '내 PC'}`,
+      title: `🔍 파일 찾기 — ${pane.isRemote ? '서버' : '내 PC'}`,
       width: 820,
       body: el('div', input, status, list,
         el('div.hint', 'Enter: 이동 · Ctrl+Enter: 열기 · Shift+Enter: ' + (pane.isRemote ? '다운로드' : '업로드') + ' · .git / node_modules 등은 제외')),

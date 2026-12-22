@@ -29,7 +29,7 @@ const HINTS = [
   [/파일이나 폴더가 없습니다|ENOENT|No such file|\b550\b.*(not found|No such)/i,
     '다른 곳에서 지워졌거나 이름이 바뀌었을 수 있습니다. 새로고침(F5) 해 보세요.'],
   [/연결이 끊어졌습니다|파일 세션이 없습니다/,
-    '툴바의 ⟳ 재연결 버튼을 누르세요.'],
+    '⟳ 다시 연결 버튼을 누르거나 Ctrl+Shift+R 을 누르세요.'],
 ];
 
 function withHint(msg) {

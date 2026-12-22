@@ -69,9 +69,9 @@ class LocalFilesTab {
         el('button.btn.small', { title: '왼쪽과 오른쪽 폴더 맞바꾸기', onclick: () => this.swap() }, '⇄ 맞바꾸기'),
         el('button.btn.small', { title: '반대쪽 패널도 지금 폴더로 열기', onclick: () => this.otherPane(this.activePane).go(this.activePane.cwd) }, '⇉ 같은 폴더'),
         el('span.spacer'),
-        el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 빠른 찾기'),
+        el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
         el('button.btn.small', { title: '파일 내용에서 찾기 (Ctrl+Shift+F)', onclick: () => ContentSearch.open(this.activePane) }, '🔎 내용 검색'),
-        el('button.btn.small', { title: '사용법 다시 보기', onclick: () => { this.tip.classList.remove('hidden'); localStorage.removeItem('pcTipDone'); } }, '❔ 사용법')),
+        el('button.btn.small', { title: '사용법 다시 보기', onclick: () => { this.tip.classList.remove('hidden'); localStorage.removeItem('pcTipDone'); } }, '사용법')),
       this.tip,
       el('div.pc-body', this.side, sideSplit, this.body),
       this.hint);

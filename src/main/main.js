@@ -143,6 +143,7 @@ function registerIpc() {
     platform: process.platform,
     encryptAvailable: store.encryptAvailable(),
     defaultConvExts: conv.DEFAULT_EXTS,
+    syncExclude: require('./sync').DEFAULT_EXCLUDE,
     interps: Object.entries(INTERP).map(([id, v]) => ({ id, label: v.label, outEnc: v.outEnc })),
     version: app.getVersion(),
     userData: app.getPath('userData'),
@@ -184,8 +185,8 @@ function registerIpc() {
   const stamp = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
   handle('profiles:export', async (includeSecrets, pass, ids, suggestName) => {
     const r = await dialog.showSaveDialog(win, {
-      title: '프로파일 내보내기', defaultPath: (suggestName || 'remote-profiles') + '-' + stamp() + '.json',
-      filters: [{ name: 'RemoteManager 프로파일 (JSON)', extensions: ['json'] }],
+      title: '서버 목록 내보내기', defaultPath: (suggestName || 'remote-profiles') + '-' + stamp() + '.json',
+      filters: [{ name: 'RemoteManager 서버 목록 (JSON)', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
     return { count: store.exportTo(r.filePath, includeSecrets, pass, ids), file: r.filePath };
@@ -193,7 +194,7 @@ function registerIpc() {
   /** 파일 고르기 + 미리보기 (file 을 주면 고르지 않고 그 파일) */
   handle('profiles:pickImport', async (file) => {
     if (!file) {
-      const r = await dialog.showOpenDialog(win, { title: '프로파일 가져오기', filters: [{ name: 'RemoteManager 프로파일 (JSON)', extensions: ['json'] }], properties: ['openFile'] });
+      const r = await dialog.showOpenDialog(win, { title: '서버 목록 가져오기', filters: [{ name: 'RemoteManager 서버 목록 (JSON)', extensions: ['json'] }], properties: ['openFile'] });
       if (r.canceled || !r.filePaths[0]) return null;
       file = r.filePaths[0];
     }
@@ -271,7 +272,7 @@ function registerIpc() {
   };
   handle('term:open', async (profileId, cols, rows, override, opts) => {
     const prof = profileFor(profileId, override);
-    if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 프로파일은 터미널을 지원하지 않습니다.');
+    if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 서버는 터미널을 지원하지 않습니다.');
     const id = newId('t');
     const t = new TerminalSession(id, prof, send);
     await t.open(sshCtx(), cols, rows, opts && opts.cwd);
@@ -380,6 +381,20 @@ function registerIpc() {
   });
   handle('fs:setEncoding', (id, e) => { const f = getFs(id); f.setEncoding(e); return f.encInfo(); });
   handle('fs:index', (id, dir) => getFs(id).index(dir));
+  /** 폴더 비교 (읽기만). token 으로 진행 상황을 보내고 멈춘다 */
+  const syncStop = new Set();
+  handle('sync:compare', async (id, token, ldir, rdir, opts) => {
+    const f = getFs(id);
+    let last = 0;
+    try {
+      return await require('./sync').compare(f, ldir, rdir, opts, (p) => {
+        if (Date.now() - last < 150) return;
+        last = Date.now();
+        send('sync:progress', token, p);
+      }, () => syncStop.has(token) || !!f.closed);
+    } finally { syncStop.delete(token); }
+  });
+  handle('sync:cancel', (token) => { syncStop.add(token); });
   /** 미리보기: 앞부분만 읽어 base64 로 */
   const headMax = (m) => Math.max(1024, Math.min(parseInt(m, 10) || 1024 * 1024, 20 * 1024 * 1024));
   handle('fs:readHead', async (id, p, max) => {

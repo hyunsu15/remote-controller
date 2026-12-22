@@ -49,31 +49,25 @@ class Pane {
     this.filterInput = el('input.filter-input', { placeholder: '필터', oninput: () => this.renderList() });
     const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
     this.encSel = this.isRemote ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
-    const hiddenBtn = B('◐', '숨김 파일 표시 전환', () => {
-      this.showHidden = !this.showHidden;
-      localStorage.setItem('hidden_' + this.side, this.showHidden ? 'yes' : 'no');
-      this.renderList();
-    });
     this.head = el('div.pane-head',
       el('div.pane-title', this.opts.title || (this.isRemote ? '서버' : '내 PC')),
       B('←', '뒤로 (Alt+←)', () => this.back()),
       B('↑', '상위 폴더 (Backspace)', () => this.up()),
-      B('⌂', '홈 폴더', () => this.home()),
       B('⟳', '새로고침 (F5)', () => this.refresh()),
       this.complete.box,
       B('★', '즐겨찾기 / 최근 폴더', (e) => this.bookmarkMenu(e)),
-      !this.isRemote ? B('…', '폴더 선택', async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); }) : null);
+      el('button.icon-btn.pane-more', { title: `더보기 — 홈 폴더, ${this.isRemote ? '숨김 파일, 한글 인코딩' : '폴더 선택, 숨김 파일'}`, onclick: (e) => this.moreMenu(e) }, '⋯'));
+    // 고른 것이 있을 때만 보이는 버튼 (자리는 남겨 두어 목록이 움직이지 않게)
+    this.renameBtn = el('button.btn.small.idle', { onclick: () => this.rename(), title: '이름 바꾸기 (F2)' }, '이름 변경');
+    this.removeBtn = el('button.btn.small.idle', { onclick: () => this.remove(), title: this.isRemote ? '서버에서 영구 삭제 (Delete)' : '휴지통으로 보냅니다 (Delete)' }, '삭제');
     this.tools = el('div.pane-tools',
       el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로 만들기'),
-      el('button.btn.small', { onclick: () => this.rename(), title: 'F2' }, '이름 변경'),
-      el('button.btn.small', { onclick: () => this.remove(), title: 'Delete' }, this.isRemote ? '삭제' : '휴지통'),
-      this.isRemote ? el('button.btn.small', { onclick: () => this.chmod() }, '권한') : null,
       this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
         : this.isRemote
           ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
           : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 서버의 지금 폴더로 (F6)' }, '업로드 ▶'),
+      this.renameBtn, this.removeBtn,
       el('span.spacer'),
-      hiddenBtn,
       this.filterInput);
 
     const cols = [['name', '이름'], ['size', '크기'], ['mtime', '수정한 날짜'], ...(this.isRemote ? [['perm', '권한'], ['owner', '소유자']] : [])];
@@ -89,8 +83,27 @@ class Pane {
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
-    this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.menu(e); });
+    // 파일 줄은 자기 메뉴를 띄우므로 여기는 빈 곳과 맨 위 ".." 줄 → 지금 폴더 메뉴
+    this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); this.sel.clear(); this.paintSel(); this.menu(e); });
     this.setupDrop(this.listEl, null);
+  }
+
+  /** 경로 줄의 [⋯] */
+  moreMenu(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 2, tidyMenu([
+      { label: '⌂ 홈 폴더로', action: () => this.home() },
+      !this.isRemote && { label: '📂 폴더 선택…', action: async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); } },
+      '-',
+      { label: `${this.showHidden ? '☑' : '☐'} 숨김 파일 보기`, action: () => this.toggleHidden() },
+      this.encSel && this.encSel.menuItem(),
+    ]));
+  }
+
+  toggleHidden() {
+    this.showHidden = !this.showHidden;
+    localStorage.setItem('hidden_' + this.side, this.showHidden ? 'yes' : 'no');
+    this.renderList();
   }
 
   displayPath() { return this.cwd === '::drives' ? '내 PC' : this.cwd; }
@@ -357,6 +370,8 @@ class Pane {
     }
     const selected = this.selected();
     const total = this.view.length;
+    this.renameBtn.classList.toggle('idle', selected.length !== 1 || this.cwd === '::drives');
+    this.removeBtn.classList.toggle('idle', !selected.length || this.cwd === '::drives');
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
     this.status.textContent = selected.length
       ? `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`
@@ -435,31 +450,42 @@ class Pane {
   menu(ev) {
     const s = this.selected();
     const one = s.length === 1 ? s[0] : null;
-    const items = this.isRemote ? [
+    const dir = one && one.isDir ? one.path : this.cwd;
+    // 서버: 파일을 고르면 그 파일에 할 일만(드문 것은 더보기 ▸), 빈 곳이면 지금 폴더에 할 일
+    const items = this.isRemote ? (s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.tab.editRemote(one) },
-      one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
       one && !one.isDir && this.tab.isSSH && { label: '📜 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
-      s.length && { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
-      s.length && { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
-      s.length && { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
+      { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       '-',
-      { label: '🔍 빠른 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
-      this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
+      one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
+      { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
+      '-',
+      { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
+      this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
+      '-',
+      { label: '더보기', sub: [
+        one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
+        { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
+        { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
+        { label: '권한 변경 (chmod)', action: () => this.chmod() },
+        one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', action: () => ContentSearch.open(this, dir) },
+        this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
+      ] },
+    ] : [
+      { label: '🔍 파일 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
+      this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
-      one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
-      s.length && { label: '권한 변경 (chmod)', action: () => this.chmod() },
-      s.length && { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
-      { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
-      this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(one && one.isDir ? one.path : this.cwd) },
+      { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
+      this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
-    ] : [
+    ]) : [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
       one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
@@ -570,7 +596,7 @@ class Pane {
     const msg = this.isRemote || net
       ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '서버 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : '삭제', danger: true }))) return;
+    if (!(await confirmBox(this.isRemote ? '서버에서 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : '삭제', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
       if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
@@ -772,6 +798,7 @@ class FilesTab {
     const items = L ? L.menuItems('files') : [];
     return [
       { label: '🔎 파일 내용에서 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',
       { label: this.vertical ? '⇆ 내 PC / 서버를 좌우로 놓기' : '⇅ 내 PC / 서버를 위아래로 놓기', action: () => Settings.set('filesLayout', this.vertical ? 'h' : 'v') },
@@ -847,10 +874,10 @@ class FilesTab {
         const v = await promptText('변환할 파일 확장자', '쉼표로 구분. 비우면 기본 목록, * 는 모든 텍스트 파일', this.conv.exts, { hint: '기본: ' + State.info.defaultConvExts });
         if (v != null) this.conv.exts = v.trim();
       } },
-      !this.profile.temp && { label: '현재 설정을 프로파일에 저장', action: async () => {
+      !this.profile.temp && { label: '이 서버의 기본값으로 저장', action: async () => {
         await api.call('profiles:save', { id: this.profile.id, convEnabled: this.convOn, convRemote: this.conv.remote, convLocal: this.conv.local, convExts: this.conv.exts });
         await Profiles.reload();
-        toast('프로파일에 저장했습니다.', 'ok', 1500);
+        toast('저장했습니다. 다음에 이 서버를 열 때도 이 설정을 씁니다.', 'ok', 2000);
       } },
     ].filter(Boolean));
   }

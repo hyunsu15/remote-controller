@@ -157,6 +157,19 @@ function startServer(port, enc, root, opts = {}) {
             s.exit(0); s.end();
             return;
           }
+          const hm = !opts.noHash && /^sha256sum (.+)$/.exec(info.command);
+          if (hm) {
+            // 체크섬 흉내: 못 읽는 파일은 출력에서 빠진다
+            (opts.watch || {}).hashCmds = ((opts.watch || {}).hashCmds || 0) + 1;
+            const empty = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+            const names = hm[1] === '/dev/null' ? [] : [...hm[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => m[1].replace(/'\\''/g, "'"));
+            if (hm[1] === '/dev/null') s.write(empty + '  /dev/null\n');
+            for (const n of names) {
+              try { s.write(Buffer.from(encd(`${require('crypto').createHash('sha256').update(fs.readFileSync(path.join(root, n))).digest('hex')}  ${n}\n`), 'latin1')); } catch (_) { s.stderr.write('sha256sum: Permission denied\n'); }
+            }
+            s.exit(0); s.end();
+            return;
+          }
           const tm = /^tail -n (\d+) -F '((?:[^']|'\\'')*)'/.exec(info.command);
           if (tm) {
             // 로그 실시간 보기용 tail -F 흉내: 마지막 N 줄, 그 뒤 덧붙는 내용

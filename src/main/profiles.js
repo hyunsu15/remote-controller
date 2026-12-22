@@ -132,7 +132,7 @@ class ProfileStore {
   /** 접속에 사용할 비밀값 포함 전체 정보 (메인 프로세스 내부 전용) */
   getFull(id) {
     const p = this.find(id);
-    if (!p) throw new Error('프로파일을 찾을 수 없습니다: ' + id);
+    if (!p) throw new Error('목록에서 서버를 찾을 수 없습니다: ' + id);
     const full = { ...p };
     for (const f of SECRET_FIELDS) {
       full[f] = p['_' + f] != null ? p['_' + f] : this.unseal(p[f + 'Enc']);
@@ -153,7 +153,7 @@ class ProfileStore {
    */
   candidates(full) {
     const out = [];
-    if (full.password) out.push({ key: 'profile', password: full.password, label: '프로파일 비밀번호' });
+    if (full.password) out.push({ key: 'profile', password: full.password, label: '저장된 비밀번호' });
     if (full.pwMode === 'multi') {
       for (const e of full.pwList || []) {
         const pw = this.unseal(e.secretEnc);
@@ -243,7 +243,7 @@ class ProfileStore {
   /** 프로파일 목록에 비밀번호 추가 (인증 실패 후 새 비밀번호 입력 시) */
   addPw(id, { label, password }) {
     const p = this.data.profiles.find((x) => x.id === id);
-    if (!p) throw new Error('프로파일을 찾을 수 없습니다.');
+    if (!p) throw new Error('목록에서 서버를 찾을 수 없습니다.');
     if (!password) throw new Error('비밀번호를 입력하세요.');
     p.pwList = p.pwList || [];
     if (!p.pwList.some((e) => this.unseal(e.secretEnc) === password)) {
@@ -256,7 +256,7 @@ class ProfileStore {
   /** 서버에 보내기 전에 새 비밀번호를 먼저 저장 */
   beginPwChange(id, password, label) {
     const p = this.find(id);
-    if (!p) throw new Error('프로파일을 찾을 수 없습니다.');
+    if (!p) throw new Error('목록에서 서버를 찾을 수 없습니다.');
     if (!password) throw new Error('새 비밀번호가 비어 있습니다.');
     if (this.temps.has(id)) { p._pendingPw = password; p._pendingLabel = label || ''; return; }
     p.pendingPwEnc = this.seal(password);
@@ -337,7 +337,7 @@ class ProfileStore {
   /** 사용자가 직접 바꾼 비밀번호를 목록 맨 앞에 추가하고 다음 접속 때 먼저 쓰게 */
   addPwFront(id, { label, password }) {
     const p = this.data.profiles.find((x) => x.id === id);
-    if (!p) throw new Error('프로파일을 찾을 수 없습니다.');
+    if (!p) throw new Error('목록에서 서버를 찾을 수 없습니다.');
     if (!password) throw new Error('비밀번호를 입력하세요.');
     this.putNewPw(p, password, label);
     this.persist();
@@ -372,7 +372,7 @@ class ProfileStore {
   /** 임시 프로파일을 정식 프로파일로 저장 */
   saveTemp(id, extra = {}) {
     const t = this.temps.get(id);
-    if (!t) throw new Error('임시 프로파일이 없습니다.');
+    if (!t) throw new Error('바로 연결한 정보가 없습니다.');
     const input = { ...t, ...extra, id: undefined };
     if (t._password) input.password = t._password;
     delete input._password; delete input.temp;
@@ -383,7 +383,7 @@ class ProfileStore {
 
   duplicate(id) {
     const src = this.data.profiles.find((x) => x.id === id);
-    if (!src) throw new Error('프로파일 없음');
+    if (!src) throw new Error('목록에서 서버를 찾을 수 없습니다.');
     const copy = JSON.parse(JSON.stringify(src));
     copy.id = crypto.randomUUID();
     delete copy.pendingPwEnc; delete copy.pendingPwLabel; delete copy.pendingAt;
@@ -421,7 +421,7 @@ class ProfileStore {
       out.check = gcmEncrypt(key, 'RemoteManager'); // 가져올 때 암호 확인용
     }
     const sel = Array.isArray(ids) && ids.length ? this.data.profiles.filter((p) => ids.includes(p.id)) : this.data.profiles;
-    if (!sel.length) throw new Error('내보낼 프로파일이 없습니다.');
+    if (!sel.length) throw new Error('내보낼 서버가 없습니다.');
     for (const p of sel) {
       const full = this.getFull(p.id);
       const e = { ...full };
@@ -444,7 +444,7 @@ class ProfileStore {
     let data;
     try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
     if (data && data.kind === 'scripts') throw new Error('스크립트 파일입니다. 스크립트 탭에서 가져오세요.');
-    if (!data || !Array.isArray(data.profiles)) throw new Error('올바른 프로파일 파일이 아닙니다.');
+    if (!data || !Array.isArray(data.profiles)) throw new Error('올바른 서버 목록 파일이 아닙니다.');
     return data;
   }
 

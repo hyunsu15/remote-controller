@@ -49,7 +49,7 @@ class BatchTab {
   renderHosts() {
     this.hostList.innerHTML = '';
     const ssh = State.profiles.filter((p) => Profiles.isSSH(p));
-    if (!ssh.length) this.hostList.append(el('div.muted', 'SSH 프로파일이 없습니다.'));
+    if (!ssh.length) this.hostList.append(el('div.muted', 'SSH 서버가 없습니다.'));
     const groups = new Map();
     for (const p of ssh) { const g = p.group || '(그룹 없음)'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
     for (const [g, list] of groups) {

@@ -46,7 +46,7 @@ class TerminalTab {
     this.scriptChip = el('span.script-chip.hidden');
     this.scriptStop = el('button.btn.small.danger.hidden', { title: '스크립트 중지', onclick: () => this.termId && api.call('term:stopScript', this.termId) }, '■ 중지');
     const E = this.embedded;
-    this.reBtn = reconnectBtn(() => this.askReconnect(), E);
+    this.reBtn = reconnectBtn(() => this.askReconnect(), E, true);
     this.retry = new AutoReconnect(this, (st) => {
       if (st.left) this.setStatus('closed', `연결 끊김 · ${st.left}초 후 다시 연결`);
       else if (st.hidden) this.setStatus('closed', '연결 끊김 · 탭을 열면 다시 연결');
@@ -65,7 +65,6 @@ class TerminalTab {
         el('span.spacer'),
         this.linkBox,
         this.bcBtn = el('button.btn.small.on.hidden', { title: '여러 터미널에 같은 입력을 보내는 중 — 눌러서 바꾸거나 끄기', onclick: (e) => this.bcMenu(e.currentTarget) }),
-        el('button.btn.small', { title: '자동화 스크립트 실행 (비밀번호 자동 입력 등)', onclick: (e) => this.scriptMenu(e) }, '▶ 스크립트'),
         labeledEnc(this.encSel),
         moreBtn((btn) => this.moreItems(btn))),
       this.box = el('div.term-box'),
@@ -122,6 +121,10 @@ class TerminalTab {
   moreItems(btn) {
     const E = this.embedded, L = this.link;
     return [
+      { label: '▶ 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
+      this.encSel.menuItem(),
+      { label: '⟳ 재연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
+      '-',
       !E && { label: '＋ 같은 서버 터미널 하나 더', action: () => App.openTerminal(this.profile) },
       !E && { label: '⫿ 오른쪽에 나란히 열기', key: Keys.label('app.split'), action: () => App.splitNew(this) },
       !E && { label: '📡 여러 터미널에 동시 입력…', action: () => this.bcMenu(btn) },

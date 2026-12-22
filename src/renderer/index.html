@@ -9,13 +9,13 @@
 </head>
 <body>
   <div id="app">
-    <!-- 왼쪽: 프로파일 -->
+    <!-- 왼쪽: 서버 목록 -->
     <aside id="sidebar">
       <div class="side-head">
         <span class="brand">RemoteManager</span>
         <button class="icon-btn" id="btnAddProfile" title="서버 추가 (Ctrl+N / 터미널에서는 Ctrl+Shift+N)">＋</button>
         <button class="icon-btn" id="btnProfileMenu" title="더보기 — 가져오기/내보내기, 호스트 키">⋯</button>
-        <button class="icon-btn" id="btnHelp" title="도움말 / 단축키 (F1)">❔</button>
+        <button class="icon-btn" id="btnHelp" title="도움말 / 단축키 (F1)"><b>?</b></button>
         <button class="icon-btn" id="btnSettings" title="환경 설정 (테마, 글자 크기, 다운로드 위치)">⚙</button>
       </div>
       <input id="profileSearch" class="search" spellcheck="false" placeholder="서버 찾기 또는 사용자@주소" title="저장한 서버를 이름·주소·그룹으로 찾습니다.&#10;root@192.168.0.10 처럼 주소를 치면 저장하지 않고 바로 연결합니다. (포트는 :2222, FTP 는 ftp://…)&#10;Enter: 연결 · Shift+Enter: 파일만 · Ctrl+Enter: 터미널만" />
@@ -40,8 +40,9 @@
         <div id="welcome" class="welcome">
           <h1>원격 종합 관리</h1>
           <p>SSH·SFTP·FTP 서버에 접속해 명령을 실행하고 파일을 주고받습니다.</p>
+          <p id="welcomeHave" class="welcome-have"></p>
           <ol class="steps">
-            <li><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. PuTTY·WinSCP·FileZilla 를 쓰고 있었다면 서버 목록을 그대로 가져올 수 있습니다. (한 번만 쓸 거면 왼쪽 위 칸에 <code>사용자@주소</code> 입력 후 Enter)</li>
+            <li id="welcomeStepAdd"><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. PuTTY·WinSCP·FileZilla 를 쓰고 있었다면 서버 목록을 그대로 가져올 수 있습니다. (한 번만 쓸 거면 왼쪽 위 칸에 <code>사용자@주소</code> 입력 후 Enter)</li>
             <li><b>연결</b> — 왼쪽 목록의 서버를 <b>더블클릭</b>합니다. 위에는 파일, 아래에는 터미널이 열립니다. 하나만 보려면 탭 바로 아래 <b>🗂 파일</b> · <b>⌨ 터미널</b> 버튼으로 켜고 끕니다.</li>
             <li><b>파일 옮기기</b> — 파일 화면에서 왼쪽(내 PC)과 오른쪽(서버) 사이로 <b>끌어다 놓으면</b> 업로드·다운로드됩니다. 서버 파일을 더블클릭하면 열어서 고치고, 저장하면 자동으로 올라갑니다.</li>
           </ol>
@@ -94,6 +95,7 @@
   <script src="dock.js"></script>
   <script src="localfiles.js"></script>
   <script src="transfers.js"></script>
+  <script src="sync.js"></script>
   <script src="batch.js"></script>
   <script src="quickopen.js"></script>
   <script src="preview.js"></script>

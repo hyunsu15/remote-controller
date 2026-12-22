@@ -10,6 +10,7 @@ import os
 import threading
 from pyftpdlib.authorizers import DummyAuthorizer
 from pyftpdlib.handlers import FTPHandler
+from pyftpdlib.ioloop import IOLoop
 from pyftpdlib.servers import FTPServer
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -23,7 +24,8 @@ def run(port, enc, root):
     handler.authorizer = auth
     handler.encoding = enc
     handler.passive_ports = range(30000 + (port - 2121) * 100, 30100 + (port - 2121) * 100)
-    srv = FTPServer(("127.0.0.1", port), handler)
+    # 서버마다 이벤트 루프를 따로 (하나를 두 스레드가 같이 쓰면 응답이 뒤섞인다)
+    srv = FTPServer(("127.0.0.1", port), handler, ioloop=IOLoop())
     print(f"FTP test server ({enc}) on 127.0.0.1:{port} root={root}", flush=True)
     srv.serve_forever()
 

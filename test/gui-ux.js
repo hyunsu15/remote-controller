@@ -100,8 +100,8 @@ app.on('browser-window-created', (_e, win) => {
 
       // 6. 용어
       check('패널 이름은 내 PC / 서버', (await seen('.pane-title')).join() === '내 PC,서버', await seen('.pane-title'));
-      check('"한글 인코딩" 이름표', (await seen('.enc-wrap')).length === 2 && (await seen('.enc-wrap')).every((t) => t.startsWith('한글 인코딩')), await seen('.enc-wrap'));
-      const words = await js(`[...document.querySelectorAll('#app *')].flatMap(e => [e.title, e.placeholder, ...[...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data)]).filter(t => t && /로컬|원격(?! 종합 관리)/.test(t))`);
+      check('한글 인코딩 칸은 평소에 숨기고 더보기에', (await seen('.enc-wrap')).length === 0 && mh.some((x) => x.startsWith('한글 인코딩: 자동')), await seen('.enc-wrap'));
+      const words = await js(`[...document.querySelectorAll('#app *')].flatMap(e => [e.title, e.placeholder, ...[...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data)]).filter(t => t && /로컬|프로파일|원격(?! 종합 관리)/.test(t))`);
       check('화면에 로컬/원격이라는 말이 남지 않음', !words.length, words);
 
       // 2. 전송: 시작하면 펼치고, 끝나면 접고, 직접 펼치면 유지

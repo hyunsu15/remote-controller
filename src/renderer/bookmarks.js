@@ -67,7 +67,7 @@ const Bookmarks = {
         el('div.mono.small.break', { style: { marginBottom: '8px' } }, cwd),
         label,
         pane.isRemote && localCur && localCur !== '::drives' ? el('label.check', { style: { marginTop: '8px' } }, withLocal, ` 내 PC 폴더도 같이 저장 (${localCur})`) : null,
-        pane.isRemote ? el('div.hint', pane.tab.profile.temp ? '빠른 연결은 프로파일로 저장해야 즐겨찾기가 남습니다.' : '이 프로파일에 저장되어 프로파일을 내보내면 함께 옮겨집니다.') : el('div.hint', '내 PC 즐겨찾기는 이 PC 에만 저장됩니다.')),
+        pane.isRemote ? el('div.hint', pane.tab.profile.temp ? '바로 연결한 서버는 목록에 저장해야 즐겨찾기가 남습니다.' : '이 서버 정보와 함께 이 PC 에 저장되고, 서버 목록을 내보내면 같이 옮겨집니다.') : el('div.hint', '내 PC 즐겨찾기는 이 PC 에만 저장됩니다.')),
       buttons: [{ label: '취소', value: null }, { label: '추가', primary: true, value: () => ({ label: label.value.trim(), local: withLocal.checked ? localCur : '' }) }],
     });
     if (!r) return;

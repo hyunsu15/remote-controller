@@ -85,9 +85,9 @@ const PwChange = {
         el('label.check', special, ' 특수문자'), el('span.spacer'), meter))),
       row('새 비밀번호 확인', nw2Field),
       p.temp
-        ? el('div.hint', '빠른 연결은 비밀번호를 저장하지 않습니다. 이 탭이 다시 연결할 때만 새 비밀번호를 씁니다.')
+        ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 이 탭이 다시 연결할 때만 새 비밀번호를 씁니다.')
         : row('저장', el('div',
-          el('label.check', save, multi ? ' 비밀번호 목록 맨 앞에 넣고 다음 접속부터 먼저 사용 (예전 비밀번호는 목록에 남김)' : ' 이 프로파일의 비밀번호를 새 것으로 바꿈'),
+          el('label.check', save, multi ? ' 비밀번호 목록 맨 앞에 넣고 다음 접속부터 먼저 사용 (예전 비밀번호는 목록에 남김)' : ' 저장된 비밀번호를 새 것으로 바꿈'),
           multi ? label : null),
         '새 비밀번호는 서버에 보내기 전에 먼저 저장해 둡니다. 도중에 연결이 끊겨도 잃어버리지 않고, 다음 접속 때 먼저 시도해 확인합니다.'),
       peerBoxes.length ? row('같은 비밀번호', el('div.pw-peers',
@@ -173,10 +173,10 @@ const PwChange = {
 
   async success(p, ans, peers) {
     const name = p.name || p.host;
-    const where = p.temp ? '이 탭이 다시 연결할 때 새 비밀번호를 씁니다 (빠른 연결은 저장하지 않음).'
+    const where = p.temp ? '이 탭이 다시 연결할 때 새 비밀번호를 씁니다 (바로 연결은 저장하지 않음).'
       : !ans.save ? '새 비밀번호는 저장하지 않았습니다.'
         : p.pwMode === 'multi' ? `새 비밀번호를 비밀번호 목록 맨 앞("${ans.label}")에 넣었습니다. 다음 접속부터 먼저 씁니다.`
-          : '프로파일의 비밀번호를 새 것으로 바꿨습니다.';
+          : '저장된 비밀번호를 새 것으로 바꿨습니다.';
     await modal({
       title: '✔ 비밀번호를 바꿨습니다',
       width: 500,
@@ -203,7 +203,7 @@ const PwChange = {
   async afterManual(tab) {
     const p = Profiles.byId(tab.profile.id) || tab.profile;
     if (this.busy) return;
-    if (p.temp) return toast('비밀번호가 바뀐 것 같습니다. 빠른 연결은 저장하지 않으니 다음에는 새 비밀번호로 접속하세요.', 'info', 6000);
+    if (p.temp) return toast('비밀번호가 바뀐 것 같습니다. 바로 연결은 저장하지 않으니 다음에는 새 비밀번호로 접속하세요.', 'info', 6000);
     const pw = el('input.input', { type: 'password', placeholder: '방금 정한 새 비밀번호' });
     const lab = el('input.input', { value: this.defaultLabel() });
     const v = await modal({

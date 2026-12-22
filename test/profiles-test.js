@@ -132,7 +132,7 @@ app.whenReady().then(() => {
     const exp = JSON.parse(fs.readFileSync(fs1, 'utf8'));
     assert.ok(!JSON.stringify(exp).includes(a1.id), '프로파일 id 대신 서버 정보로 저장');
     assert.strictEqual(exp.scripts[0].targetRefs[0].host, 'ha');
-    assert.throws(() => ss.peekImport(fx), /프로파일 파일/);
+    assert.throws(() => ss.peekImport(fx), /서버 목록 파일/);
     assert.throws(() => io.peekImport(fs1), /스크립트 파일/);
     // 다른 PC 흉내: 프로파일 하나만 있는 상태
     const ss2 = new ScriptStore(path.join(ud, 'scripts2.json'));

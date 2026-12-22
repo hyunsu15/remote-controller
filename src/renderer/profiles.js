@@ -63,7 +63,9 @@ const Profiles = {
     const target = q && Finder.target(raw);
     if (target) { target.classList.add('enter-target'); target.append(el('span.enter-hint', 'Enter')); }
     this.syncConn();
-    $('#welcome') && ($('#btnWelcomeAdd').style.display = $('#btnWelcomeImport').style.display = State.profiles.length ? 'none' : '');
+    const n = State.profiles.length;
+    for (const id of ['#btnWelcomeAdd', '#btnWelcomeImport', '#welcomeStepAdd']) $(id).style.display = n ? 'none' : '';
+    $('#welcomeHave').textContent = n ? `저장한 서버가 ${n}개 있습니다. 왼쪽 목록에서 더블클릭하면 연결됩니다.` : '';
   },
 
   /** 저장하지 않고 바로 연결하는 줄 */
@@ -185,7 +187,7 @@ const Profiles = {
       this.isSSH(p) && { label: '🔑 서버 비밀번호 변경…', action: () => PwChange.forProfile(p) },
       { label: '편집', key: 'F2', action: () => this.edit(p) },
       { label: '복제', action: () => this.duplicate(p) },
-      { label: '📤 이 프로파일 내보내기…', action: () => this.exportAll([p.id]) },
+      { label: '📤 이 서버 정보 내보내기…', action: () => this.exportAll([p.id]) },
       p.group && { label: `📤 "${p.group}" 그룹 내보내기…`, action: () => this.exportAll(State.profiles.filter((x) => x.group === p.group).map((x) => x.id)) },
       { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
     ]);
@@ -196,7 +198,7 @@ const Profiles = {
   },
 
   async remove(p) {
-    if (!(await confirmBox('프로파일 삭제', `"${p.name || p.host}" 프로파일을 삭제할까요?\n저장된 비밀번호도 함께 삭제됩니다.`, { ok: '삭제', danger: true }))) return;
+    if (!(await confirmBox('목록에서 삭제', `"${p.name || p.host}" 을(를) 서버 목록에서 삭제할까요?\n저장된 비밀번호도 함께 삭제됩니다. 서버에 있는 파일은 그대로입니다.`, { ok: '삭제', danger: true }))) return;
     await api.call('profiles:delete', p.id);
     await this.reload();
   },
@@ -221,7 +223,7 @@ const Profiles = {
       title: `${p.name || p.host} 비밀번호`,
       body: el('div',
         el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호`), pwField(pw),
-        p.temp ? el('div.hint', '빠른 연결은 비밀번호를 저장하지 않습니다. 탭 우클릭 → "프로파일로 저장"으로 저장할 수 있습니다.') : el('label.check', save, ' 이 비밀번호를 프로파일에 저장 (암호화)')),
+        p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ' 이 비밀번호 저장 (이 PC 에 암호화)')),
       buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }) }],
     });
     if (!v) return null;
@@ -253,9 +255,9 @@ const Profiles = {
       body: el('div',
         el('div.err', message),
         el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호를 입력하면 다시 시도합니다.`), pwField(pw),
-        !isTemp ? el('label.check', toList, ` 이 프로파일의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''} — 다음부터 자동으로 시도`) : null,
+        !isTemp ? el('label.check', toList, ` 이 서버의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''} — 다음부터 자동으로 시도`) : null,
         !isTemp ? lLabel : null,
-        !isTemp && p.pwMode !== 'multi' ? el('label.check', toProfile, ' 이 프로파일의 비밀번호를 이것으로 바꿈') : null),
+        !isTemp && p.pwMode !== 'multi' ? el('label.check', toProfile, ' 저장된 비밀번호를 이것으로 바꿈') : null),
       buttons: [{ label: '취소', value: null }, { label: '다시 연결', primary: true, value: () => ({ password: pw.value }),
         validate: () => { if (!pw.value) { toast('비밀번호를 입력하세요.', 'error'); return false; } return true; } }],
     });
@@ -370,7 +372,6 @@ const Profiles = {
         else f.password.value = a.password;
       }
       if (a.path) f.remoteDir.value = a.path;
-      if (!f.name.value) f.name.value = a.host;
       return true;
     };
     f.addr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (fillFromAddr(f.addr.value)) { f.addr.value = ''; f.password.focus(); } else toast('형식: user@host:port', 'error'); } });
@@ -424,12 +425,12 @@ const Profiles = {
       keyRow, ppRow,
       row('인코딩', f.encoding, '기본은 자동 감지: 한글이 깨져 보이면 EUC-KR(CP949)로 알아서 바꿉니다. 직접 고르면 그 값으로 고정됩니다. (탭에서도 바로 변경 가능)'),
       row('서버 시작 폴더', f.remoteDir),
-      row('즐겨찾기 폴더', bmEd.el, '파일 관리자 ★ 메뉴와 프로파일 우클릭 메뉴에 나옵니다. 내 PC 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 프로파일을 내보내면 함께 들어갑니다.'),
+      row('즐겨찾기 폴더', bmEd.el, '파일 화면의 ★ 메뉴와 서버 목록의 우클릭 메뉴에 나옵니다. 내 PC 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 서버 목록을 내보내면 함께 들어갑니다.'),
       row('파일 내용 변환', el('div',
         el('label.check', { style: { marginTop: '5px' } }, f.convEnabled, ' 다운로드/업로드/편집 시 텍스트 파일 내용의 인코딩 변환'),
         el('div.inline', { style: { marginTop: '6px' } }, el('span.muted', '서버'), f.convRemote, el('span', '⇄'), el('span.muted', '이 PC'), f.convLocal),
         el('div', { style: { marginTop: '6px' } }, f.convExts)),
-        '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. 파일 관리자 툴바에서도 켜고 끌 수 있습니다.'),
+        '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. 파일 화면의 ⋯ 더보기에서도 켜고 끌 수 있습니다.'),
       row('내 PC 시작 폴더', el('div.inline', f.localDir, pickLocal)),
       scRow, insRow),
       State.info && !State.info.encryptAvailable ? el('div.warn', '⚠ 이 시스템에서 OS 암호화를 사용할 수 없어 비밀번호가 난독화만 된 상태로 저장됩니다.') : null);
@@ -476,22 +477,25 @@ const Profiles = {
       testBtn.disabled = false;
     };
 
+    let connect = false; // [저장하고 연결]
     const result = await modal({
-      title: isNew ? '새 서버 추가' : '서버(프로파일) 편집',
+      title: isNew ? '새 서버 추가' : '서버 편집',
       width: 620,
       body,
       buttons: [
         { label: '취소', value: null },
         !isNew && { label: '다른 이름으로 저장', value: () => collect(true) },
-        { label: '저장', primary: true, value: () => collect(false), validate: () => {
-          if (!f.host.value.trim()) { toast('호스트를 입력하세요.', 'error'); f.host.focus(); return false; }
-          if (f.pwMulti.checked && pwItems.some((it) => !it.id && !it.password && it.label.trim())) {
-            toast('비밀번호 목록에 비밀번호가 비어 있는 항목이 있습니다.', 'error'); return false;
-          }
-          return true;
-        } },
+        { label: '저장', primary: !isNew, value: () => collect(false), validate: () => valid() },
+        isNew && { label: '저장하고 연결', primary: true, value: () => { connect = true; return collect(false); }, validate: () => valid() },
       ].filter(Boolean),
     });
+    function valid() {
+      if (!f.host.value.trim()) { toast('호스트를 입력하세요.', 'error'); f.host.focus(); return false; }
+      if (f.pwMulti.checked && pwItems.some((it) => !it.id && !it.password && it.label.trim())) {
+        toast('비밀번호 목록에 비밀번호가 비어 있는 항목이 있습니다.', 'error'); return false;
+      }
+      return true;
+    }
     function collect(asNew) {
       const out = {
         id: asNew ? undefined : p.id,
@@ -538,7 +542,10 @@ const Profiles = {
         saved = await api.call('profiles:save', result);
       }
       await this.reload();
-      toast('저장했습니다.', 'ok', 1500);
+      if (connect) { App.goServer(this.byId(saved.id)); return saved; }
+      toast(isNew ? '저장했습니다. 목록에서 더블클릭하거나 Enter 를 누르면 연결됩니다.' : '저장했습니다.', 'ok', isNew ? 3500 : 1500);
+      const row = isNew && $(`#profileList .profile[data-id="${saved.id}"]`);
+      if (row) { row.scrollIntoView({ block: 'nearest' }); row.focus(); }
       return saved;
     } catch (e) {
       toast('저장 실패: ' + e.message, 'error');
@@ -551,7 +558,7 @@ const Profiles = {
    * 프로파일 내보내기 (빼내기). preselect: 처음에 체크해 둘 프로파일 id 목록 (없으면 전체)
    */
   async exportAll(preselect) {
-    if (!State.profiles.length) return toast('내보낼 프로파일이 없습니다.', 'error');
+    if (!State.profiles.length) return toast('내보낼 서버가 없습니다.', 'error');
     const sel = new Set(preselect && preselect.length ? preselect : State.profiles.map((p) => p.id));
     const list = el('div.target-list.pick-list');
     const count = el('span.muted.small');
@@ -581,10 +588,10 @@ const Profiles = {
     const pass2 = el('input.input', { type: 'password', placeholder: '암호 확인', disabled: true });
     inc.addEventListener('change', () => { pass.disabled = pass2.disabled = !inc.checked; if (inc.checked) pass.focus(); });
     const r = await modal({
-      title: '📤 프로파일 내보내기',
+      title: '📤 서버 목록 내보내기',
       width: 620,
       body: el('div',
-        el('div.hint', '고른 프로파일을 파일(.json) 하나로 저장합니다. 다른 PC로 옮기거나 백업, 동료에게 전달할 때 쓰세요.'),
+        el('div.hint', '고른 서버를 파일(.json) 하나로 저장합니다. 다른 PC로 옮기거나 백업, 동료에게 전달할 때 쓰세요.'),
         el('div.inline', { style: { margin: '8px 0 4px' } },
           el('button.btn.small', { type: 'button', onclick: () => { State.profiles.forEach((p) => sel.add(p.id)); draw(); } }, '전체 선택'),
           el('button.btn.small', { type: 'button', onclick: () => { sel.clear(); draw(); } }, '선택 해제'),
@@ -595,7 +602,7 @@ const Profiles = {
         pwField(pass), pwField(pass2)),
       buttons: [{ label: '취소', value: null }, { label: '파일로 저장…', primary: true, value: () => ({ inc: inc.checked, pass: pass.value }),
         validate: () => {
-          if (!sel.size) { toast('내보낼 프로파일을 고르세요.', 'error'); return false; }
+          if (!sel.size) { toast('내보낼 서버를 고르세요.', 'error'); return false; }
           if (inc.checked && (!pass.value || pass.value !== pass2.value)) { toast('암호가 비어 있거나 일치하지 않습니다.', 'error'); return false; }
           return true;
         } }],
@@ -606,7 +613,7 @@ const Profiles = {
       const one = ids.length === 1 ? this.byId(ids[0]) : null;
       const suggest = one ? String(one.name || one.host).replace(/[\\/:*?"<>|\s]+/g, '_') : 'remote-profiles';
       const res = await api.call('profiles:export', r.inc, r.pass, ids, suggest);
-      if (res) toast(`${res.count}개 프로파일을 내보냈습니다${r.inc ? ' (비밀번호 포함)' : ''}.\n${res.file}`, 'ok', 5000);
+      if (res) toast(`서버 ${res.count}개를 내보냈습니다${r.inc ? ' (비밀번호 포함)' : ''}.\n${res.file}`, 'ok', 5000);
     } catch (e) { toast('내보내기 실패: ' + e.message, 'error'); }
   },
 
@@ -617,7 +624,7 @@ const Profiles = {
       peek = await api.call('profiles:pickImport', file || null);
       if (!peek) return;
     } catch (e) { return toast('가져오기 실패: ' + e.message, 'error'); }
-    if (!peek.items.length) return toast('파일에 프로파일이 없습니다.', 'error');
+    if (!peek.items.length) return toast('파일에 서버가 없습니다.', 'error');
     const sel = new Set(peek.items.filter((it) => !it.dup).map((it) => it.idx));
     const list = el('div.target-list.pick-list');
     const count = el('span.muted.small');
@@ -630,7 +637,7 @@ const Profiles = {
         list.append(el('label.pick-item', cb,
           el('span', it.name), el('span.muted.small', ` ${it.group ? it.group + ' · ' : ''}${(it.protocol || 'ssh').toUpperCase()} ${it.username ? it.username + '@' : ''}${it.host}:${it.port || ''}`),
           pw ? el('span.small', ' ' + pw) : null,
-          it.dup ? el('span.dup-mark', { title: `이미 있는 프로파일: ${it.dup.name}` }, '이미 있음') : null));
+          it.dup ? el('span.dup-mark', { title: `이미 있는 서버: ${it.dup.name}` }, '이미 있음') : null));
       }
       count.textContent = `${sel.size} / ${peek.items.length}개 선택`;
     };
@@ -642,7 +649,7 @@ const Profiles = {
     const pass = el('input.input', { type: 'password', placeholder: '내보낼 때 지정한 암호' });
     let result = null;
     const r = await modal({
-      title: '📥 프로파일 가져오기',
+      title: '📥 서버 목록 가져오기',
       width: 620,
       body: el('div',
         el('div.hint.break', `${peek.file}${peek.exportedAt ? '  ·  ' + peek.exportedAt.slice(0, 16).replace('T', ' ') + ' 에 내보냄' : ''}`),
@@ -652,13 +659,13 @@ const Profiles = {
           el('span.spacer'), count),
         list,
         dups ? el('div', { style: { marginTop: '8px' } },
-          el('div.field-label', `같은 서버(호스트·포트·사용자)의 프로파일이 이미 ${dups}개 있습니다. 체크한 경우:`),
-          el('div.radio-row', el('label', dupReplace, '기존 프로파일을 덮어쓰기'), el('label', dupNew, '새 프로파일로 따로 추가'))) : null,
+          el('div.field-label', `호스트·포트·사용자가 같은 서버가 이미 ${dups}개 있습니다. 체크한 경우:`),
+          el('div.radio-row', el('label', dupReplace, '기존 서버 정보를 덮어쓰기'), el('label', dupNew, '새 서버로 따로 추가'))) : null,
         peek.encrypted ? el('div', { style: { marginTop: '8px' } }, el('div.field-label', '🔒 비밀번호가 들어 있는 파일입니다. 암호를 입력하세요.'), pwField(pass)) : null),
       buttons: [{ label: '취소', value: null }, { label: '가져오기', primary: true, value: () => result,
         // 가져오기를 여기서 실행: 암호가 틀리면 창을 닫지 않고 다시 입력받음 (틀리면 아무것도 바뀌지 않음)
         validate: async () => {
-          if (!sel.size) { toast('가져올 프로파일을 고르세요.', 'error'); return false; }
+          if (!sel.size) { toast('가져올 서버를 고르세요.', 'error'); return false; }
           if (peek.encrypted && !pass.value) { toast('암호를 입력하세요.', 'error'); pass.focus(); return false; }
           try {
             result = await api.call('profiles:import', peek.file, pass.value, [...sel], dupReplace.checked ? 'replace' : 'new');
@@ -673,7 +680,7 @@ const Profiles = {
     });
     if (!r) return;
     await this.reload();
-    toast(`프로파일 ${r.added}개 추가${r.replaced ? `, ${r.replaced}개 덮어씀` : ''}.`, 'ok', 4000);
+    toast(`서버 ${r.added}개 추가${r.replaced ? `, ${r.replaced}개 덮어씀` : ''}.`, 'ok', 4000);
   },
 
   /** PuTTY · WinSCP · FileZilla 에 저장된 서버 가져오기. file 을 주면 이 PC 대신 그 파일(.xml/.ini/.reg)에서 */

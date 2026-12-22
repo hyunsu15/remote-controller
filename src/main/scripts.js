@@ -75,7 +75,7 @@ class ScriptStore {
     if (ext === '.json') {
       let data;
       try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
-      if (data && Array.isArray(data.profiles)) throw new Error('프로파일 파일입니다. 사이드바의 "프로파일 가져오기"를 쓰세요.');
+      if (data && Array.isArray(data.profiles)) throw new Error('서버 목록 파일입니다. 왼쪽 아래 "📦 서버 목록 가져오기 / 내보내기"를 쓰세요.');
       if (!data || !Array.isArray(data.scripts)) throw new Error('올바른 스크립트 파일이 아닙니다.');
       return {
         file, type: 'bundle',
@@ -190,7 +190,7 @@ function defaultScripts() {
       responders: [],
     },
     {
-      id: crypto.randomUUID(), name: '예제) 로컬 cmd 에서 비밀번호 받기', kind: 'local', useDefault: true,
+      id: crypto.randomUUID(), name: '예제) 내 PC 의 cmd 에서 비밀번호 받기', kind: 'local', useDefault: true,
       interp: 'cmd', outEnc: 'cp949',
       content: [
         '@echo off',

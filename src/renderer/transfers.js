@@ -120,6 +120,8 @@ const Transfers = {
         el('div.xnums.muted', `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}` +
           (j.files > 1 || j.isDir ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
           (j.skipped ? `  ·  건너뜀 ${j.skipped}` : '') +
+          (j.deleted ? `  ·  삭제 ${j.deleted}` : '') +
+          (j.changed ? `  ·  비교 뒤 바뀌어 그대로 둠 ${j.changed}` : '') +
           (j.converted ? `  ·  변환 ${j.converted}` : '') +
           (j.resumed ? `  ·  이어받기 ${j.resumed}` : '') +
           (j.convert ? `  (${j.convert.remote.toUpperCase()}⇄${j.convert.local.toUpperCase()})` : ''))),

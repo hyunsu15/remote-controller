@@ -152,7 +152,7 @@ class Scheduler {
 
   async runRemote(sc, pid, timeoutMs, trigger) {
     let prof;
-    try { prof = this.store.getFull(pid); } catch (_) { return { target: pid, status: 'error', message: '프로파일이 삭제되었습니다.', output: '' }; }
+    try { prof = this.store.getFull(pid); } catch (_) { return { target: pid, status: 'error', message: '서버가 목록에서 삭제되었습니다.', output: '' }; }
     const target = `${prof.name || prof.host} (${prof.username ? prof.username + '@' : ''}${prof.host})`;
     let out = '';
     const session = new TerminalSession('sch' + (++this.seq), prof, (ch, _id, data) => {

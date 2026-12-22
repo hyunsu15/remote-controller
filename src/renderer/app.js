@@ -233,7 +233,7 @@ const App = {
     if (info.kind === 'batch') return this.openBatch();
     if (info.kind === 'local') return this.openLocal();
     const p = (info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id));
-    if (!p) return toast('프로파일이 삭제되어 다시 열 수 없습니다.', 'error');
+    if (!p) return toast('서버 목록에서 삭제되어 다시 열 수 없습니다.', 'error');
     if (info.kind === 'tail') return this.openTail({ ...info.src, profile: p });
     // 닫을 때 보이던 파일/터미널 모양 그대로
     const v = info.view || {};
@@ -316,8 +316,8 @@ const App = {
       tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 새 탭으로 열기', action: () => this.openTerminal(tab.profile) },
-      tab.profile && !tab.profile.temp && { label: '프로파일 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
-      tab.profile && tab.profile.temp && { label: '💾 프로파일로 저장…', action: () => saveTempProfile(tab.profile) },
+      tab.profile && !tab.profile.temp && { label: '서버 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
+      tab.profile && tab.profile.temp && { label: '💾 서버 목록에 저장…', action: () => saveTempProfile(tab.profile) },
       tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
       '-',
       tab.profile && { label: '⫿ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
@@ -471,12 +471,12 @@ async function quickConnect(mode, str, proto) {
 }
 
 async function saveTempProfile(p) {
-  const name = await promptText('프로파일로 저장', '이름', p.name || p.host);
+  const name = await promptText('서버 목록에 저장', '이름', p.name || p.host);
   if (name == null) return;
   try {
     const saved = await api.call('profiles:saveTemp', p.id, { name: name || p.host });
     await Profiles.reload();
-    toast('저장했습니다. 프로파일 편집에서 그룹/인코딩 등을 설정할 수 있습니다.', 'ok');
+    toast('저장했습니다. 그룹·인코딩 등은 이 창에서 설정할 수 있습니다.', 'ok');
     Profiles.edit(Profiles.byId(saved.id));
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -548,7 +548,7 @@ async function init() {
     const r = e.target.getBoundingClientRect();
     showMenu(r.left, r.bottom + 2, [
       { label: '서버 추가', key: Keys.label('app.newServer'), action: () => Profiles.edit(null) },
-      { label: '❔ 도움말 / 단축키', key: Keys.label('app.help'), action: () => Help.open() },
+      { label: '도움말 / 단축키', key: Keys.label('app.help'), action: () => Help.open() },
       '-',
       { label: '📥 다른 프로그램에서 가져오기 (PuTTY · WinSCP · FileZilla)…', action: () => Profiles.importApps() },
       { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },

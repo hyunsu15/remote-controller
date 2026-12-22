@@ -64,14 +64,16 @@ function toast(text, type = 'info', ms = 3500) {
  * modal({title, body: Node, buttons:[{label, value, primary, danger}], width, onOpen})
  * → Promise<value>  (Esc/배경 클릭 → null)
  * 버튼에 validate: () => bool|Promise<bool> 가 있으면 false 일 때 닫지 않음
+ * sticky: 바깥을 눌러도 닫지 않음 (Esc 는 닫힘)
  */
-function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true }) {
+function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false }) {
   return new Promise((resolve) => {
     const root = $('#modalRoot');
     const prevFocus = document.activeElement;
     const close = (v) => {
       back.remove();
       document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('focusin', onFocus, true);
       if (prevFocus && prevFocus.focus) try { prevFocus.focus(); } catch (_) {}
       resolve(v);
     };
@@ -90,7 +92,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
       el('div.modal-body', body || ''),
       btnRow);
     const back = el('div.modal-back', {
-      onmousedown: (e) => { if (e.target === back && dismissable) close(null); },
+      onmousedown: (e) => { if (e.target === back && dismissable && !sticky) close(null); },
     }, box);
     const onKey = (e) => {
       if (root.lastElementChild !== back) return; // 위에 다른 창이 떠 있으면 그 창이 처리
@@ -100,7 +102,17 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
         if (prim >= 0) { e.preventDefault(); btnRow.children[prim].click(); }
       }
     };
+    // 창이 떠 있는 동안 뒤에서 열리던 터미널이 초점을 가져가면 되돌린다 (비밀번호가 다른 곳에 입력되지 않게)
+    let last = null;
+    const onFocus = (e) => {
+      if (root.lastElementChild !== back) return;
+      if (back.contains(e.target)) { last = e.target; return; }
+      if (e.target.closest && e.target.closest('#ctxMenu')) return;
+      const to = last && last.isConnected ? last : first || btnRow.querySelector('.primary');
+      if (to) to.focus();
+    };
     document.addEventListener('keydown', onKey, true);
+    document.addEventListener('focusin', onFocus, true);
     root.append(back);
     const first = box.querySelector('input,textarea,select');
     setTimeout(() => { if (first) { first.focus(); if (first.select) first.select(); } else btnRow.lastChild && btnRow.querySelector('.primary')?.focus(); }, 0);
@@ -155,17 +167,38 @@ function pwField(input, opts = {}) {
   return wrap;
 }
 
+/** 항목에 sub: [항목…] 을 주면 마우스를 올리거나 누를 때 옆으로 펼쳐지는 하위 메뉴가 된다 (한 단계) */
 function showMenu(x, y, items) {
   const m = $('#ctxMenu');
   m.innerHTML = '';
-  for (const it of items) {
-    if (!it) continue;
-    if (it === '-') { m.append(el('div.ctx-sep')); continue; }
-    if (it.header) { m.append(el('div.ctx-item.header', it.label)); continue; }
-    m.append(el('div.ctx-item' + (it.disabled ? '.disabled' : '') + (it.danger ? '.danger' : ''), {
-      onclick: () => { if (it.disabled) return; hideMenu(); it.action(); },
-    }, el('span', it.label), it.key ? el('span.ctx-key', it.key) : null));
-  }
+  let timer = null;
+  const closeSub = () => { clearTimeout(timer); $$('.ctx-sub', m).forEach((s) => s.remove()); $$('.ctx-item.open', m).forEach((r) => r.classList.remove('open')); };
+  const openSub = (row, sub) => {
+    if (row.classList.contains('open')) return;
+    closeSub();
+    row.classList.add('open');
+    const box = el('div.ctx.ctx-sub');
+    fill(box, sub, false);
+    m.append(box);
+    const r = row.getBoundingClientRect(), b = box.getBoundingClientRect(), mr = m.getBoundingClientRect();
+    const left = mr.right - 2 + b.width <= window.innerWidth - 4 ? mr.right - 2 : Math.max(4, mr.left - b.width + 2);
+    box.style.left = left + 'px';
+    box.style.top = Math.max(4, Math.min(r.top - 5, window.innerHeight - b.height - 4)) + 'px';
+  };
+  const fill = (box, list, top) => {
+    for (const it of list) {
+      if (!it) continue;
+      if (it === '-') { box.append(el('div.ctx-sep')); continue; }
+      if (it.header) { box.append(el('div.ctx-item.header', it.label)); continue; }
+      const row = el('div.ctx-item' + (it.disabled ? '.disabled' : '') + (it.danger ? '.danger' : '') + (it.sub ? '.has-sub' : ''), {
+        onclick: () => { if (it.disabled) return; if (it.sub) return openSub(row, it.sub); hideMenu(); it.action(); },
+      }, el('span', it.label), it.sub ? el('span.ctx-key', '▸') : it.key ? el('span.ctx-key', it.key) : null);
+      if (top) row.addEventListener('mouseenter', () => { clearTimeout(timer); timer = setTimeout(() => (it.sub && !it.disabled ? openSub(row, it.sub) : closeSub()), 120); });
+      box.append(row);
+    }
+    if (!top) box.addEventListener('mouseenter', () => clearTimeout(timer));
+  };
+  fill(m, items, true);
   m.classList.remove('hidden');
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(x, window.innerWidth - r.width - 4) + 'px';
@@ -174,6 +207,11 @@ function showMenu(x, y, items) {
 function hideMenu() { $('#ctxMenu').classList.add('hidden'); }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctxMenu')) hideMenu(); });
 window.addEventListener('blur', hideMenu);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('#ctxMenu').classList.contains('hidden')) return;
+  e.preventDefault(); e.stopImmediatePropagation(); // 메뉴만 닫고 뒤의 창·터미널에는 넘기지 않음
+  hideMenu();
+}, true);
 
 /* 공용 상태 */
 const State = {
@@ -189,15 +227,22 @@ function encodingSelect(value, onchange) {
   const autoOpt = el('option', { value: 'auto' }, '자동 감지');
   const s = el('select.enc-select', {
     title: '문자 인코딩 — "자동 감지"는 한글이 깨져 보이면 EUC-KR(CP949)로 알아서 바꿉니다. 직접 고르면 그 값으로 고정됩니다.',
-    onchange: () => onchange(s.value),
+    onchange: () => { onchange(s.value); s.sync(); },
   }, autoOpt, State.encodings.map((e) => el('option', { value: e.id }, e.label)));
   s.value = value || 'auto';
-  s.setDetected = (d) => { autoOpt.textContent = d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; };
+  let found = null;
+  s.sync = () => { if (s.wrap) s.wrap.classList.toggle('hidden', s.value === 'auto' && (!found || found === 'utf8')); };
+  s.setDetected = (d) => { found = d; autoOpt.textContent = d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; s.sync(); };
+  /** ⋯ 더보기 에 넣는 항목 */
+  s.menuItem = () => ({
+    label: `한글 인코딩: ${s.selectedOptions[0].textContent}`,
+    sub: [...s.options].map((o) => ({ label: (o.selected ? '● ' : '○ ') + o.textContent, action: () => { s.value = o.value; onchange(o.value); s.sync(); } })),
+  });
   return s;
 }
 
-/** 이름을 붙인 인코딩 선택칸 */
-function labeledEnc(sel) { return el('label.enc-wrap', { title: sel.title }, '한글 인코딩', sel); }
+/** 이름을 붙인 인코딩 선택칸. 평소에는 숨기고(⋯ 더보기에서 고름), 직접 골랐거나 자동으로 EUC-KR 로 바뀌었을 때만 보인다 */
+function labeledEnc(sel) { sel.wrap = el('label.enc-wrap', { title: sel.title }, '한글 인코딩', sel); sel.sync(); return sel.wrap; }
 
 /** 툴바 끝의 [⋯ 더보기]. items(): showMenu 항목 */
 function moreBtn(items) {
@@ -213,12 +258,14 @@ function tidyMenu(items) {
 /**
  * 재연결 버튼 (터미널·파일 툴바의 상태 표시 바로 옆). 끊기면 눈에 띄게 바뀐다.
  * btn.setState('open'|'connecting'|'closed')
+ * quiet: 끊겼을 때만 보임 (평소에는 ⋯ 더보기에서)
  */
-function reconnectBtn(onClick, compact) {
+function reconnectBtn(onClick, compact, quiet) {
   const b = el('button.btn.small.reconnect', { type: 'button', onclick: onClick });
   b.setState = (st) => {
     const closed = st === 'closed';
     b.classList.toggle('attention', closed);
+    b.classList.toggle('hidden', !!quiet && !closed);
     b.textContent = closed ? '⟳ 다시 연결' : (compact ? '⟳' : '⟳ 재연결');
     b.title = `${closed ? '다시 연결' : '연결을 끊고 다시 연결'} (${Keys.label('app.reconnect')})`;
   };

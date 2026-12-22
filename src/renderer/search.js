@@ -7,7 +7,7 @@
 const ContentSearch = {
   async open(pane, dir) {
     const tab = pane.tab;
-    if (pane.isRemote && !tab.isSSH) return toast('FTP 는 서버에서 명령을 실행할 수 없어 내용 검색을 지원하지 않습니다. SSH(SFTP) 프로파일로 접속하세요.', 'error', 5000);
+    if (pane.isRemote && !tab.isSSH) return toast('FTP 는 서버에서 명령을 실행할 수 없어 내용 검색을 지원하지 않습니다. SSH(SFTP) 로 접속하세요.', 'error', 5000);
     if (pane.isRemote && !tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
     if (!pane.isRemote && (!pane.cwd || pane.cwd === '::drives')) return toast('검색할 내 PC 폴더를 먼저 여세요.', 'error');
     const key = pane.isRemote ? 'remote' : 'local';
