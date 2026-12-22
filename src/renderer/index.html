@@ -42,7 +42,7 @@
           <p id="welcomeHave" class="welcome-have"></p>
           <ol class="steps">
             <li id="welcomeStepAdd"><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. PuTTY·WinSCP·FileZilla 를 쓰고 있었다면 서버 목록을 그대로 가져올 수 있습니다. (한 번만 쓸 거면 왼쪽 위 칸에 <code>사용자@주소</code> 입력 후 Enter)</li>
-            <li><b>연결</b> — 왼쪽 목록의 서버를 <b>더블클릭</b>합니다. 위에는 파일, 아래에는 터미널이 열립니다. 하나만 보려면 탭 바로 아래 <b>🗂 파일</b> · <b>⌨ 터미널</b> 버튼으로 켜고 끕니다.</li>
+            <li><b>연결</b> — 왼쪽 목록에서 서버를 고르고 <b>연결</b>을 누르거나 <b>더블클릭</b>합니다. 위에는 파일, 아래에는 터미널이 열립니다. 하나만 보려면 탭 바로 아래 <b>🗂 파일</b> · <b>⌨ 터미널</b> 버튼으로 켜고 끕니다.</li>
             <li><b>파일 옮기기</b> — 파일 화면에서 왼쪽(내 PC)과 오른쪽(서버) 사이로 <b>끌어다 놓으면</b> 업로드·다운로드됩니다. 서버 파일을 더블클릭하면 열어서 고치고, 저장하면 자동으로 올라갑니다.</li>
           </ol>
           <p class="muted small">한글이 깨지면 자동으로 인코딩을 바꿉니다 · 단축키와 사용법은 <b>F1</b></p>
@@ -55,7 +55,8 @@
       <section id="xferPanel">
         <div class="xfer-head">
           <span class="title">전송</span>
-          <span id="xferSummary" class="muted"></span>
+          <span id="xferSummary" class="muted" title="누르면 전송 목록을 펼치거나 접습니다"></span>
+          <button class="icon-btn tiny hidden" id="btnXferCancel" title="이 전송 취소">✕</button>
           <span class="spacer"></span>
           <label class="muted">같은 이름이 있으면
             <select id="xferPolicy">

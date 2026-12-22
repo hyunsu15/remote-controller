@@ -60,7 +60,7 @@ class BatchTab {
         const cb = el('input', { type: 'checkbox', checked: this.checked.has(p.id) });
         cb.addEventListener('change', () => { cb.checked ? this.checked.add(p.id) : this.checked.delete(p.id); this.save(); });
         this.hostList.append(el('label.batch-host', cb, el('span.dot', { style: { background: p.color || '#5b8def' } }),
-          el('span', p.name || p.host), el('span.muted.small', ` ${p.host}`)));
+          el('span', p.name || p.host), el('span.muted.small', ' ' + Profiles.addrOf(p))));
       }
     }
   }

@@ -20,9 +20,12 @@ const Transfers = {
       this.summary();
     });
     $('#btnXferToggle').addEventListener('click', () => this.toggle());
+    $('#xferSummary').addEventListener('click', () => this.toggle());
+    $('#btnXferCancel').addEventListener('click', () => { const a = this.activeJobs; if (a.length === 1) api.call('xfer:cancel', a[0].id); });
     const h = parseInt(localStorage.getItem('xferHeight') || '170', 10);
     $('#xferPanel').style.height = h + 'px';
-    // 평소에는 접어 두고 전송할 때만 펼친다. 할 일이 없을 때 직접 펼치면 계속 펼쳐 둔다
+    // 평소에도 전송 중에도 접어 두고 진행률은 한 줄로 보인다 (파일 목록이 밀리지 않게). 오류가 나면 펼친다.
+    // 할 일이 없을 때 직접 펼치면 계속 펼쳐 둔다
     this.pinned = localStorage.getItem('xferPinned') === 'yes';
     this.collapse(!this.pinned);
     makeSplitter($('#splitter-xfer'), {
@@ -41,13 +44,13 @@ const Transfers = {
   },
 
   get collapsed() { return $('#xferPanel').classList.contains('collapsed'); },
-  get active() { return [...this.jobs.values()].some((j) => ['queued', 'running'].includes(j.status)); },
+  get activeJobs() { return [...this.jobs.values()].filter((j) => ['queued', 'running'].includes(j.status)); },
+  get active() { return this.activeJobs.length > 0; },
   toggle() { this.byUser(this.collapsed); },
 
   /** 사용자가 직접 펼치거나 접음 */
   byUser(open) {
     clearTimeout(this.foldTimer);
-    this.closedNow = !open && this.active; // 전송 중에 접으면 이번 전송이 끝날 때까지 다시 펼치지 않음
     if (!open || !this.active) { this.pinned = open; localStorage.setItem('xferPinned', open ? 'yes' : 'no'); }
     this.collapse(!open);
   },
@@ -56,16 +59,16 @@ const Transfers = {
     $('#xferPanel').classList.toggle('collapsed', c);
     $('#btnXferToggle').textContent = c ? '▴' : '▾';
     $('#btnXferToggle').title = c ? '전송 목록 펼치기' : '전송 목록 접기';
+    this.summary();
     window.dispatchEvent(new Event('resize'));
   },
 
-  /** 전송을 시작할 때 */
-  expand() { clearTimeout(this.foldTimer); if (this.collapsed && !this.closedNow) this.collapse(false); },
+  /** 오류가 났을 때: 이유와 다시 시도 버튼이 보이게 */
+  expand() { clearTimeout(this.foldTimer); if (this.collapsed) this.collapse(false); },
 
   /** 모두 끝나면 잠시 뒤 접는다. 오류가 있거나 마우스를 올려 보는 중이면 그대로 둔다 */
   foldLater() {
     clearTimeout(this.foldTimer);
-    this.closedNow = false;
     if (this.pinned || this.collapsed) return;
     this.foldTimer = setTimeout(() => {
       if (this.pinned || this.active || [...this.jobs.values()].some((j) => j.status === 'error')) return;
@@ -76,10 +79,11 @@ const Transfers = {
   FOLD_MS: 5000,
 
   update(j) {
-    const was = this.active;
+    const was = this.active, before = this.jobs.get(j.id);
     this.jobs.set(j.id, j);
-    if (!was && this.active) this.expand();
+    if (!was && this.active) clearTimeout(this.foldTimer);
     else if (was && !this.active) this.foldLater();
+    if (j.status === 'error' && (!before || before.status !== 'error')) this.expand();
     // 속도 계산 (이동 평균)
     const now = Date.now();
     const sp = this.speed.get(j.id);
@@ -158,7 +162,25 @@ const Transfers = {
     const q = all.filter((j) => j.status === 'queued').length;
     const err = all.filter((j) => j.status === 'error').length;
     $('#btnXferClear').classList.toggle('hidden', all.length === run + q);
-    $('#xferSummary').textContent = all.length ? `진행 ${run} · 대기 ${q} · 완료 ${all.filter((j) => j.status === 'done').length}${err ? ` · 오류 ${err}` : ''}` : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
+    const a = this.activeJobs, box = $('#xferSummary');
+    $('#btnXferCancel').classList.toggle('hidden', !this.collapsed || a.length !== 1);
+    if (this.collapsed && a.length) return box.replaceChildren(...this.oneLine(a));
+    const last = this.collapsed && all.filter((j) => j.endedAt).sort((x, y) => y.endedAt - x.endedAt)[0];
+    const mark = last && { done: '✔', error: '✘', cancelled: '취소됨:', skipped: '건너뜀:' }[last.status];
+    box.textContent = all.length ? (mark ? `${mark} ${last.name}  ·  ` : '') + `진행 ${run} · 대기 ${q} · 완료 ${all.filter((j) => j.status === 'done').length}${err ? ` · 오류 ${err}` : ''}` : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
+  },
+
+  /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
+  oneLine(a) {
+    const j = a.find((x) => x.status === 'running') || a[0];
+    const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : 0;
+    const bps = (this.speed.get(j.id) || {}).bps || 0;
+    const left = bps && j.totalBytes ? fmtDuration((j.totalBytes - j.doneBytes) / bps) : '';
+    return [
+      el('span.xn-name', j.name),
+      el('span.bar', el('span.fill', { style: { width: pct.toFixed(1) + '%' } })),
+      el('span.xn-num', `${Math.floor(pct)}%${bps ? `  ·  ${fmtSize(bps)}/s` : ''}${left ? `  ·  ${left}` : ''}${a.length > 1 ? `  ·  외 ${a.length - 1}개` : ''}`),
+    ];
   },
 
   async ask(q) {

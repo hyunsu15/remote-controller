@@ -59,6 +59,12 @@ const Profiles = {
     } else if (q && !list.childElementCount) {
       list.append(el('div.empty', '맞는 서버가 없습니다.', el('div.small', { style: { marginTop: '6px' } }, '바로 연결하려면 사용자@주소 로 입력하세요.', el('br'), '예) root@192.168.0.10')));
     }
+    // 고른 서버는 [연결] 버튼이 늘 보인다. 고른 적이 없으면 맨 위 서버
+    if (!q) {
+      const rows = [...list.querySelectorAll('.profile[data-id]')];
+      const on = rows.find((r) => r.dataset.id === this.selId) || (this.byId(this.selId) ? null : rows[0]);
+      if (on) on.classList.add('selected');
+    }
     // Enter 를 누르면 연결될 줄 표시
     const target = q && Finder.target(raw);
     if (target) { target.classList.add('enter-target'); target.append(el('span.enter-hint', 'Enter')); }
@@ -66,6 +72,21 @@ const Profiles = {
     const n = State.profiles.length;
     for (const id of ['#btnWelcomeAdd', '#btnWelcomeImport', '#welcomeStepAdd']) $(id).style.display = n ? 'none' : '';
     $('#welcomeHave').textContent = n ? `저장한 서버가 ${n}개 있습니다. 왼쪽 목록에서 더블클릭하면 연결됩니다.` : '';
+  },
+
+  selId: localStorage.getItem('selServer'),
+  select(id) {
+    this.selId = id;
+    localStorage.setItem('selServer', id);
+    for (const r of document.querySelectorAll('#profileList .profile[data-id]')) r.classList.toggle('selected', r.dataset.id === id);
+  },
+
+  /** 이름 옆·아래에 붙는 주소. 이름에 이미 나온 부분은 빼고 보여 준다 */
+  addrOf(p) {
+    const name = p.name || p.host, user = p.username ? p.username + '@' : '';
+    if (name === user + p.host) return `포트 ${p.port}`;
+    if (name === p.host) return `${p.username ? p.username + ' · ' : ''}포트 ${p.port}`;
+    return `${user}${p.host}:${p.port}`;
   },
 
   /** 저장하지 않고 바로 연결하는 줄 */
@@ -88,6 +109,8 @@ const Profiles = {
   renderItem(p) {
     const item = el('div.profile', {
       dataset: { id: p.id }, tabIndex: 0,
+      onmousedown: () => this.select(p.id),
+      onfocus: () => this.select(p.id),
       ondblclick: () => this.connectDefault(p),
       onkeydown: (e) => { if (e.key === 'Enter') this.connectDefault(p); if (e.key === 'Delete') this.remove(p); if (e.key === 'F2') this.edit(p); },
       oncontextmenu: (e) => { e.preventDefault(); this.menu(p, e.clientX, e.clientY); },
@@ -96,7 +119,7 @@ const Profiles = {
     el('span.conn-dot'),
     el('div.pinfo',
       el('div.pname', p.name || p.host),
-      el('div.psub', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`)),
+      el('div.psub', this.addrOf(p))),
     this.usesList(p) ? el('span.badge.vault', { title: `비밀번호 ${p.pwList.length}개 중 자동 시도` }, '🔑') : null,
     el('span.badge.tab-count.hidden'),
     el('span.badge.' + (p.protocol || 'ssh'), this.protoLabel(p)),

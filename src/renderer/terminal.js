@@ -63,7 +63,7 @@ class TerminalTab {
       else if (st.hidden) this.setStatus('closed', '연결 끊김 · 탭을 열면 다시 연결');
       else if (st.cancelled) { this.setStatus('closed', '연결 끊김'); this.term.write('\x1b[90m[자동 재연결을 취소했습니다. Enter 를 누르면 다시 연결합니다.]\x1b[0m\r\n'); }
     });
-    // 파일과 묶인 경우 📂 현재 폴더로 · 🔗 따라가기 (Dock 이 채움)
+    // 파일과 묶인 경우 📂 터미널을 이 폴더로 · 🔗 따라가기 (Dock 이 채움)
     this.linkBox = el('span.inline.link-tools.hidden');
     if (!E) this.link = this.dock = new Dock(this, 'files');
     this.el = el(E ? 'div.term-panel' : 'div.tabview.term-view',
@@ -243,7 +243,29 @@ class TerminalTab {
 
   async paste() {
     const s = await api.call('clip:read');
-    if (s && this.termId && this.state === 'open') this.term.paste(s);
+    if (!s || !this.termId || this.state !== 'open') return;
+    if (!(await this.confirmPaste(s))) return;
+    if (this.termId && this.state === 'open') this.term.paste(s); // 묻는 동안 끊겼을 수 있음
+  }
+
+  /** 여러 줄이면 줄마다 바로 실행될 수 있어 내용을 보여 주고 묻는다. vi 같은 전체 화면 프로그램 안에서는 묻지 않음 */
+  async confirmPaste(s) {
+    const lines = s.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/);
+    if (lines.length < 2 || !Settings.get('confirmPaste') || this.term.buffer.active.type !== 'normal') return true;
+    const never = el('input', { type: 'checkbox' });
+    const n = !this.embedded && App.broadcast.has(this) ? App.broadcast.size : 1;
+    const SHOW = 200;
+    const ok = await modal({
+      title: `${lines.length}줄을 붙여넣을까요?`, width: 620,
+      body: el('div',
+        el('div', `${this.profile.name || this.profile.host} 터미널에 붙여넣습니다. 서버에 따라 줄마다 바로 실행될 수 있습니다.`),
+        n > 1 ? el('div.warn', `⚠ 동시 입력 중이라 터미널 ${n}개에 똑같이 들어갑니다.`) : null,
+        el('div.paste-view.mono', lines.slice(0, SHOW).join('\n') + (lines.length > SHOW ? `\n… (${lines.length - SHOW}줄 더 있음)` : '')),
+        el('label.check', never, ' 다음부터 묻지 않음 (⚙ 환경 설정 → 연결 · 터미널에서 다시 켜기)')),
+      buttons: [{ label: '취소', value: false, focus: true }, { label: '붙여넣기', primary: true, value: true }],
+    });
+    if (ok && never.checked) Settings.set('confirmPaste', false);
+    return !!ok;
   }
 
   rightClick(e) {

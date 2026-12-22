@@ -3,7 +3,7 @@
  * 터미널 ↔ 파일 결합 패널 (한 탭 안에 위/아래로 붙는 패널).
  * 터미널 탭에 파일을 붙이든, 파일 탭에 터미널을 붙이든 같은 규칙으로 동작한다.
  *  - 툴바에는 자주 쓰는 것만 두고 나머지(새 탭 · 위아래 바꾸기 · 연결 끊기 …)는 [⋯ 더보기] 에 모은다
- *  - 📂 현재 폴더로 는 항상 "터미널" 툴바에. 🔗 따라가기 는 켰을 때만 보이고, 켜는 것은 터미널 ⋯ 메뉴에서
+ *  - 📂 터미널을 이 폴더로 는 항상 "터미널" 툴바에. 🔗 따라가기 는 켰을 때만 보이고, 켜는 것은 터미널 ⋯ 메뉴에서
  *  - IDE 처럼 "터미널" 기준 규칙 하나: 터미널 위치(위/아래)와 터미널 높이를 두 경우가 같이 쓴다.
  *    터미널 탭에서 파일을 붙이든 파일 탭에서 터미널을 붙이든 터미널은 같은 자리·같은 높이에 온다.
  *    경계선을 끌면 언제나 터미널 높이가 바뀌고, 나머지는 파일이 채운다.
@@ -58,7 +58,11 @@ class Dock {
     });
     this.split.addEventListener('dblclick', () => this.snap());
     // 터미널 툴바에 들어가는 연결 버튼 (어느 쪽이 위든 터미널 쪽)
-    this.cdBtn = el('button.btn.small', { title: '터미널을 파일 패널(서버)의 현재 폴더로 cd', onclick: () => this.termCd(this.files && this.files.remote.cwd) }, '📂 현재 폴더로');
+    this.cdBtn = el('button.btn.small', {
+      onclick: () => this.termCd(this.files && this.files.remote.cwd),
+      onmouseenter: (e) => { e.currentTarget.title = this.cdTitle(); },
+      title: this.cdTitle(),
+    }, '📂 터미널을 이 폴더로');
     this.followBtn = el('button.btn.small', { onclick: (e) => this.followMenu(e) });
     this.drawFollow();
     // [🗂 파일][⌨ 터미널] 켜기/끄기
@@ -66,6 +70,11 @@ class Dock {
     this.viewBtns = { files: vb('files', '🗂 파일'), term: vb('term', '⌨ 터미널') };
     this.viewBox = el('span.view-toggles', this.viewBtns.files, this.viewBtns.term);
     Dock.all.add(this);
+  }
+
+  cdTitle() {
+    const d = this.files && this.files.remote.cwd;
+    return `서버 파일 패널에 열린 폴더로 터미널을 옮깁니다${d ? `\ncd ${d}` : ' (cd)'}`;
   }
 
   get shown() { return !this.wrap.classList.contains('hidden'); }

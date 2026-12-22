@@ -56,12 +56,12 @@ class Pane {
       B('⟳', '새로고침 (F5)', () => this.refresh()),
       this.complete.box,
       B('★', '즐겨찾기 / 최근 폴더', (e) => this.bookmarkMenu(e)),
-      el('button.icon-btn.pane-more', { title: `더보기 — 홈 폴더, ${this.isRemote ? '숨김 파일, 한글 인코딩' : '폴더 선택, 숨김 파일'}`, onclick: (e) => this.moreMenu(e) }, '⋯'));
+      this.tab.dropLocal ? el('button.icon-btn.pane-more', { title: '더보기 — 홈 폴더, 폴더 선택, 숨김 파일', onclick: (e) => this.moreMenu(e) }, '⋯') : null);
     // 고른 것이 있을 때만 보이는 버튼 (자리는 남겨 두어 목록이 움직이지 않게)
     this.renameBtn = el('button.btn.small.idle', { onclick: () => this.rename(), title: '이름 바꾸기 (F2)' }, '이름 변경');
     this.removeBtn = el('button.btn.small.idle', { onclick: () => this.remove(), title: this.isRemote ? '서버에서 영구 삭제 (Delete)' : '휴지통으로 보냅니다 (Delete)' }, '삭제');
     this.tools = el('div.pane-tools',
-      el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로 만들기'),
+      el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로', el('span.wide-only', ' 만들기')),
       this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
         : this.isRemote
           ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
@@ -88,16 +88,19 @@ class Pane {
     this.setupDrop(this.listEl, null);
   }
 
-  /** 경로 줄의 [⋯] */
-  moreMenu(e) {
-    const r = e.currentTarget.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 2, tidyMenu([
+  /** 이 패널에 할 일. 서버 화면은 [⋯ 파일 더보기] 안에, 내 PC 파일 정리는 경로 줄의 [⋯] 에 */
+  moreItems() {
+    return tidyMenu([
       { label: '⌂ 홈 폴더로', action: () => this.home() },
       !this.isRemote && { label: '📂 폴더 선택…', action: async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); } },
       '-',
       { label: `${this.showHidden ? '☑' : '☐'} 숨김 파일 보기`, action: () => this.toggleHidden() },
-      this.encSel && this.encSel.menuItem(),
-    ]));
+    ]);
+  }
+
+  moreMenu(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 2, this.moreItems());
   }
 
   toggleHidden() {
@@ -787,9 +790,23 @@ class FilesTab {
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e.currentTarget) }),
         el('button.btn.small', { title: `하위 폴더 전체에서 이름으로 찾기 (${Keys.label('files.quickOpen')})`, onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
         moreBtn('파일', (btn) => this.moreItems(btn))),
+      this.buildTip(),
       this.body, ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
     this.applyLayout();
     if (this.dock) this.dock.attach();
+  }
+
+  /** 처음 한 번만 보이는 안내. 닫으면 열린 탭 모두에서 사라지고 다시 나오지 않는다 */
+  buildTip() {
+    if (localStorage.getItem('srvTipDone')) return null;
+    const B = (t) => el('b', t);
+    return el('div.pc-tip.srv-tip',
+      el('div.pc-tip-title', '💡 처음이세요? 이렇게 씁니다'),
+      el('ol',
+        el('li', B('파일 옮기기'), ': 내 PC 와 서버 사이로 끌어다 놓거나, 파일을 고르고 ', B('업로드 ▶'), ' · ', B('◀ 다운로드'), '를 누르세요.'),
+        el('li', B('서버 파일 고치기'), ': 더블클릭해서 열고 저장하면 자동으로 올라갑니다. 다른 일은 우클릭하면 나옵니다.'),
+        el('li', this.isSSH ? ['왼쪽 위 ', B('🗂 파일'), ' · ', B('⌨ 터미널'), ' 버튼으로 각각 보이거나 숨깁니다. '] : null, '더 궁금하면 ', el('kbd', Keys.label('app.help') || 'F1'), ' 도움말에서 찾아보세요.')),
+      el('button.btn.small.primary', { type: 'button', onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); } }, '알겠어요'));
   }
 
   /** 툴바 [⋯ 더보기] */
@@ -800,6 +817,10 @@ class FilesTab {
       { label: '🔎 파일 내용에서 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
+      '-',
+      { label: '내 PC 패널', sub: this.local.moreItems() },
+      { label: '서버 패널', sub: this.remote.moreItems() },
+      this.remote.encSel.menuItem(),
       '-',
       { label: this.vertical ? '⇆ 내 PC / 서버를 좌우로 놓기' : '⇅ 내 PC / 서버를 위아래로 놓기', action: () => Settings.set('filesLayout', this.vertical ? 'h' : 'v') },
       ...items,
@@ -1046,7 +1067,6 @@ class FilesTab {
         direction, items, destDir,
         convert: this.convertOpt(),
       });
-      Transfers.expand();
     } catch (e) { toast('전송 시작 실패: ' + e.message, 'error'); }
   }
 
@@ -1059,7 +1079,7 @@ class FilesTab {
     // 내 PC 쪽 (다른 파일 탭의 왼쪽 패널, 내 PC 탭)
     if (d.side === 'local') {
       if (pane.isRemote) return this.transfer('up', d.items, destDir);
-      return api.call('xfer:local', { tabUid: this.uid, label: '내 PC', move: false, items: d.items, destDir }).then(() => Transfers.expand(), (e) => toast(e.message, 'error'));
+      return api.call('xfer:local', { tabUid: this.uid, label: '내 PC', move: false, items: d.items, destDir }).catch((e) => toast(e.message, 'error'));
     }
     const src = FilesTabs.get(d.tabUid);
     if (!src) return toast('끌어온 파일 탭이 닫혔습니다.', 'error');
@@ -1099,7 +1119,6 @@ class FilesTab {
         label: `${from} → ${to}`, srcLabel: from, tabUid: this.uid,
         items, destDir,
       });
-      Transfers.expand();
     } catch (e) { toast('전송 시작 실패: ' + e.message, 'error'); }
   }
 

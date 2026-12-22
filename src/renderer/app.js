@@ -276,7 +276,8 @@ const App = {
 
   updateTab(tab) {
     if (!tab.btn) return;
-    tab.dotEl.className = 'tab-dot ' + (tab.state || '');
+    // 점은 서버 연결 상태만 뜻한다. 스크립트·일괄 명령 탭은 연결이 아니므로 점이 없음
+    tab.dotEl.className = 'tab-dot ' + (['scripts', 'batch'].includes(tab.kind) ? 'hidden' : tab.state || '');
     if (tab.dock) tab.dock.syncView();
     Profiles.syncConn();
   },
@@ -599,6 +600,19 @@ async function init() {
     Profiles.reload();
   });
 
+  // 처음 접속한 서버의 호스트 키를 기억함. 일괄 명령처럼 한꺼번에 여러 대면 한 번만 알림
+  const newKeys = new Map();
+  api.on('hostkey:new', ({ hostPort, fingerprint }) => {
+    newKeys.set(hostPort, fingerprint);
+    if (newKeys.size > 1) return;
+    setTimeout(() => {
+      const list = [...newKeys];
+      newKeys.clear();
+      toast((list.length === 1
+        ? `🔒 처음 접속한 서버라 호스트 키를 기억했습니다: ${list[0][0]}\n${list[0][1]}`
+        : `🔒 처음 접속한 서버 ${list.length}대의 호스트 키를 기억했습니다.`) + '\n다음에 키가 달라지면 접속하기 전에 알려 줍니다.', 'info', 7000);
+    }, 700);
+  });
   api.on('notify', (n) => {
     toast(n.text, n.type === 'error' ? 'error' : 'ok', 4000);
     if (n.refreshFs) { const t = FilesRegistry.get(n.refreshFs); if (t) t.remote.refresh(); }

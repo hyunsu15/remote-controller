@@ -36,6 +36,7 @@ const Settings = {
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
     rememberLastDir: true,
     confirmCloseTerm: true,
+    confirmPaste: true,     // 터미널에 여러 줄을 붙여넣기 전에 확인
     termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
@@ -145,6 +146,7 @@ const Settings = {
     const syncDl = () => { dlRow.style.display = d.downloadMode === 'fixed' ? '' : 'none'; };
     const remember = el('input', { type: 'checkbox', checked: d.rememberLastDir });
     const confirmTerm = el('input', { type: 'checkbox', checked: d.confirmCloseTerm });
+    const confirmPaste = el('input', { type: 'checkbox', checked: d.confirmPaste !== false });
     const termSug = el('input', { type: 'checkbox', checked: d.termSuggest !== false });
     const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
     const before = { ...this.data };
@@ -175,6 +177,7 @@ const Settings = {
         el('div', Keys.termStyleTable(),
           'Ctrl+C 는 두 방식 모두 글자를 선택했으면 복사, 아니면 실행 중인 명령을 멈춥니다. vi·screen 같은 전체 화면 프로그램 안에서는 복사·붙여넣기 말고는 Ctrl 키를 그 프로그램에 그대로 넘깁니다. 윈도우식에서 vi 의 블록 선택(Ctrl+V)은 Ctrl+Q 를 쓰세요. 키를 하나씩 바꾸려면 F1 → 단축키.')),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
+      row('', el('label.check', confirmPaste, ' 터미널에 여러 줄을 붙여넣기 전에 내용을 보여 주고 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
       security: ['보안', el('div.set-page',
@@ -190,7 +193,7 @@ const Settings = {
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
     show('view');
     syncDl();
-    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, termSug.checked, autoRe.checked, ow.collect()]);
+    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect()]);
     const opened = snap();
 
     const ok = await modal({
@@ -208,11 +211,12 @@ const Settings = {
     d.downloadDir = dlDir.value.trim();
     d.rememberLastDir = remember.checked;
     d.confirmCloseTerm = confirmTerm.checked;
+    d.confirmPaste = confirmPaste.checked;
     d.termSuggest = termSug.checked;
     d.autoReconnect = autoRe.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);

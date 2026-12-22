@@ -281,7 +281,7 @@ class ScriptsTab {
       for (const p of profs) {
         const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
         cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); });
-        tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ` ${p.username || ''}@${p.host}`)));
+        tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ' ' + Profiles.addrOf(p))));
       }
     }
 

@@ -74,7 +74,7 @@ function sshCtx() {
       if (changed && cand.key.startsWith('list:')) send('auth:used', { profileId: profile.id, label: cand.label });
     },
     askHostKey: async ({ hostPort, fingerprint, previous }) => {
-      if (!previous) return true;
+      if (!previous) { send('hostkey:new', { hostPort, fingerprint }); return true; } // 묻지는 않고 기억했다고 알림
       const r = await dialog.showMessageBox(win, {
         type: 'warning',
         title: '⚠ 전에 접속한 서버와 다릅니다',

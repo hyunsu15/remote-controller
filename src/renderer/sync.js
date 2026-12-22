@@ -197,7 +197,6 @@ const Sync = {
           items: [{ name: `폴더 동기화 — ${what}`, path: d === 'up' ? ldir : rdir, isDir: false, size: plan.reduce((a, x) => a + x.size, 0), plan, dirs, dels }],
         });
       }
-      Transfers.expand();
     } catch (e) { toast('동기화를 시작하지 못했습니다: ' + e.message, 'error'); }
   },
 };

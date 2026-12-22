@@ -180,7 +180,7 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
 
 function humanizeSshError(err) {
   const m = String(err && err.message || err);
-  if (err && err.level === 'client-authentication') return new Error('인증 실패: 사용자명/비밀번호/키를 확인하세요.');
+  if (err && err.level === 'client-authentication') return new Error('인증 실패: 서버가 로그인을 거부했습니다.');
   if (/Too many authentication|MaxAuthTries/i.test(m)) return new Error('인증 실패: 시도 횟수 초과로 서버가 연결을 끊었습니다.');
   if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (호스트/포트 확인): ' + m);
   if (/ETIMEDOUT|Timed out/i.test(m)) return new Error('연결 시간 초과: ' + m);

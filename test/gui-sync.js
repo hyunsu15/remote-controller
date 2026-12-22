@@ -50,7 +50,8 @@ app.on('browser-window-created', (_e, win) => {
     const pick = (t) => js(`[...document.querySelectorAll('#ctxMenu .ctx-item')].filter(x => x.firstChild.textContent.includes(${JSON.stringify(t)})).pop().click(); true`);
     const open = () => js(`!document.querySelector('#ctxMenu').classList.contains('hidden')`);
     const ctx = (pane, name) => js(`(() => { const p = App.active.dock.files.${pane}; const row = ${name ? `[...p.listEl.querySelectorAll('.fname')].find(x => x.textContent === ${JSON.stringify(name)})` : 'p.listEl'}; row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 900, clientY: 200 })); return true; })()`);
-    const more = (pane) => js(`App.active.dock.files.${pane}.head.querySelector('.pane-more').click(); true`);
+    const moreFiles = () => js(`[...App.active.dock.files.el.querySelectorAll('.more-btn')].find(b => b.offsetParent).click(); true`);
+    const more = async (pane) => { await moreFiles(); await pick(pane === 'local' ? '내 PC 패널' : '서버 패널'); };
     const sync = async () => { await js(`Sync.open(App.active.dock.files); true`); await until(`document.querySelector('.sync-row.up, .sync-row.down, .sync-row.skip, .sync-row.del') || /같습니다/.test(document.querySelector('.sync-sum')?.textContent)`); };
     const rows = () => js(`Object.fromEntries([...document.querySelectorAll('.sync-list .sync-row')].map(r => [r.querySelector('.sync-name').textContent, r.querySelector('select').value]))`);
     const jobsDone = (n) => until(`[...Transfers.jobs.values()].length === ${n} && ![...Transfers.jobs.values()].some(j => ['queued','running'].includes(j.status))`);
@@ -90,10 +91,10 @@ app.on('browser-window-created', (_e, win) => {
       const top = await js(`[...[...document.querySelectorAll('.tabview.active .toolbar.has-view')].find(t => t.offsetParent).querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
       check('맨 위 줄은 그대로', top.join() === '🗂 파일,⌨ 터미널,⟳,🔍 파일 찾기,⋯ 파일 더보기', top);
       const termBar = await js(`[...[...App.active.dock.term.el.querySelectorAll('.toolbar')].find(t => t.offsetParent && !t.classList.contains('has-view')).querySelectorAll('button, select')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
-      check('터미널 줄은 [현재 폴더로][터미널 더보기]만', termBar.join() === '📂 현재 폴더로,⋯ 터미널 더보기', termBar);
+      check('터미널 줄은 [터미널을 이 폴더로][터미널 더보기]만', termBar.join() === '📂 터미널을 이 폴더로,⋯ 터미널 더보기', termBar);
       const tools = (p) => js(`(() => { const e = App.active.dock.files.${p}; return [e.head, e.tools].map(x => [...x.querySelectorAll('button')].filter(b => b.offsetParent && getComputedStyle(b).visibility === 'visible' && !b.closest('.path-box')).map(b => b.textContent).join(' ')).join(' | '); })()`);
       const t0 = [await tools('local'), await tools('remote')];
-      check('패널 버튼 (고르기 전)', /^← ↑ ⟳ ★ ⋯ \| ＋ 새로 만들기 [^ ]*\s?업로드[^ ]*( ▶)?$/.test(t0[0]) && /^← ↑ ⟳ ★ ⋯ \| ＋ 새로 만들기 .*다운로드$/.test(t0[1]), t0);
+      check('패널 버튼 (고르기 전)', /^← ↑ ⟳ ★ \| ＋ 새로 만들기 [^ ]*\s?업로드[^ ]*( ▶)?$/.test(t0[0]) && /^← ↑ ⟳ ★ \| ＋ 새로 만들기 .*다운로드$/.test(t0[1]), t0);
       await shot('03-layout');
       const listTop = () => js(`App.active.dock.files.remote.listEl.getBoundingClientRect().top`);
       const y0 = await listTop();
@@ -101,19 +102,20 @@ app.on('browser-window-created', (_e, win) => {
       check('고르면 이름 변경·삭제가 나오고 목록은 움직이지 않음', /이름 변경 삭제/.test(await tools('remote')) && await listTop() === y0 && !/삭제/.test(await tools('local')), [await tools('remote'), await listTop(), y0]);
       check('권한 버튼은 없음', !/권한|휴지통|◐/.test(await tools('remote')), await tools('remote'));
 
-      // 패널 ⋯
-      await more('remote'); let m = await items();
-      check('서버 ⋯', m.length === 3 && /홈/.test(m[0]) && /☑ 숨김/.test(m[1]) && /한글 인코딩: 자동/.test(m[2]), m);
+      // ⋯ 파일 더보기 → 내 PC 패널 / 서버 패널
+      check('패널마다 있던 ⋯ 는 없음', !(await seen('.pane-more')).length);
+      await more('remote'); let m = await items(true);
+      check('더보기 → 서버 패널', m.length === 2 && /홈/.test(m[0]) && /☑ 숨김/.test(m[1]), m);
       await pick('숨김 파일'); await sleep(100); check('숨김 파일 끄기', !(await js(`App.active.dock.files.remote.view.map(x => x.name)`)).includes('.숨김'));
       await more('remote'); await pick('숨김 파일');
-      await more('remote'); await pick('한글 인코딩'); await sleep(100); await shot('04-pane-enc');
+      await moreFiles(); await pick('한글 인코딩'); await sleep(100); await shot('04-pane-enc');
       check('인코딩 하위 메뉴', (await items(true)).some((x) => /EUC-KR/.test(x)), await items(true));
       await js(`[...document.querySelectorAll('.ctx-sub .ctx-item')].find(x => /EUC-KR/.test(x.textContent)).click(); true`); await sleep(300);
       check('직접 고르면 인코딩 칸이 보임', (await seen('.pane-status .enc-wrap')).length === 1 && (await seen('.toolbar .enc-wrap')).length === 0, await seen('.enc-wrap'));
       await js(`(() => { const s = App.active.dock.files.remote.encSel; s.value = 'auto'; s.dispatchEvent(new Event('change')); return true; })()`); await sleep(400);
       check('자동으로 돌리면 다시 숨음', (await seen('.enc-wrap')).length === 0, await seen('.enc-wrap'));
-      await more('local'); m = await items();
-      check('내 PC ⋯', m.length === 3 && /홈/.test(m[0]) && /폴더 선택/.test(m[1]) && /숨김/.test(m[2]), m);
+      await more('local'); m = await items(true);
+      check('더보기 → 내 PC 패널', m.length === 3 && /홈/.test(m[0]) && /폴더 선택/.test(m[1]) && /숨김/.test(m[2]), m);
       await key('Escape'); check('Esc 로 메뉴 닫기', !(await open()));
 
       // 우클릭 메뉴

@@ -187,17 +187,47 @@ const Keys = {
 const Help = {
   open(tab = 'guide') {
     const tabs = el('div.seg.help-tabs');
-    const pages = { guide: this.guide(), keys: this.keysPage() };
+    const NAME = { guide: '사용법', keys: '단축키' };
+    const pages = { guide: this.guide(), keys: this.keysPage(() => find()) };
     const content = el('div.help-body');
+    const q = el('input.input.help-find', { type: 'search', spellcheck: false, placeholder: '도움말에서 찾기 — 예) 업로드, 인코딩, 붙여넣기', oninput: () => find() });
+    const none = el('div.empty.hidden');
+    /** 친 말이 모두 들어 있는 줄만 남긴다. 반환: 남은 줄 수 */
+    const filter = (page) => {
+      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let n = 0;
+      for (const box of page.querySelectorAll('.help-sec, .keys-table')) {
+        let title = null, shown = 0;
+        const close = () => { if (title) title.classList.toggle('hidden', !shown); shown = 0; };
+        for (const x of box.querySelectorAll('h3, li, .keys-group, .keys-row')) {
+          if (x.matches('h3, .keys-group')) { close(); title = x; continue; }
+          const text = ((title ? title.textContent : '') + ' ' + x.textContent).toLowerCase();
+          const hit = words.every((w) => text.includes(w));
+          x.classList.toggle('hidden', !hit);
+          if (hit) { shown++; n++; }
+        }
+        close();
+      }
+      for (const x of page.querySelectorAll('.keys-extra')) x.classList.toggle('hidden', words.length > 0);
+      return n;
+    };
+    const find = () => {
+      const n = filter(pages[tab]);
+      none.classList.toggle('hidden', n > 0);
+      if (n) return;
+      const other = tab === 'guide' ? 'keys' : 'guide', m = filter(pages[other]);
+      none.replaceChildren(`${NAME[tab]}에는 없습니다.`, ...(m ? [el('br'), el('button.btn.small', { type: 'button', style: { marginTop: '8px' }, onclick: () => { show(other); q.focus(); } }, `${NAME[other]}에서 ${m}개 보기`)] : []));
+    };
     const show = (k) => {
       tab = k;
       [...tabs.children].forEach((b) => b.classList.toggle('on', b.dataset.k === k));
       content.innerHTML = '';
-      content.append(pages[k]);
+      content.append(none, pages[k]);
+      find();
     };
     for (const [k, label] of [['guide', '사용법'], ['keys', '단축키 (변경 가능)']]) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
     show(tab);
-    return modal({ title: '도움말', width: 760, body: el('div', tabs, content), buttons: [{ label: '닫기', primary: true, value: true }] });
+    return modal({ title: '도움말', width: 760, body: el('div', el('div.help-top', tabs, q), content), buttons: [{ label: '닫기', primary: true, value: true }] });
   },
 
   guide() {
@@ -206,7 +236,7 @@ const Help = {
     return el('div',
       sec('1. 서버 추가와 연결',
         ['왼쪽 위 ', el('b', '＋'), ' (', K('app.newServer'), ') 로 서버를 추가합니다. 호스트·사용자·비밀번호만 넣으면 되고, ', el('b', '🔌 연결 테스트'), ' 로 저장 전에 확인할 수 있습니다. ', el('b', '저장하고 연결'), ' 을 누르면 바로 접속합니다.'],
-        ['목록의 서버를 ', el('b', '더블클릭'), '하면 연결됩니다. 위에는 파일, 아래에는 터미널이 한 탭에 열립니다 (FTP 는 파일만). 서버에 마우스를 올려 ', el('b', '▾'), ' 를 누르면 하나만 골라 열 수 있습니다.'],
+        ['목록에서 서버를 누르면 나오는 ', el('b', '연결'), ' 버튼을 누르거나 ', el('b', '더블클릭'), '하면 연결됩니다. 위에는 파일, 아래에는 터미널이 한 탭에 열립니다 (FTP 는 파일만). 연결 옆의 ', el('b', '▾'), ' 를 누르면 하나만 골라 열 수 있습니다.'],
         ['이미 연 서버를 더블클릭하면 ', el('b', '그 탭으로 이동'), '합니다. 끊겨 있으면 바로 다시 연결합니다. 하나 더 열려면 서버 우클릭 → ', el('b', '새 탭으로 열기'), '.'],
         ['탭 바로 아래 ', el('b', '🗂 파일'), ' · ', el('b', '⌨ 터미널'), ' 버튼으로 각각 켜고 끕니다. 숨겨도 연결은 유지됩니다. 처음부터 하나만 열고 싶으면 ⚙ 설정 → 서버를 열 때.'],
         ['PuTTY · WinSCP · FileZilla 를 쓰고 있었다면 왼쪽 위 ', el('b', '⋯'), ' → ', el('b', '다른 프로그램에서 가져오기'), '.'],
@@ -214,9 +244,9 @@ const Help = {
         ['서버 이름 앞의 동그라미가 ', el('b', '초록으로 차 있으면 연결됨'), ', 비어 있으면 연결 안 됨입니다. 왼쪽 세로 띠는 서버마다 고른 색입니다.']),
       sec('2. 파일 주고받기',
         ['파일 화면은 왼쪽이 내 PC, 오른쪽이 서버입니다. 두 패널 사이로 ', el('b', '끌어다 놓거나'), ' 파일을 고르고 ', K('files.transfer'), ' 를 누르면 전송됩니다. Windows 탐색기에서 끌어 놓아도 됩니다.'],
-        ['전송 창은 평소에 접혀 있다가 전송할 때 펼쳐집니다. 늘 펼쳐 두려면 오른쪽 아래 ▴ 를 누르세요. 같은 이름이 있을 때의 동작은 그 창의 "같은 이름이 있으면" 에서 고릅니다. 받다 만 파일은 "이어받기" 로 이어서 받을 수 있습니다.'],
+        ['전송하는 동안 맨 아래 줄에 진행률이 나옵니다. 목록을 보려면 그 줄이나 오른쪽 아래 ▴ 를 누르세요. 오류가 나면 저절로 펼쳐집니다. 같은 이름이 있을 때의 동작은 그 창의 "같은 이름이 있으면" 에서 고릅니다. 받다 만 파일은 "이어받기" 로 이어서 받을 수 있습니다.'],
         [el('b', '폴더 비교 / 동기화'), ': 양쪽에 맞출 폴더를 열고 ⋯ 파일 더보기 → 🔃 폴더 비교 / 동기화. 다른 파일만 보여 주고, 할 일을 확인한 뒤에 시작합니다. 삭제는 직접 켰을 때만 합니다.'],
-        ['패널 위의 ', el('b', '⋯'), ' 에 홈 폴더, 숨김 파일 보기, 한글 인코딩(서버)이 있습니다. 이름 변경·삭제 버튼은 파일을 고르면 나옵니다.']),
+        ['홈 폴더, 숨김 파일 보기는 ', el('b', '⋯ 파일 더보기'), ' → 내 PC 패널 / 서버 패널에 있습니다. 이름 변경·삭제 버튼은 파일을 고르면 나옵니다.']),
       sec('3. 내 PC 안에서 파일 정리 (서버 없이)',
         ['왼쪽 아래 ', el('b', '💻 내 PC 파일 정리'), ' (', K('app.localFiles'), ') 를 누르면 이 PC 폴더 두 개를 나란히 엽니다. 서버와는 상관없는 별도 탭입니다.'],
         ['파일을 반대쪽으로 ', el('b', '끌어다 놓으면 복사'), ', ', el('kbd', 'Shift'), ' 를 누른 채 놓으면 이동. ', K('files.transfer'), ' 복사 · ', K('local.move'), ' 이동'],
@@ -230,18 +260,19 @@ const Help = {
         ['새 파일 ', K('files.newFile'), ' · 새 폴더 ', K('files.newFolder'), ' · 이름 바꾸기 ', K('files.rename'), ' · 미리보기 ', K('files.preview')]),
       sec('5. 한글이 깨질 때',
         ['인코딩이 ', el('b', '자동 감지'), ' 이면 한글이 깨져 보일 때 EUC-KR(CP949)로 알아서 바꾸고 알려 줍니다. 서버 파일 이름은 하나하나 따로 읽어서, UTF-8·EUC-KR 이름이 섞인 폴더도 한꺼번에 제대로 보입니다.'],
-        ['직접 바꾸려면 ⋯ 터미널 더보기나 서버 패널의 ⋯ 에서 "한글 인코딩"을 고르세요. 고른 값으로 고정됩니다.'],
+        ['직접 바꾸려면 ⋯ 터미널 더보기나 ⋯ 파일 더보기에서 "한글 인코딩"을 고르세요. 고른 값으로 고정됩니다.'],
         ['파일 "내용"의 인코딩(EUC-KR 소스 등)은 ⋯ 파일 더보기 → 파일 내용 인코딩 변환 에서 바꿉니다.']),
       sec('6. 그 밖에',
         ['경로 칸의 폴더 이름을 누르면 그 폴더로, › 를 누르거나 이름을 우클릭하면 하위 폴더 목록이 나옵니다 (맨 위 "열기"로 그 폴더로도 갈 수 있음). 빈 곳을 누르거나 ', K('files.editPath'), ' 로 직접 입력하고, 치는 동안 흐린 글씨로 나머지가 보입니다: ', el('kbd', 'Tab'), ' 으로 채우고 ', el('kbd', 'Ctrl+Backspace'), ' 로 한 단계 지웁니다. 폴더 이름 위로 파일을 끌어 놓으면 그 폴더로 보냅니다. 터미널에서는 전에 친 명령이 흐리게 보이고 ', el('kbd', '→'), ' 로 채웁니다 (Tab 은 셸 자동완성 그대로).'],
         ['찾기: 하위 폴더까지 이름으로 ', K('files.quickOpen'), ', 파일 내용으로 ', K('files.grep'), ' (SSH). 터미널에 나온 글자는 터미널을 누르고 ', K('term.find'), ' — 지나간 출력까지 최근 것부터 찾습니다.'],
         [el('b', '⋯ 터미널 더보기'), ': 나란히 열기(', K('app.split'), '), 여러 터미널에 동시 입력, 글자 크기, 폴더 따라가기, 재연결, 한글 인코딩, ▶ 스크립트 실행(자동 응답). 예약 실행은 왼쪽 아래 스크립트에서'],
-        ['터미널에서도 ', el('kbd', 'Ctrl+C'), ' / ', el('kbd', 'Ctrl+V'), ' 같은 Windows 키를 쓰려면 위의 단축키 탭이나 ⚙ 설정 → ', el('b', '터미널 단축키'), ' 에서 윈도우식을 고르세요. 지금 복사 / 붙여넣기는 ', K('term.copy'), ' / ', K('term.paste'), ' 입니다.'],
+        ['터미널에서도 ', el('kbd', 'Ctrl+C'), ' / ', el('kbd', 'Ctrl+V'), ' 같은 Windows 키를 쓰려면 위의 단축키 탭이나 ⚙ 설정 → ', el('b', '터미널 단축키'), ' 에서 윈도우식을 고르세요. 지금 복사 / 붙여넣기는 ', K('term.copy'), ' / ', K('term.paste'), ' 입니다. 여러 줄을 붙여넣으면 내용을 보여 주고 한 번 묻습니다.'],
         ['연결 끊기: 탭을 닫거나, 파일·터미널 한쪽만 끊으려면 그쪽의 더보기 → 연결 끊기'],
+        [el('b', '📂 터미널을 이 폴더로'), ': 서버 파일 패널에 열어 둔 폴더로 터미널을 옮깁니다 (cd)'],
         ['여러 서버에 같은 명령: 왼쪽 아래 ⚡ 일괄 명령']));
   },
 
-  keysPage() {
+  keysPage(onDraw) {
     const wrap = el('div');
     const styleSeg = () => {
       const now = Keys.termStyle();
@@ -249,7 +280,7 @@ const Help = {
     };
     const draw = () => {
       wrap.innerHTML = '';
-      wrap.append(el('div.hint', { style: { marginBottom: '8px' } }, '키를 바꾸려면 "+ 키" 를 누르고 원하는 조합을 누르세요. 칩의 ✕ 로 지울 수 있습니다. 터미널에 커서가 있을 때 ⌨ 표시 동작은 Shift 를 더 눌러야 합니다 (예: Ctrl+Shift+W) — 셸 단축키와 겹치지 않게.'));
+      wrap.append(el('div.hint.keys-extra', { style: { marginBottom: '8px' } }, '키를 바꾸려면 "+ 키" 를 누르고 원하는 조합을 누르세요. 칩의 ✕ 로 지울 수 있습니다. 터미널에 커서가 있을 때 ⌨ 표시 동작은 Shift 를 더 눌러야 합니다 (예: Ctrl+Shift+W) — 셸 단축키와 겹치지 않게.'));
       let group = null;
       const table = el('div.keys-table');
       for (const a of KEY_ACTIONS) {
@@ -265,11 +296,14 @@ const Help = {
             Keys.isCustom(a.id) ? el('button.btn.small', { type: 'button', title: '기본값: ' + a.keys.map((k) => Keys.pretty(k)).join(', '), onclick: () => { Keys.set(a.id, null); draw(); } }, '기본값') : null)));
       }
       wrap.append(table,
-        el('div.inline', { style: { marginTop: '10px' } },
+        el('div.inline.keys-extra', { style: { marginTop: '10px' } },
           el('button.btn.small', { type: 'button', onclick: () => { Settings.set('keys', {}); draw(); toast('모든 단축키를 기본값으로 되돌렸습니다.', 'ok', 1800); } }, '모두 기본값으로')),
-        el('h3', { style: { marginTop: '16px' } }, '바꿀 수 없는 키'),
+        el('h3.keys-extra', { style: { marginTop: '16px' } }, '바꿀 수 없는 키'),
         el('div.keys-table', KEY_FIXED.map(([g, k, d]) => el('div.keys-row', el('span.keys-label', d), el('div.keys-chips', el('kbd', k)), el('span.muted.small', g)))));
+      if (drawn) onDraw(); // 키를 바꿔 다시 그려도 찾던 줄만 보이게
+      drawn = true;
     };
+    let drawn = false;
     draw();
     return wrap;
   },
