@@ -7,6 +7,7 @@ const App = {
   closedStack: [], // 닫은 탭 다시 열기 (Ctrl+Shift+T)
   split: null,      // 좌우 분할: { left, right, ratio }
   broadcast: new Set(), // 동시 입력 중인 터미널 탭
+  seenSeq: 0,
 
   addTab(tab, { activate = true } = {}) {
     this.tabs.push(tab);
@@ -42,6 +43,7 @@ const App = {
 
   layout() {
     const sp = this.split;
+    if (this.active) this.active.seen = ++this.seenSeq; // 같은 서버 탭이 여럿일 때 최근에 본 탭 찾기
     const tv = $('#tabviews');
     tv.classList.toggle('split', !!sp);
     if (sp) tv.style.setProperty('--split', (sp.ratio * 100).toFixed(2) + '%');
@@ -215,7 +217,7 @@ const App = {
   rememberClosed(tab) {
     let info = null;
     if ((tab.kind === 'term' || tab.kind === 'files') && tab.profile) {
-      info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote : undefined };
+      info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote : undefined, view: tab.lastView };
     } else if (tab.kind === 'tail' && tab.profile) {
       info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^📜 /, '') } };
     } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title };
@@ -233,8 +235,16 @@ const App = {
     const p = (info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id));
     if (!p) return toast('프로파일이 삭제되어 다시 열 수 없습니다.', 'error');
     if (info.kind === 'tail') return this.openTail({ ...info.src, profile: p });
-    if (info.kind === 'term') this.openTerminal(p);
-    else this.openFiles(p, { remoteDir: info.remoteDir });
+    // 닫을 때 보이던 파일/터미널 모양 그대로
+    const v = info.view || {};
+    let tab;
+    if (info.kind === 'term') {
+      tab = v.files ? this.openBoth(p, { remoteDir: v.filesDir }) : this.openTerminal(p);
+    } else {
+      tab = this.openFiles(p, { remoteDir: info.remoteDir });
+      if (v.term) tab.dock.toggle(true);
+    }
+    if (v.hostHidden) tab.dock.setHost(false);
   },
 
   tabList(e) {
@@ -267,10 +277,13 @@ const App = {
   updateTab(tab) {
     if (!tab.btn) return;
     tab.dotEl.className = 'tab-dot ' + (tab.state || '');
+    if (tab.dock) tab.dock.syncView();
+    Profiles.syncConn();
   },
 
   async closeTab(tab, { noConfirm = false } = {}) {
     if (!this.tabs.includes(tab)) return;
+    if (tab.dock) tab.lastView = tab.dock.view(); // 닫으면 패널이 없어지므로 먼저 기억
     if (tab.onClose && !(await tab.onClose(noConfirm))) return;
     this.rememberClosed(tab);
     if (this.broadcast.has(tab)) { this.broadcast.delete(tab); this.setBroadcast([...this.broadcast]); }
@@ -281,6 +294,7 @@ const App = {
     }
     const i = this.tabs.indexOf(tab);
     this.tabs.splice(i, 1);
+    Profiles.syncConn();
     tab.btn.remove();
     tab.el.remove();
     if (keep) { this.active = null; this.activate(keep); this.layout(); return; }
@@ -296,12 +310,12 @@ const App = {
     const sameCount = tab.profile ? this.tabs.filter((t) => t.profile && t.profile.id === tab.profile.id).length : 0;
     const deadCount = this.tabs.filter((t) => t.state === 'closed').length;
     showMenu(e.clientX, e.clientY, [
-      tab.profile && { label: '같은 연결 새 탭', action: () => (tab.kind === 'term' ? this.openTerminal(tab.profile) : this.openFiles(tab.profile)) },
-      tab.kind === 'term' && { label: tab.filesShown ? '🗂 파일 관리자 패널 숨기기' : '🗂 파일 관리자 패널 붙이기', key: Keys.label('app.togglePanel'), action: () => tab.toggleFiles() },
+      tab.profile && { label: '같은 연결 새 탭', action: () => this.openServer(tab.profile, !tab.dock ? 'files' : tab.dock.both ? 'both' : tab.dock.visible('term') ? 'term' : 'files') },
+      tab.dock && { label: tab.dock.visible('files') ? '🗂 파일 숨기기' : '🗂 파일 보이기', disabled: tab.dock.visible('files') && !tab.dock.both, action: () => tab.dock.setVisible('files', !tab.dock.visible('files')) },
+      tab.dock && { label: tab.dock.visible('term') ? '⌨ 터미널 숨기기' : '⌨ 터미널 보이기', disabled: tab.dock.visible('term') && !tab.dock.both, action: () => tab.dock.setVisible('term', !tab.dock.visible('term')) },
       tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
-      tab.kind === 'files' && tab.isSSH && { label: tab.termShown ? '⌨ 터미널 패널 숨기기' : '⌨ 터미널 패널 붙이기', key: Keys.label('app.togglePanel'), action: () => tab.toggleTerm() },
       tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
-      tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 열기', action: () => this.openTerminal(tab.profile) },
+      tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 새 탭으로 열기', action: () => this.openTerminal(tab.profile) },
       tab.profile && !tab.profile.temp && { label: '프로파일 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
       tab.profile && tab.profile.temp && { label: '💾 프로파일로 저장…', action: () => saveTempProfile(tab.profile) },
       tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
@@ -326,6 +340,69 @@ const App = {
       '-',
       { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), disabled: !this.closedStack.length, action: () => this.reopenClosed() },
     ].filter(Boolean));
+  },
+
+  /** 서버 연결. mode: both(터미널+파일 한 탭) | term | files — 안 주면 환경 설정 "서버를 열 때" */
+  openServer(profile, mode = Settings.get('openMode')) {
+    if (!Profiles.isSSH(profile) || mode === 'files') return this.openFiles(profile);
+    return mode === 'term' ? this.openTerminal(profile) : this.openBoth(profile);
+  },
+
+  /**
+   * 이 서버로 이미 열어 둔 탭 (최근에 본 순서). 로그 보기 탭은 빼고 센다.
+   * 주소를 고친 뒤 남아 있는 옛 탭은 다른 서버이므로 주소까지 같아야 한다.
+   * 저장한 서버끼리는 주소가 같아도 따로 본다 (이름·비밀번호·시작 명령이 다를 수 있음)
+   */
+  tabsOf(p) {
+    const key = (x) => [x.protocol || 'ssh', String(x.host).toLowerCase(), +x.port || 0, x.username || ''].join('|');
+    return this.tabs.filter((t) => t.profile && (t.kind === 'term' || t.kind === 'files') && key(t.profile) === key(p) && (!p.id || t.profile.id === p.id))
+      .sort((a, b) => (b.seen || 0) - (a.seen || 0));
+  },
+
+  /** 직접 친 주소로 열어 둔 탭 (비밀번호나 폴더까지 적었으면 새로 연결하려는 것으로 본다) */
+  tabAt(a, protocol = a.protocol || 'ssh') {
+    if (a.password || (a.path && a.path !== '/')) return null;
+    return this.tabsOf({ protocol, host: a.host, port: a.port || (protocol === 'ssh' ? 22 : 21), username: a.username })[0] || null;
+  },
+
+  /** 서버 열기: 열린 탭이 있으면 그 탭으로, 없으면 새로 연결. mode 를 주면 그쪽(파일/터미널)을 켜서 보여 준다 */
+  goServer(profile, mode) {
+    const tab = this.tabsOf(profile)[0];
+    return tab ? this.goTab(tab, mode) : this.openServer(profile, mode);
+  },
+
+  /** 열린 탭으로 이동. 끊겨 있으면 바로 다시 연결하고, 이미 보고 있던 탭이면 반짝여서 알려 준다 */
+  goTab(tab, mode) {
+    const seen = this.isVisible(tab);
+    if (this.active === tab) tab.onShow && tab.onShow(); else this.activate(tab);
+    const d = tab.dock;
+    if (d && (mode === 'files' || mode === 'term') && !d.visible(mode)) d.setVisible(mode, true);
+    tab.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (seen) {
+      tab.btn.classList.remove('here');
+      void tab.btn.offsetWidth; // 연달아 눌러도 처음부터 다시 반짝이게
+      tab.btn.classList.add('here');
+      clearTimeout(tab.hereTimer);
+      tab.hereTimer = setTimeout(() => tab.btn.classList.remove('here'), 1000);
+    }
+    // 보이는 쪽만 살린다: 숨겨 둔 쪽(터미널을 못 쓰는 계정 등)까지 다시 시도하지 않게
+    if (d && d.panel) {
+      if (d.bothClosed) d.reconnect();
+      else {
+        const dead = ['term', 'files'].map((k) => d.visible(k) && d[k]).find((x) => x && x.state === 'closed');
+        if (dead) d.reconnect(dead);
+      }
+    } else if (tab.state === 'closed') tab.reconnect();
+    return tab;
+  },
+
+  /** 한 탭에 터미널 + 파일. 터미널이 먼저 접속하고 파일은 이어서 (비밀번호를 한 번만 묻고, 틀린 비밀번호를 두 번 보내지 않게) */
+  openBoth(profile, { remoteDir } = {}) {
+    const t = this.addTab(new TerminalTab(profile));
+    t.dock.startDir = remoteDir;
+    t.dock.toggle(true);
+    t.focusMain();
+    return t;
   },
 
   openTerminal(profile) {
@@ -368,13 +445,19 @@ const App = {
 };
 
 /* ---------- 빠른 연결 ---------- */
-async function quickConnect(mode) {
-  const input = $('#quickConnect');
-  const a = parseAddress(input.value);
-  if (!a) { toast('형식: user@host:port  (예: root@192.168.0.10:22, ftp://user@host)', 'error'); input.focus(); return; }
-  const protocol = a.protocol || $('#quickProto').value;
+async function quickConnect(mode, str, proto) {
+  const a = parseAddress(str);
+  if (!a) return toast('형식: user@host:port  (예: root@192.168.0.10:22, ftp://user@host)', 'error');
+  const protocol = a.protocol || proto || 'ssh';
+  const port = a.port || (protocol === 'ssh' ? 22 : 21);
+  const open = App.tabAt(a, protocol);
+  if (open) {
+    $('#profileSearch').value = '';
+    Profiles.render();
+    return App.goTab(open, mode);
+  }
   const prof = await api.call('profiles:temp', {
-    protocol, host: a.host, port: a.port || (protocol === 'ssh' ? 22 : 21), username: a.username || '',
+    protocol, host: a.host, port, username: a.username || '',
     password: a.password, encoding: 'auto', remoteDir: a.path || '',
   });
   Profiles.temps.set(prof.id, prof);
@@ -382,18 +465,9 @@ async function quickConnect(mode) {
   const key = `${protocol === 'ssh' ? '' : protocol + '://'}${a.username ? a.username + '@' : ''}${a.host}${a.port ? ':' + a.port : ''}`;
   const hist = [key, ...JSON.parse(localStorage.getItem('quickHistory') || '[]').filter((h) => h !== key)].slice(0, 20);
   localStorage.setItem('quickHistory', JSON.stringify(hist));
-  renderQuickHistory();
-  input.value = '';
-  const ssh = protocol === 'ssh';
-  if (!ssh || mode === 'files') App.openFiles(prof);
-  else if (mode === 'both') { App.openTerminal(prof); App.openFiles(prof); }
-  else App.openTerminal(prof);
-}
-
-function renderQuickHistory() {
-  const dl = $('#quickHistory');
-  dl.innerHTML = '';
-  for (const h of JSON.parse(localStorage.getItem('quickHistory') || '[]')) dl.append(el('option', { value: h }));
+  $('#profileSearch').value = '';
+  Profiles.render();
+  App.openServer(prof, mode);
 }
 
 async function saveTempProfile(p) {
@@ -420,9 +494,10 @@ async function init() {
 
   $('#btnAddProfile').addEventListener('click', () => Profiles.edit(null));
   $('#btnWelcomeAdd').addEventListener('click', () => Profiles.edit(null));
+  $('#btnWelcomeImport').addEventListener('click', () => Profiles.importApps());
   $('#profileSearch').addEventListener('input', () => Profiles.render());
   $('#profileSearch').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { const first = $('#profileList .profile'); if (first) Profiles.connectDefault(Profiles.byId(first.dataset.id)); }
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); Finder.enter(e.ctrlKey ? 'term' : e.shiftKey ? 'files' : undefined); }
     if (e.key === 'Escape') { e.target.value = ''; Profiles.render(); }
   });
   $('#btnBatch').addEventListener('click', () => App.openBatch());
@@ -446,9 +521,10 @@ async function init() {
   $('#tabbar').addEventListener('dblclick', (e) => { if (e.target.id === 'tabbar') App.reopenClosed(); });
   $('#btnProfileIO').addEventListener('click', (e) => {
     const r = e.target.getBoundingClientRect();
-    showMenu(r.left, r.top - 4 - 3 * 30, [
-      { label: '📤 프로파일 내보내기…', action: () => Profiles.exportAll() },
-      { label: '📥 프로파일 가져오기…', action: () => Profiles.importFile() },
+    showMenu(r.left, r.top - 4 - 5 * 30, [
+      { label: '📥 다른 프로그램에서 가져오기 (PuTTY · WinSCP · FileZilla)…', action: () => Profiles.importApps() },
+      { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
+      { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
       '-',
       { label: '📜 스크립트 내보내기/가져오기는 스크립트 탭에서', action: () => App.openScripts() },
     ]);
@@ -463,15 +539,10 @@ async function init() {
     if (!f) return;
     e.preventDefault(); e.stopPropagation();
     const fp = api.pathForFile(f);
-    if (!/\.json$/i.test(fp)) return toast('프로파일 파일(.json)만 가져올 수 있습니다.', 'error');
-    Profiles.importFile(fp);
+    if (/\.json$/i.test(fp)) return Profiles.importFile(fp);
+    if (/\.(xml|ini|reg)$/i.test(fp)) return Profiles.importApps(fp);
+    toast('내보낸 파일(.json)이나 sitemanager.xml · WinSCP.ini · .reg 만 가져올 수 있습니다.', 'error', 5000);
   });
-  $('#quickConnect').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); quickConnect(e.ctrlKey ? 'both' : e.shiftKey ? 'files' : 'term'); }
-    if (e.key === 'Escape') e.target.value = '';
-  });
-  renderQuickHistory();
-  $('#btnLocalOnly').addEventListener('click', () => Profiles.knownHosts());
   $('#btnHelp').addEventListener('click', () => Help.open());
   $('#btnProfileMenu').addEventListener('click', (e) => {
     const r = e.target.getBoundingClientRect();
@@ -479,8 +550,9 @@ async function init() {
       { label: '서버 추가', key: Keys.label('app.newServer'), action: () => Profiles.edit(null) },
       { label: '❔ 도움말 / 단축키', key: Keys.label('app.help'), action: () => Help.open() },
       '-',
-      { label: '📥 프로파일 가져오기…', action: () => Profiles.importFile() },
-      { label: '📤 프로파일 내보내기…', action: () => Profiles.exportAll() },
+      { label: '📥 다른 프로그램에서 가져오기 (PuTTY · WinSCP · FileZilla)…', action: () => Profiles.importApps() },
+      { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
+      { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
       '-',
       { label: '신뢰하는 호스트 키 관리', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },
@@ -518,10 +590,9 @@ async function init() {
     else if (M('app.searchServer')) run(() => $('#profileSearch').focus());
     else if (M('app.reopenTab')) run(() => App.reopenClosed());
     else if (M('app.localFiles')) run(() => App.openLocal());
-    else if (M('app.reconnect') && App.active && App.active.reconnect) run(() => App.active.reconnect());
+    else if (M('app.reconnect') && App.active && App.active.reconnect) run(() => (App.active.dock ? App.active.dock.reconnect() : App.active.reconnect()));
     else if (M('app.split')) run(() => { if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); });
-    else if (M('app.togglePanel') && App.active && App.active.kind === 'files' && App.active.isSSH) run(() => App.active.toggleTerm());
-    else if (M('app.togglePanel') && App.active && App.active.kind === 'term') run(() => App.active.toggleFiles());
+    else if (M('app.togglePanel') && App.active && App.active.dock) run(() => App.active.dock.toggleKey());
   }, true);
 
   // 기본 드롭 동작(파일을 창에 놓으면 페이지 이동) 방지

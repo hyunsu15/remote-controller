@@ -528,7 +528,7 @@ class TransferManager {
       }
     } else {
       let st = null;
-      try { st = fs.statSync(job.src); } catch (e) { throw new Error('로컬 파일을 읽을 수 없습니다: ' + job.src); }
+      try { st = fs.statSync(job.src); } catch (e) { throw new Error('내 PC 파일을 읽을 수 없습니다: ' + job.src); }
       job.totalBytes = st.size;
       plan.push({ src: job.src, dst: rootDst, size: st.size, mtime: st.mtimeMs });
     }

@@ -81,7 +81,7 @@ class TailTab {
         this.filter, this.hl,
         this.pauseBtn, this.wrapBtn,
         el('button.btn.small', { title: '화면 비우기 (받은 줄 지우기)', onclick: () => this.clear() }, '🧹 비우기'),
-        el('span.tb-sep'), this.linesSel, this.encSel),
+        el('span.tb-sep'), this.linesSel, labeledEnc(this.encSel)),
       el('div.tail-body', this.out, this.newBtn),
       el('div.tail-foot', this.countEl));
   }

@@ -22,7 +22,9 @@ const Transfers = {
     $('#btnXferToggle').addEventListener('click', () => this.toggle());
     const h = parseInt(localStorage.getItem('xferHeight') || '170', 10);
     $('#xferPanel').style.height = h + 'px';
-    if (localStorage.getItem('xferCollapsed') === 'yes') this.collapse(true);
+    // 평소에는 접어 두고 전송할 때만 펼친다. 할 일이 없을 때 직접 펼치면 계속 펼쳐 둔다
+    this.pinned = localStorage.getItem('xferPinned') === 'yes';
+    this.collapse(!this.pinned);
     makeSplitter($('#splitter-xfer'), {
       cursor: 'row-resize',
       onMove: (_dx, _dy, ev) => {
@@ -30,7 +32,7 @@ const Transfers = {
         const nh = Math.max(60, Math.min(main.height - 200, main.bottom - ev.clientY));
         $('#xferPanel').style.height = nh + 'px';
         localStorage.setItem('xferHeight', String(nh));
-        if ($('#xferPanel').classList.contains('collapsed')) this.collapse(false);
+        if (this.collapsed) this.byUser(true);
       },
     });
     api.on('xfer:update', (j) => this.update(j));
@@ -38,17 +40,46 @@ const Transfers = {
     this.summary();
   },
 
-  toggle() { this.collapse(!$('#xferPanel').classList.contains('collapsed')); },
+  get collapsed() { return $('#xferPanel').classList.contains('collapsed'); },
+  get active() { return [...this.jobs.values()].some((j) => ['queued', 'running'].includes(j.status)); },
+  toggle() { this.byUser(this.collapsed); },
+
+  /** 사용자가 직접 펼치거나 접음 */
+  byUser(open) {
+    clearTimeout(this.foldTimer);
+    this.closedNow = !open && this.active; // 전송 중에 접으면 이번 전송이 끝날 때까지 다시 펼치지 않음
+    if (!open || !this.active) { this.pinned = open; localStorage.setItem('xferPinned', open ? 'yes' : 'no'); }
+    this.collapse(!open);
+  },
+
   collapse(c) {
     $('#xferPanel').classList.toggle('collapsed', c);
     $('#btnXferToggle').textContent = c ? '▴' : '▾';
-    localStorage.setItem('xferCollapsed', c ? 'yes' : 'no');
+    $('#btnXferToggle').title = c ? '전송 목록 펼치기' : '전송 목록 접기';
     window.dispatchEvent(new Event('resize'));
   },
-  expand() { if ($('#xferPanel').classList.contains('collapsed')) this.collapse(false); },
+
+  /** 전송을 시작할 때 */
+  expand() { clearTimeout(this.foldTimer); if (this.collapsed && !this.closedNow) this.collapse(false); },
+
+  /** 모두 끝나면 잠시 뒤 접는다. 오류가 있거나 마우스를 올려 보는 중이면 그대로 둔다 */
+  foldLater() {
+    clearTimeout(this.foldTimer);
+    this.closedNow = false;
+    if (this.pinned || this.collapsed) return;
+    this.foldTimer = setTimeout(() => {
+      if (this.pinned || this.active || [...this.jobs.values()].some((j) => j.status === 'error')) return;
+      if ($('#xferPanel').matches(':hover')) return this.foldLater();
+      this.collapse(true);
+    }, this.FOLD_MS);
+  },
+  FOLD_MS: 5000,
 
   update(j) {
+    const was = this.active;
     this.jobs.set(j.id, j);
+    if (!was && this.active) this.expand();
+    else if (was && !this.active) this.foldLater();
     // 속도 계산 (이동 평균)
     const now = Date.now();
     const sp = this.speed.get(j.id);
@@ -124,6 +155,7 @@ const Transfers = {
     const run = all.filter((j) => j.status === 'running').length;
     const q = all.filter((j) => j.status === 'queued').length;
     const err = all.filter((j) => j.status === 'error').length;
+    $('#btnXferClear').classList.toggle('hidden', all.length === run + q);
     $('#xferSummary').textContent = all.length ? `진행 ${run} · 대기 ${q} · 완료 ${all.filter((j) => j.status === 'done').length}${err ? ` · 오류 ${err}` : ''}` : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
   },
 

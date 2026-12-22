@@ -196,6 +196,20 @@ function encodingSelect(value, onchange) {
   return s;
 }
 
+/** 이름을 붙인 인코딩 선택칸 */
+function labeledEnc(sel) { return el('label.enc-wrap', { title: sel.title }, '한글 인코딩', sel); }
+
+/** 툴바 끝의 [⋯ 더보기]. items(): showMenu 항목 */
+function moreBtn(items) {
+  return el('button.btn.small.more-btn', { type: 'button', title: '더보기', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, tidyMenu(items(e.currentTarget))); } }, '⋯ 더보기');
+}
+/** 빈 항목과 겹치는 구분선 정리 */
+function tidyMenu(items) {
+  const a = items.filter(Boolean).filter((x, i, l) => !(x === '-' && (i === 0 || l[i - 1] === '-')));
+  while (a[a.length - 1] === '-') a.pop();
+  return a;
+}
+
 /**
  * 재연결 버튼 (터미널·파일 툴바의 상태 표시 바로 옆). 끊기면 눈에 띄게 바뀐다.
  * btn.setState('open'|'connecting'|'closed')

@@ -25,7 +25,7 @@ const Settings = {
     confirmCloseTerm: true,
     termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
-    filesTermAuto: false,   // 파일 탭을 열 때 아래 터미널도 같이 열기 (SSH)
+    openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
     filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
     openDefault: null,      // 기본 편집 프로그램 {program, args, name} | null(Windows 기본)
     openScope: 'text',      // 기본 편집 프로그램 적용 대상: text(텍스트 파일만) | all
@@ -75,7 +75,7 @@ const Settings = {
     const m = this.data.downloadMode;
     if (m === 'fixed' && this.data.downloadDir) {
       if (await api.call('local:exists', this.data.downloadDir)) return this.data.downloadDir;
-      toast('설정의 다운로드 폴더가 없습니다: ' + this.data.downloadDir + '\n로컬 패널 폴더로 받습니다.', 'error', 5000);
+      toast('설정의 다운로드 폴더가 없습니다: ' + this.data.downloadDir + '\n내 PC 패널 폴더로 받습니다.', 'error', 5000);
     }
     if (m === 'ask') return api.call('dialog:openDir');
     return paneCwd;
@@ -115,7 +115,6 @@ const Settings = {
     const confirmTerm = el('input', { type: 'checkbox', checked: d.confirmCloseTerm });
     const termSug = el('input', { type: 'checkbox', checked: d.termSuggest !== false });
     const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
-    const filesTerm = el('input', { type: 'checkbox', checked: !!d.filesTermAuto });
     const before = { ...this.data };
     const ow = OpenWith.settingsSection(d);
 
@@ -126,21 +125,22 @@ const Settings = {
       row('터미널 글자 크기', el('div.inline', num('termFontSize', 8, 32), el('span.muted', 'px  (터미널에서 Ctrl+= / Ctrl+- 로도 조절)'))),
       row('터미널 글꼴', termFont, 'CSS 글꼴 목록. 한글 고정폭 글꼴(D2Coding 등)을 설치하면 정렬이 더 깔끔합니다.'),
       el('div.form-sep', '파일'),
-      row('다운로드 위치', seg('downloadMode', [['pane', '로컬 패널의 현재 폴더'], ['fixed', '지정한 폴더'], ['ask', '매번 묻기']]),
-        '◀ 다운로드 버튼·F6·우클릭 다운로드에 적용됩니다. 로컬 패널로 끌어다 놓으면 놓은 곳으로 받습니다.'),
+      row('다운로드 위치', seg('downloadMode', [['pane', '내 PC 패널의 현재 폴더'], ['fixed', '지정한 폴더'], ['ask', '매번 묻기']]),
+        '◀ 다운로드 버튼·F6·우클릭 다운로드에 적용됩니다. 내 PC 패널로 끌어다 놓으면 놓은 곳으로 받습니다.'),
       dlRow,
-      row('로컬/원격 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '파일 창 툴바의 ⇆/⇅ 버튼으로도 바꿀 수 있습니다.'),
-      row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·로컬'], ['all', 'FTP 포함 모두'], ['off', '끄기']]),
+      row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '파일 창 툴바의 ⇆/⇅ 버튼으로도 바꿀 수 있습니다.'),
+      row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP 포함 모두'], ['off', '끄기']]),
         'IDE처럼 하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여주고, 더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP는 느려질 수 있습니다.'),
-      row('', el('label.check', remember, ' 프로파일별 마지막 원격 폴더 기억 (원격 시작 폴더가 비어 있을 때)')),
+      row('', el('label.check', remember, ' 프로파일별 마지막 서버 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),
       ow.node,
       el('div.form-sep', '연결 · 터미널'),
+      row('서버를 열 때', seg('openMode', [['both', '터미널 + 파일'], ['term', '터미널만'], ['files', '파일만']]),
+        'SSH 서버를 더블클릭하거나 [연결]을 눌렀을 때 보일 화면입니다. 연 뒤에도 탭 바로 아래 🗂 파일 · ⌨ 터미널 버튼으로 언제든 켜고 끌 수 있습니다. FTP 서버는 항상 파일만 엽니다.'),
       row('', el('label.check', autoRe, ' 연결이 끊기면 자동으로 다시 연결 (터미널·파일 탭)'),
         '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
-      row('', el('label.check', filesTerm, ' 파일 탭(SSH)을 열 때 아래에 터미널도 같이 열기'), '꺼 두어도 파일 탭 툴바의 "⌨ 터미널" 버튼이나 Ctrl+` 로 언제든 켜고 끌 수 있습니다.'),
       el('div.form-sep', '보안'),
       row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '신뢰하는 호스트 키 관리…')));
     syncDl();
@@ -162,10 +162,9 @@ const Settings = {
     d.confirmCloseTerm = confirmTerm.checked;
     d.termSuggest = termSug.checked;
     d.autoReconnect = autoRe.checked;
-    d.filesTermAuto = filesTerm.checked;
-    if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "로컬 패널의 현재 폴더"로 설정했습니다.', 'info'); }
+    if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'termSuggest', 'autoReconnect', 'filesTermAuto', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     toast('설정을 저장했습니다.', 'ok', 1500);

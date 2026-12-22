@@ -222,8 +222,14 @@ class TerminalSession {
     this.conn.on('error', (e) => this.send('term:data', this.id, `\r\n\x1b[31m[오류] ${e.message}\x1b[0m\r\n`));
     await new Promise((resolve, reject) => {
       this.conn.shell({ term: 'xterm-256color', cols: cols || 120, rows: rows || 32 }, (err, stream) => {
-        if (err) return reject(err);
+        if (err) {
+          // 로그인은 됐지만 셸이 없는 계정: 연결을 남기지 않는다
+          this.closed = true;
+          try { this.conn.end(); } catch (_) {}
+          return reject(new Error('이 계정으로는 셸을 열 수 없습니다: ' + err.message));
+        }
         this.stream = stream;
+        this.openedAt = Date.now(); // 첫 출력보다 먼저 (로그인 직후의 만료 안내를 놓치지 않게)
         stream.on('data', (d) => this.onData(d));
         stream.stderr.on('data', (d) => this.onData(d));
         // exit 상태 코드가 오면 사용자가 exit/logout 한 것 (신호로 죽은 것은 끊김으로 본다)
@@ -235,7 +241,6 @@ class TerminalSession {
         resolve();
       });
     });
-    this.openedAt = Date.now();
     // 앞에 공백: HISTCONTROL=ignorespace 인 셸에서는 기록에 남지 않는다
     if (cwd && cwd !== '~') this.write(' cd ' + shellPath(cwd) + '\r');
     if (this.profile.startupCmd) {

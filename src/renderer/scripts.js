@@ -80,8 +80,8 @@ class ScriptsTab {
           el('button.btn.small', { onclick: (e) => {
             const r = e.target.getBoundingClientRect();
             showMenu(r.left, r.bottom + 2, [
-              { label: '원격 자동화 (SSH 터미널)', action: () => this.newScript('remote') },
-              { label: '로컬 스크립트 (cmd/ps1/py/js/sh)', action: () => this.newScript('local') },
+              { label: '서버 자동화 (SSH 터미널)', action: () => this.newScript('remote') },
+              { label: '내 PC 스크립트 (cmd/ps1/py/js/sh)', action: () => this.newScript('local') },
             ]);
           } }, '+ 새로')),
         this.list,
@@ -140,7 +140,7 @@ class ScriptsTab {
             { label: '삭제', danger: true, action: () => this.remove(sc) },
           ]);
         },
-      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span.sc-name', sc.name),
+      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '내 PC' : '서버'), el('span.sc-name', sc.name),
       sc.schedule && sc.schedule.enabled ? el('span.sc-sched', { title: Schedule.describe(sc.schedule) + (Schedule.next[sc.id] ? '\n다음 실행: ' + fmtDate(Schedule.next[sc.id]) : '') }, '⏰') : null));
     }
   }
@@ -156,7 +156,7 @@ class ScriptsTab {
       for (const sc of this.items) {
         const cb = el('input', { type: 'checkbox', checked: sel.has(sc.id) });
         cb.addEventListener('change', () => { cb.checked ? sel.add(sc.id) : sel.delete(sc.id); draw(); });
-        list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '로컬' : '원격'), el('span', sc.name)));
+        list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '내 PC' : '서버'), el('span', sc.name)));
       }
       count.textContent = `${sel.size} / ${this.items.length}개 선택`;
     };
@@ -195,7 +195,7 @@ class ScriptsTab {
       for (const it of peek.items) {
         const cb = el('input', { type: 'checkbox', checked: true });
         cb.addEventListener('change', () => { cb.checked ? sel.add(it.idx) : sel.delete(it.idx); });
-        list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (it.kind === 'local' ? '.local' : ''), it.kind === 'local' ? '로컬' : '원격'), el('span', it.name),
+        list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (it.kind === 'local' ? '.local' : ''), it.kind === 'local' ? '내 PC' : '서버'), el('span', it.name),
           it.dup ? el('span.dup-mark', { title: '같은 이름이 있어 이름 뒤에 (2) 를 붙여 추가합니다' }, '같은 이름 있음') : null));
       }
       const ok = await modal({
@@ -218,8 +218,8 @@ class ScriptsTab {
         body: el('div', el('div.hint.break', peek.file),
           el('div.field-label', { style: { marginTop: '8px' } }, '어디서 실행할까요?'),
           el('div.radio-row', { style: { flexDirection: 'column', gap: '6px' } },
-            el('label', local, `이 PC에서 실행 (로컬 스크립트${interpLabel ? ' · ' + interpLabel : ''})`),
-            el('label', remote, '원격 SSH 터미널에 한 줄씩 입력 (원격 자동화)')),
+            el('label', local, `이 PC에서 실행 (내 PC 스크립트${interpLabel ? ' · ' + interpLabel : ''})`),
+            el('label', remote, '서버의 SSH 터미널에 한 줄씩 입력 (서버 자동화)')),
           el('div.hint', '파일 내용이 스크립트로 복사됩니다. 한글은 UTF-8 / CP949(메모장 ANSI) 를 자동으로 알아봅니다.')),
         buttons: [{ label: '취소', value: null }, { label: '가져오기', primary: true, value: () => (local.checked ? 'local' : 'remote') }],
       });
@@ -243,8 +243,8 @@ class ScriptsTab {
 
   newScript(kind) {
     this.select(kind === 'local'
-      ? { name: '새 로컬 스크립트', kind: 'local', interp: 'cmd', content: '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n', useDefault: true, responders: [] }
-      : { name: '새 원격 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });
+      ? { name: '새 내 PC 스크립트', kind: 'local', interp: 'cmd', content: '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n', useDefault: true, responders: [] }
+      : { name: '새 서버 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });
   }
 
   select(sc) {

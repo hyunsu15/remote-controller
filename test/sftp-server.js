@@ -39,6 +39,8 @@ const hostKey = utils.generateKeyPairSync('ed25519').private;
  * opts.expire: 'shell' = 로그인하면 셸에서 비밀번호 변경을 강제 (passwd 흉내, 바꾸면 연결 끊김)
  *              'kbd'   = keyboard-interactive 인증 중에 새 비밀번호를 물음
  * opts.warn: 만료 예고 일수 (로그인 배너에 "will expire in N days")
+ * opts.noShell: 'reject' = 셸 요청 거부, 'exit' = 안내만 찍고 바로 종료 (SFTP 전용 계정)
+ * opts.watch: { ok, bad, clients:Set, size } 를 주면 로그인 성공/실패 횟수, 접속 목록, 터미널 크기를 기록
  * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
  */
 function startServer(port, enc, root, opts = {}) {
@@ -69,10 +71,15 @@ function startServer(port, enc, root, opts = {}) {
     return encd(`${d} 1 test test ${st.size} Jan 1 00:00 `) + name;
   };
 
-  new Server({ hostKeys: [hostKey] }, (client) => {
+  const srv = new Server({ hostKeys: [hostKey] }, (client) => {
     let fails = 0;
+    const W = opts.watch;
+    if (W) {
+      client.on('ready', () => { W.ok++; W.clients.add(client); });
+      client.on('close', () => W.clients.delete(client));
+    }
     // MaxAuthTries 흉내: 비밀번호 3번 틀리면 연결 끊기
-    const rejectPw = (ctx) => { if (++fails >= 3) { ctx.reject(); setTimeout(() => client.end(), 10); } else ctx.reject(); };
+    const rejectPw = (ctx) => { if (W) W.bad++; if (++fails >= 3) { ctx.reject(); setTimeout(() => client.end(), 10); } else ctx.reject(); };
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && opts.expire !== 'kbd') {
         if (ctx.username === USER && ctx.password === st.pass) return ctx.accept();
@@ -96,8 +103,9 @@ function startServer(port, enc, root, opts = {}) {
     client.on('ready', () => {
       client.on('session', (accept) => {
         const session = accept();
-        session.on('pty', (a) => a && a());
-        session.on('window-change', (a) => a && a());
+        const size = (i) => { if (W) W.size = { cols: i.cols, rows: i.rows }; };
+        session.on('pty', (a, _r, i) => { size(i); a && a(); });
+        session.on('window-change', (a, _r, i) => { size(i); a && a(); });
         session.on('env', (a) => a && a());
         session.on('exec', (acceptExec, _rej, info) => {
           const s = acceptExec();
@@ -181,8 +189,10 @@ function startServer(port, enc, root, opts = {}) {
           else s.exit(0);
           s.end();
         });
-        session.on('shell', (acceptShell) => {
+        session.on('shell', (acceptShell, rejectShell) => {
+          if (opts.noShell === 'reject') return rejectShell();
           const s = acceptShell();
+          if (opts.noShell === 'exit') { s.write('This service allows sftp connections only.\r\n'); s.exit(1); s.end(); return; }
           const w = (t) => s.write(iconv.encode(t, cenc));
           let line = Buffer.alloc(0);
           let mode = 'sh';
@@ -336,7 +346,8 @@ function startServer(port, enc, root, opts = {}) {
       });
     });
     client.on('error', () => {});
-  }).listen(port, '127.0.0.1', () => console.log(`SSH/SFTP test server (${enc}) on 127.0.0.1:${port}  root=${root}`));
+  });
+  return srv.listen(port, '127.0.0.1', () => console.log(`SSH/SFTP test server (${enc}) on 127.0.0.1:${port}  root=${root}`));
 }
 
 module.exports = { startServer, USER, PASS };

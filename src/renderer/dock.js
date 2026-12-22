@@ -2,11 +2,15 @@
 /**
  * 터미널 ↔ 파일 결합 패널 (한 탭 안에 위/아래로 붙는 패널).
  * 터미널 탭에 파일을 붙이든, 파일 탭에 터미널을 붙이든 같은 규칙으로 동작한다.
- *  - 붙은 패널 툴바: ⠿ 이름 · 상태 · ⟳ … [그 패널의 버튼] │ ↗ 새 탭 · ⇅ · ▾ · ✕
- *  - 📂 현재 폴더로 · 🔗 따라가기 는 어느 쪽이 위든 항상 "터미널" 툴바에 있다
+ *  - 툴바에는 자주 쓰는 것만 두고 나머지(새 탭 · 위아래 바꾸기 · 연결 끊기 …)는 [⋯ 더보기] 에 모은다
+ *  - 📂 현재 폴더로 는 항상 "터미널" 툴바에. 🔗 따라가기 는 켰을 때만 보이고, 켜는 것은 터미널 ⋯ 메뉴에서
  *  - IDE 처럼 "터미널" 기준 규칙 하나: 터미널 위치(위/아래)와 터미널 높이를 두 경우가 같이 쓴다.
  *    터미널 탭에서 파일을 붙이든 파일 탭에서 터미널을 붙이든 터미널은 같은 자리·같은 높이에 온다.
  *    경계선을 끌면 언제나 터미널 높이가 바뀌고, 나머지는 파일이 채운다.
+ *  - 파일·터미널은 [🗂 파일][⌨ 터미널] 버튼으로 각각 켜고 끈다 (둘 중 하나는 항상 보임).
+ *    버튼은 맨 위에 보이는 툴바의 맨 앞에 두어, 무엇을 켜고 끄든 늘 탭 왼쪽 위 같은 자리에 있다.
+ *    탭 본체를 끄면 본체(툴바 포함)만 숨기고 붙은 패널이 탭 전체를 쓴다. 숨겨도 연결은 유지된다.
+ *  - 터미널이 연결되는 중에 파일을 붙이면 터미널이 준비된 뒤 같은 비밀번호로 이어서 연결한다
  *  - 열 때 먼저 열린 쪽 폴더에 맞춘다: 터미널에서 파일을 열면 터미널 폴더에서 시작,
  *    파일에서 터미널을 열면 원격 패널 폴더로 cd
  */
@@ -40,7 +44,7 @@ class Dock {
     this.host = host;
     this.kind = kind;
     this.panel = null;
-    this.btn = null; // 탭 툴바의 켜기/끄기 버튼 (🗂 파일 / ⌨ 터미널)
+    this.hostHidden = false; // 탭 본체를 숨기고 붙은 패널만 보는 중
     this.split = el('div.splitter-h.dock-split.hidden', { title: '끌어서 터미널 높이 조절 · 더블클릭: 터미널 작게 ↔ 원래 크기' });
     this.wrap = el('div.dock-wrap.hidden' + (kind === 'files' ? '.grow' : ''));
     makeSplitter(this.split, {
@@ -54,13 +58,110 @@ class Dock {
     });
     this.split.addEventListener('dblclick', () => this.snap());
     // 터미널 툴바에 들어가는 연결 버튼 (어느 쪽이 위든 터미널 쪽)
-    this.cdBtn = el('button.btn.small', { title: '터미널을 파일 패널(원격)의 현재 폴더로 cd', onclick: () => this.termCd(this.files && this.files.remote.cwd) }, '📂 현재 폴더로');
+    this.cdBtn = el('button.btn.small', { title: '터미널을 파일 패널(서버)의 현재 폴더로 cd', onclick: () => this.termCd(this.files && this.files.remote.cwd) }, '📂 현재 폴더로');
     this.followBtn = el('button.btn.small', { onclick: (e) => this.followMenu(e) });
     this.drawFollow();
+    // [🗂 파일][⌨ 터미널] 켜기/끄기
+    const vb = (k, label) => el('button.btn.view-btn', { type: 'button', dataset: { view: k }, onclick: () => this.flip(k) }, label);
+    this.viewBtns = { files: vb('files', '🗂 파일'), term: vb('term', '⌨ 터미널') };
+    this.viewBox = el('span.view-toggles', this.viewBtns.files, this.viewBtns.term);
     Dock.all.add(this);
   }
 
   get shown() { return !this.wrap.classList.contains('hidden'); }
+  get both() { return this.shown && !this.hostHidden; }
+
+  /** kind('files' | 'term') 쪽이 지금 보이는지 */
+  visible(kind) { return kind === this.kind ? this.shown : !this.hostHidden; }
+
+  /** 버튼 클릭: 켜져 있으면 끄고 꺼져 있으면 켠다 */
+  flip(kind) {
+    const on = !this.visible(kind);
+    if (!on && !this.both) return toast('파일과 터미널 중 하나는 켜져 있어야 합니다. 다른 쪽을 먼저 켜세요.', 'info', 2500);
+    this.setVisible(kind, on);
+  }
+
+  /** 버튼을 맨 위에 보이는 툴바로 옮긴다 */
+  placeView() {
+    const onPanel = !!this.panel && this.shown && (this.hostHidden || this.panelPos === 'top');
+    const bar = (onPanel ? this.panel : this.host).el.firstChild;
+    if (this.viewBox.parentNode === bar) return;
+    if (this.viewBox.parentNode) this.viewBox.parentNode.classList.remove('has-view');
+    bar.prepend(this.viewBox);
+    bar.classList.add('has-view');
+  }
+
+  /** 버튼에 켜짐·연결 상태 표시 */
+  syncView() {
+    // 셸을 못 쓰는 계정(SFTP 전용): 파일이 열리면 쓸 수 없는 터미널은 치워 둔다
+    if (this.noShell && this.files && this.files.state === 'open') {
+      this.noShell = false;
+      this.setVisible('term', false);
+      toast('이 계정은 터미널을 쓸 수 없어 파일만 열었습니다.', 'info', 5000);
+    }
+    if (this.host.el) this.host.el.classList.toggle('both-closed', this.bothClosed && this.both);
+    if (this.panel) Profiles.syncConn();
+    for (const [kind, name] of [['files', '파일'], ['term', '터미널']]) {
+      const b = this.viewBtns[kind], side = this[kind], on = this.visible(kind);
+      const live = !!side && side.state === 'open';
+      const key = kind === this.kind || this.hostHidden ? Keys.label('app.togglePanel') : '';
+      b.classList.toggle('on', on);
+      b.classList.toggle('connected', live);
+      b.setAttribute('aria-pressed', String(on));
+      b.title = (on ? `${name} 숨기기 — 연결은 유지됩니다` : `${name} 보이기${live ? ' — 연결되어 있음' : ''}`) + (key ? ` (${key})` : '');
+    }
+  }
+
+  get bothClosed() { return !!this.panel && this.host.state === 'closed' && this.panel.state === 'closed'; }
+
+  /**
+   * 다시 연결. 끊긴 쪽만, 둘 다 끊겼으면 한 번에 둘 다 (터미널 먼저, 파일은 이어서).
+   * 둘 다 살아 있으면 from(누른 쪽), 단축키면 지금 보이는 쪽을 새로 연결
+   */
+  reconnect(from) {
+    const { term, files } = this;
+    if (this.bothClosed) {
+      files.waitForTerm();
+      return term.reconnect();
+    }
+    const dead = [this.host, this.panel].find((x) => x && x.state === 'closed');
+    return (from || dead || (this.hostHidden ? this.panel : this.host)).reconnect();
+  }
+
+  /** [⋯ 더보기] 에 넣을 항목. kind: 메뉴를 연 쪽 */
+  menuItems(kind) {
+    const what = kind === 'term' ? '터미널' : '파일';
+    const mine = kind === this.kind;
+    return [
+      this.both && { label: DockPrefs.termPos === 'top' ? '⇅ 터미널을 아래로' : '⇅ 터미널을 위로', action: () => this.setTermPos(DockPrefs.termPos === 'top' ? 'bottom' : 'top') },
+      mine && { label: `↗ ${what} 새 탭으로 열기`, action: () => this.popOut() },
+      mine && '-',
+      mine && { label: `⏏ ${what} 연결 끊기`, danger: true, action: () => this.close() },
+    ].filter(Boolean);
+  }
+
+  /** 닫은 탭 다시 열기용: 지금 모양 */
+  view() {
+    return { [this.kind]: this.shown, hostHidden: this.hostHidden, filesDir: this.files && this.files.lastRemote };
+  }
+
+  /** kind 쪽을 켜거나 끈다. 마지막 남은 하나를 끄면 다른 쪽이 대신 보인다 */
+  setVisible(kind, on) { if (kind === this.kind) this.toggle(on); else this.setHost(on); }
+
+  /** 탭 본체 보이기/숨기기 */
+  setHost(show) {
+    if (show === !this.hostHidden) return;
+    if (!show && !this.shown) this.toggle(true);
+    this.hostHidden = !show;
+    if (!show && App.broadcast.has(this.host)) App.toggleBroadcast(this.host); // 안 보이는 터미널에 입력되지 않게
+    this.applyPos();
+    this.applyHeight();
+    this.syncLinkTools();
+    this.fit();
+    const front = show ? this.host : this.panel;
+    if (front && front.focusMain) front.focusMain();
+    this.syncView();
+  }
 
   /** 터미널 높이를 바꿔 모든 결합 패널에 반영 */
   setTermH(h) {
@@ -105,7 +206,7 @@ class Dock {
   attach() {
     this.applyPos();
     // 탭 툴바를 끌어 위/아래에 놓으면 그 툴바 쪽(탭 본체)이 그 자리로
-    makeDockDrag(this.host.el.firstChild, this.host.el, (z) => this.dropRegion(z, true), () => this.shown);
+    makeDockDrag(this.host.el.firstChild, this.host.el, (z) => this.dropRegion(z, true), () => this.both);
     this.syncLinkTools();
   }
 
@@ -119,7 +220,10 @@ class Dock {
     const h = this.host.el;
     if (!h) return;
     h.classList.toggle('dock-top', this.panelPos === 'top');
-    h.classList.toggle('has-dock', this.shown);
+    h.classList.toggle('has-dock', this.both);
+    h.classList.toggle('host-hidden', this.hostHidden);
+    this.placeView();
+    this.syncView();
   }
 
   /** 툴바를 끌어 놓음. isHost: 탭 본체 툴바인지 (아니면 붙은 패널 툴바) */
@@ -142,35 +246,36 @@ class Dock {
 
   toggle(force) {
     const show = force == null ? !this.shown : !!force;
+    if (!show) this.hostHidden = false; // 빈 탭이 되지 않게 본체를 다시 보임
     this.wrap.classList.toggle('hidden', !show);
     this.split.classList.toggle('hidden', !show);
-    if (this.btn) this.btn.classList.toggle('on', show);
     this.applyPos();
     if (show) {
-      if (!this.panel) this.create();
+      if (!this.panel) { this.create(); this.applyPos(); }
       this.panel.onShow();
     } else if (this.host.focusMain) this.host.focusMain();
     this.applyHeight();
     this.syncLinkTools();
     this.fit();
+    this.syncView();
   }
+
+  /** 단축키: 본체를 숨긴 상태면 본체를 다시 보이고, 아니면 붙은 패널을 켜고 끈다 */
+  toggleKey() { if (this.hostHidden) this.setHost(true); else this.toggle(); }
 
   create() {
     const h = this.host;
-    const what = this.kind === 'term' ? '터미널' : '파일 관리자';
-    const tail = [
-      el('button.btn.small', { title: `같은 서버 ${what}를 새 탭으로 열기`, onclick: () => this.popOut() }, '↗ 새 탭'),
-      el('button.btn.small', { title: '터미널을 위/아래로 (툴바를 끌어서도 바꿀 수 있습니다, 모든 탭에 같이 적용)', onclick: () => this.setTermPos(DockPrefs.termPos === 'top' ? 'bottom' : 'top') }, '⇅'),
-      el('button.btn.small', { title: `숨기기 (연결 유지, ${Keys.label('app.togglePanel')})`, onclick: () => this.toggle(false) }, '▾'),
-      el('button.btn.small', { title: `${this.kind === 'term' ? '터미널' : '파일'} 연결 종료`, onclick: () => this.close() }, '✕'),
-    ];
-    const onState = (st) => { if (this.btn) this.btn.classList.toggle('connected', st === 'open'); };
+    const onState = () => this.syncView();
     if (this.kind === 'files') {
       // 터미널이 있는 폴더에서 시작 (~ 는 파일 쪽이 홈을 알게 된 뒤 풀린다)
-      this.panel = new FilesTab(h.profile, { embedded: true, link: this, remoteDir: this.term && this.term.cwd || undefined, tailTools: tail, onState });
+      this.panel = new FilesTab(h.profile, {
+        embedded: true, link: this, onState,
+        remoteDir: this.startDir || (this.term && this.term.cwd) || undefined,
+        waitTerm: h.state === 'connecting' || (h.state === 'open' && !h.ready),
+      });
     } else {
       this.panel = new TerminalTab(h.profile, {
-        embedded: true, link: this, tailTools: tail, onState,
+        embedded: true, link: this, onState,
         onOpen: (t) => {
           if (t._dockOpened) return; // 처음 연결될 때만 (다시 연결되면 끊기기 전 폴더로 돌아간다)
           t._dockOpened = true;
@@ -183,15 +288,27 @@ class Dock {
     }
     this.panel.link = this;
     this.wrap.append(this.panel.el);
-    makeDockDrag(this.panel.el.firstChild, h.el, (z) => this.dropRegion(z, false));
+    makeDockDrag(this.panel.el.firstChild, h.el, (z) => this.dropRegion(z, false), () => this.both);
   }
 
-  /** 📂·🔗 버튼을 터미널 툴바에 둔다. 터미널이 탭 본체면 파일 패널이 보일 때만 보인다 */
+  /** 터미널을 쓸 수 있게 됨 → 기다리던 파일 연결 (로그인에 쓴 비밀번호 그대로) */
+  onTermReady(override) {
+    if (this.files) this.files.startAfterTerm(override);
+  }
+
+  /** 터미널이 준비되기 전에 실패. noShell: 로그인은 됐지만 셸이 없는 계정 → 파일만 연결 */
+  onTermFail(override, noShell) {
+    const f = this.files;
+    if (!f || !f.waitTerm) return;
+    if (noShell) { this.noShell = true; f.startAfterTerm(override); } else f.termFailed();
+  }
+
+  /** 📂·🔗 버튼을 터미널 툴바에 둔다. 둘 다 보일 때만 보인다 */
   syncLinkTools() {
     const t = this.term;
     if (!t || !t.linkBox) return;
     if (this.cdBtn.parentNode !== t.linkBox) t.linkBox.append(this.cdBtn, this.followBtn);
-    t.linkBox.classList.toggle('hidden', this.termHost && !this.shown);
+    t.linkBox.classList.toggle('hidden', !this.both);
   }
 
   popOut() {
@@ -212,7 +329,7 @@ class Dock {
     this.toggle(false);
     await p.onClose(true);
     p.el.remove();
-    if (this.btn) this.btn.classList.remove('connected');
+    this.syncView();
   }
 
   /** 탭을 닫을 때 */
@@ -231,6 +348,7 @@ class Dock {
     if (this.panel && this.shown) {
       this.panel.retry.onShow();
       this.fit();
+      if (this.hostHidden && this.panel.focusMain) this.panel.focusMain();
     }
   }
 
@@ -249,7 +367,7 @@ class Dock {
   /** 터미널을 dir 로 cd. quiet: 따라가기 등 자동 이동 (패널을 열지 않고, 터미널로 포커스를 옮기지 않음) */
   termCd(dir, quiet) {
     if (!dir) return;
-    if (!this.termHost && !this.shown) { if (quiet) return; this.toggle(true); }
+    if (!this.visible('term')) { if (quiet) return; this.setVisible('term', true); }
     const t = this.term;
     if (!t) return;
     if (t.state !== 'open') {
@@ -268,7 +386,7 @@ class Dock {
     if (this.cdOnFirstRemote) { this.cdOnFirstRemote = false; this.termCd(dir, true); return; }
     if (this.fromTerm === dir) { this.fromTerm = null; return; } // 터미널을 따라 옮긴 것 → 다시 cd 하지 않음
     const f = DockPrefs.follow;
-    if ((f === 'f2t' || f === 'both') && (this.termHost || this.shown)) this.termCd(dir, true);
+    if (f === 'f2t' || f === 'both') this.termCd(dir, true);
   }
 
   /** 터미널 프롬프트의 폴더가 바뀜 */
@@ -276,7 +394,7 @@ class Dock {
     const f = DockPrefs.follow;
     if (f !== 't2f' && f !== 'both') return;
     const files = this.files;
-    if (!files || !files.fsId || (this.termHost && !this.shown)) return;
+    if (!files || !files.fsId || !this.visible('files')) return;
     const abs = this.absDir(cwd);
     if (!abs || abs === files.remote.cwd) return;
     this.fromTerm = abs;
@@ -284,7 +402,7 @@ class Dock {
   }
 
   followMenu(e) {
-    const r = e.target.getBoundingClientRect();
+    const r = (e.currentTarget || e.target).getBoundingClientRect();
     const cur = DockPrefs.follow;
     const opt = (v, label) => ({
       label: (cur === v ? '● ' : '○ ') + label,
@@ -299,8 +417,8 @@ class Dock {
     showMenu(r.left, r.bottom + 2, [
       { label: '🔗 따라가기 — 한쪽에서 폴더를 옮기면 다른 쪽도', header: true },
       opt('off', '끔'),
-      opt('f2t', '파일 → 터미널   (원격 패널에서 폴더를 옮기면 터미널이 cd)'),
-      opt('t2f', '터미널 → 파일   (터미널에서 cd 하면 원격 패널이 따라옴)'),
+      opt('f2t', '파일 → 터미널   (서버 패널에서 폴더를 옮기면 터미널이 cd)'),
+      opt('t2f', '터미널 → 파일   (터미널에서 cd 하면 서버 패널이 따라옴)'),
       opt('both', '양쪽 모두'),
     ]);
   }
@@ -309,6 +427,7 @@ class Dock {
     const f = DockPrefs.follow;
     this.followBtn.textContent = '🔗 따라가기: ' + FOLLOW_LABEL[f];
     this.followBtn.classList.toggle('on', f !== 'off');
+    this.followBtn.classList.toggle('hidden', f === 'off');
     this.followBtn.title = '한쪽에서 폴더를 옮기면 다른 쪽도 따라갑니다 (눌러서 방향 선택).\n' +
       '파일→터미널: 터미널에 cd 를 입력하므로 vi 같은 프로그램이 실행 중이면 그 안에 입력되니 주의.\n' +
       '터미널→파일: 프롬프트(user@host:/path$)나 창 제목에서 폴더를 읽습니다.';

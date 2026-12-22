@@ -30,7 +30,7 @@ const Bookmarks = {
       if (!items.length) box.append(el('div.muted.small', { style: { padding: '4px 2px' } }, '즐겨찾기한 폴더가 없습니다. 파일 관리자의 ★ 버튼으로 추가하거나 아래 "+ 추가"를 누르세요.'));
       items.forEach((b, i) => {
         const lab = el('input.input.bm-label', { value: b.label || '', placeholder: '이름 (선택)' });
-        const pth = el('input.input.mono.bm-path', { value: b.path || '', placeholder: opts.remote ? '/원격/폴더' : 'D:\\폴더' });
+        const pth = el('input.input.mono.bm-path', { value: b.path || '', placeholder: opts.remote ? '/서버/폴더' : 'D:\\폴더' });
         lab.addEventListener('input', () => { b.label = lab.value; });
         pth.addEventListener('input', () => { b.path = pth.value; });
         const line1 = el('div.inline', lab, pth,
@@ -39,10 +39,10 @@ const Bookmarks = {
           el('button.icon-btn.tiny', { type: 'button', title: '삭제', onclick: () => { items.splice(i, 1); draw(); } }, '✕'));
         let line2 = null;
         if (opts.remote) {
-          const loc = el('input.input.bm-local', { value: b.local || '', placeholder: '같이 열 로컬 폴더 (선택) — 고르면 왼쪽 로컬 패널도 그 폴더로 이동' });
+          const loc = el('input.input.bm-local', { value: b.local || '', placeholder: '같이 열 내 PC 폴더 (선택) — 고르면 왼쪽 내 PC 패널도 그 폴더로 이동' });
           loc.addEventListener('input', () => { b.local = loc.value; });
-          line2 = el('div.inline.bm-line2', el('span.muted.small', '⇄ 로컬'), loc,
-            opts.localCur && opts.localCur() ? el('button.btn.small', { type: 'button', title: opts.localCur(), onclick: () => { loc.value = b.local = opts.localCur(); } }, '현재 로컬 폴더') : null,
+          line2 = el('div.inline.bm-line2', el('span.muted.small', '⇄ 내 PC'), loc,
+            opts.localCur && opts.localCur() ? el('button.btn.small', { type: 'button', title: opts.localCur(), onclick: () => { loc.value = b.local = opts.localCur(); } }, '지금 내 PC 폴더') : null,
             el('button.btn.small', { type: 'button', onclick: async () => { const r = await api.call('dialog:openDir'); if (r) loc.value = b.local = r; } }, '찾아보기'));
         }
         box.append(el('div.bm-item', line1, line2));
@@ -66,8 +66,8 @@ const Bookmarks = {
       body: el('div',
         el('div.mono.small.break', { style: { marginBottom: '8px' } }, cwd),
         label,
-        pane.isRemote && localCur && localCur !== '::drives' ? el('label.check', { style: { marginTop: '8px' } }, withLocal, ` 로컬 폴더도 같이 저장 (${localCur})`) : null,
-        pane.isRemote ? el('div.hint', pane.tab.profile.temp ? '빠른 연결은 프로파일로 저장해야 즐겨찾기가 남습니다.' : '이 프로파일에 저장되어 프로파일을 내보내면 함께 옮겨집니다.') : el('div.hint', '로컬 즐겨찾기는 이 PC 에만 저장됩니다.')),
+        pane.isRemote && localCur && localCur !== '::drives' ? el('label.check', { style: { marginTop: '8px' } }, withLocal, ` 내 PC 폴더도 같이 저장 (${localCur})`) : null,
+        pane.isRemote ? el('div.hint', pane.tab.profile.temp ? '빠른 연결은 프로파일로 저장해야 즐겨찾기가 남습니다.' : '이 프로파일에 저장되어 프로파일을 내보내면 함께 옮겨집니다.') : el('div.hint', '내 PC 즐겨찾기는 이 PC 에만 저장됩니다.')),
       buttons: [{ label: '취소', value: null }, { label: '추가', primary: true, value: () => ({ label: label.value.trim(), local: withLocal.checked ? localCur : '' }) }],
     });
     if (!r) return;
@@ -79,7 +79,7 @@ const Bookmarks = {
   async manage(pane) {
     const ed = this.editor(pane.bookmarks(), { remote: pane.isRemote, localCur: () => (pane.isRemote && pane.tab.local.cwd !== '::drives' ? pane.tab.local.cwd : ''), defaultPath: pane.cwd });
     const ok = await modal({
-      title: `★ ${pane.isRemote ? '원격' : '로컬'} 즐겨찾기 관리`,
+      title: `★ ${pane.isRemote ? '서버' : '내 PC'} 즐겨찾기 관리`,
       width: 680,
       body: el('div', ed.el),
       buttons: [{ label: '취소', value: false }, { label: '저장', primary: true, value: true }],

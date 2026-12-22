@@ -14,7 +14,7 @@ const QuickOpen = {
 
   async open(pane) {
     if (!pane || !pane.cwd || pane.cwd === '::drives') return toast('먼저 폴더를 여세요.', 'error');
-    if (pane.isRemote && !pane.tab.fsId) return toast('원격 서버에 연결되어 있지 않습니다.', 'error');
+    if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
     const base = pane.cwd;
     const sep = pane.isRemote ? '/' : '\\';
     const input = el('input.input.qo-input', { placeholder: '이름 일부, 약어(예: usi → UserServiceImpl), 경로 일부(service/impl). 공백으로 여러 단어' });
@@ -47,7 +47,7 @@ const QuickOpen = {
         }
       }
       entries = c.entries;
-      const how = { find: 'SSH find', list: '폴더 조회', local: '로컬' }[c.method] || c.method;
+      const how = { find: 'SSH find', list: '폴더 조회', local: '내 PC' }[c.method] || c.method;
       status.innerHTML = '';
       status.append(
         el('span', `${entries.length.toLocaleString()}개 항목 (${how}${c.truncated ? ', 일부만 — 더 아래 폴더에서 찾으세요' : ''})`),
@@ -136,7 +136,7 @@ const QuickOpen = {
     });
 
     modal({
-      title: `🔍 빠른 찾기 — ${pane.isRemote ? '원격' : '로컬'}`,
+      title: `🔍 빠른 찾기 — ${pane.isRemote ? '서버' : '내 PC'}`,
       width: 820,
       body: el('div', input, status, list,
         el('div.hint', 'Enter: 이동 · Ctrl+Enter: 열기 · Shift+Enter: ' + (pane.isRemote ? '다운로드' : '업로드') + ' · .git / node_modules 등은 제외')),

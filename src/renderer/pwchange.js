@@ -133,7 +133,7 @@ const PwChange = {
       return;
     }
     tab.term.focus();
-    await this.runAndReport(p, ans, () => api.call('term:changePw', tab.termId, ans), () => this.forProfile(p, { reason: 'manual' }));
+    await this.runAndReport(p, ans, () => api.call('term:changePw', tab.termId, ans).then((r) => { if (r.result === 'ok') tab.releaseHold(ans.next); return r; }), () => this.forProfile(p, { reason: 'manual' }));
   },
 
   /** 프로파일 메뉴 등: 따로 접속해서 passwd 실행 */

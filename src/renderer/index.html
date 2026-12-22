@@ -14,23 +14,17 @@
       <div class="side-head">
         <span class="brand">RemoteManager</span>
         <button class="icon-btn" id="btnAddProfile" title="서버 추가 (Ctrl+N / 터미널에서는 Ctrl+Shift+N)">＋</button>
-        <button class="icon-btn" id="btnProfileMenu" title="가져오기/내보내기">⋯</button>
+        <button class="icon-btn" id="btnProfileMenu" title="더보기 — 가져오기/내보내기, 호스트 키">⋯</button>
         <button class="icon-btn" id="btnHelp" title="도움말 / 단축키 (F1)">❔</button>
         <button class="icon-btn" id="btnSettings" title="환경 설정 (테마, 글자 크기, 다운로드 위치)">⚙</button>
       </div>
-      <div class="quick">
-        <input id="quickConnect" class="search" list="quickHistory" placeholder="빠른 연결: user@host:port" title="Enter: 연결 (SSH는 터미널)&#10;Shift+Enter: 파일 관리자&#10;Ctrl+Enter: 터미널+파일&#10;ftp://user@host:21 처럼 프로토콜 지정 가능" />
-        <select id="quickProto" title="프로토콜"><option value="ssh">SSH</option><option value="ftp">FTP</option><option value="ftps">FTPS</option></select>
-      </div>
-      <datalist id="quickHistory"></datalist>
-      <input id="profileSearch" class="search" placeholder="검색 (이름/호스트/그룹)" />
+      <input id="profileSearch" class="search" spellcheck="false" placeholder="서버 찾기 또는 사용자@주소" title="저장한 서버를 이름·주소·그룹으로 찾습니다.&#10;root@192.168.0.10 처럼 주소를 치면 저장하지 않고 바로 연결합니다. (포트는 :2222, FTP 는 ftp://…)&#10;Enter: 연결 · Shift+Enter: 파일만 · Ctrl+Enter: 터미널만" />
       <div id="profileList"></div>
       <button class="btn pc-open" id="btnLocalFiles" title="서버 없이 이 PC 안에서 파일·폴더를 복사/이동합니다 (Ctrl+Shift+E)&#10;두 폴더를 나란히 열고 끌어다 놓기, 즐겨찾기 폴더로 바로 보내기">💻 내 PC 파일 정리</button>
       <div class="side-foot">
         <button class="btn small" id="btnBatch" title="여러 서버에 같은 명령 실행">⚡ 일괄 명령</button>
         <button class="btn small" id="btnScripts" title="스크립트 실행 / 자동 응답">📜 스크립트</button>
-        <button class="btn small" id="btnLocalOnly" title="신뢰하는 SSH 호스트 키 관리">🛡 호스트 키</button>
-        <button class="btn small" id="btnProfileIO" title="프로파일 파일로 내보내기 / 가져오기 (.json 을 목록에 끌어다 놓아도 가져옵니다)">📦 프로파일 가져오기 / 내보내기</button>
+        <button class="btn small" id="btnProfileIO" title="PuTTY · WinSCP · FileZilla 의 서버 가져오기, 파일로 내보내기 / 가져오기 (.json 을 목록에 끌어다 놓아도 가져옵니다)">📦 서버 목록 가져오기 / 내보내기</button>
       </div>
     </aside>
     <div id="splitter-side" class="splitter-v"></div>
@@ -47,12 +41,13 @@
           <h1>원격 종합 관리</h1>
           <p>SSH·SFTP·FTP 서버에 접속해 명령을 실행하고 파일을 주고받습니다.</p>
           <ol class="steps">
-            <li><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. (한 번만 쓸 거면 <b>빠른 연결</b> 칸에 <code>user@host:port</code> 입력 후 Enter)</li>
-            <li><b>연결</b> — 왼쪽 목록의 서버에 마우스를 올려 <b>⌨ 터미널</b> 또는 <b>🗂 파일</b> 을 누릅니다. (더블클릭해도 연결)</li>
+            <li><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. PuTTY·WinSCP·FileZilla 를 쓰고 있었다면 서버 목록을 그대로 가져올 수 있습니다. (한 번만 쓸 거면 왼쪽 위 칸에 <code>사용자@주소</code> 입력 후 Enter)</li>
+            <li><b>연결</b> — 왼쪽 목록의 서버를 <b>더블클릭</b>합니다. 위에는 파일, 아래에는 터미널이 열립니다. 하나만 보려면 탭 바로 아래 <b>🗂 파일</b> · <b>⌨ 터미널</b> 버튼으로 켜고 끕니다.</li>
             <li><b>파일 옮기기</b> — 파일 화면에서 왼쪽(내 PC)과 오른쪽(서버) 사이로 <b>끌어다 놓으면</b> 업로드·다운로드됩니다. 서버 파일을 더블클릭하면 열어서 고치고, 저장하면 자동으로 올라갑니다.</li>
           </ol>
           <p class="muted small">한글이 깨지면 자동으로 인코딩을 바꿉니다 · 단축키와 사용법은 <b>F1</b></p>
           <button class="btn primary" id="btnWelcomeAdd">＋ 첫 서버 추가</button>
+          <button class="btn" id="btnWelcomeImport">📥 다른 프로그램에서 가져오기</button>
           <button class="btn" id="btnWelcomeLocal" title="서버 없이 이 PC 안에서 복사/이동 (Ctrl+Shift+E)">💻 내 PC 파일 정리</button>
         </div>
       </div>

@@ -55,16 +55,14 @@ class Pane {
       this.renderList();
     });
     this.head = el('div.pane-head',
-      el('div.pane-title', this.opts.title || (this.isRemote ? '원격' : '로컬')),
+      el('div.pane-title', this.opts.title || (this.isRemote ? '서버' : '내 PC')),
       B('←', '뒤로 (Alt+←)', () => this.back()),
       B('↑', '상위 폴더 (Backspace)', () => this.up()),
       B('⌂', '홈 폴더', () => this.home()),
       B('⟳', '새로고침 (F5)', () => this.refresh()),
       this.complete.box,
       B('★', '즐겨찾기 / 최근 폴더', (e) => this.bookmarkMenu(e)),
-      B('🔍', '빠른 찾기 (Ctrl+P) — 하위 폴더 전체에서 파일/폴더 이름으로 찾아 바로 이동', () => QuickOpen.open(this)),
-      !this.isRemote ? B('…', '폴더 선택', async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); }) : null,
-      this.encSel);
+      !this.isRemote ? B('…', '폴더 선택', async () => { const d = await api.call('dialog:openDir'); if (d) this.go(d); }) : null);
     this.tools = el('div.pane-tools',
       el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로 만들기'),
       el('button.btn.small', { onclick: () => this.rename(), title: 'F2' }, '이름 변경'),
@@ -73,7 +71,7 @@ class Pane {
       this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
         : this.isRemote
           ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
-          : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 원격 현재 폴더로 (F6)' }, '업로드 ▶'),
+          : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 서버의 지금 폴더로 (F6)' }, '업로드 ▶'),
       el('span.spacer'),
       hiddenBtn,
       this.filterInput);
@@ -83,9 +81,11 @@ class Pane {
       onclick: () => { this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : 1 }; localStorage.setItem('sort_' + this.side, JSON.stringify(this.sort)); this.renderList(); },
     }, label, el('span.sort-ind'))));
     this.listEl = el('div.flist', { tabIndex: 0 });
-    this.status = el('div.pane-status');
+    // 아래 상태줄: 항목 수 + (서버) 한글 인코딩
+    this.status = el('span.ps-text');
+    const foot = el('div.pane-status', this.status, this.encSel ? labeledEnc(this.encSel) : null);
     this.overlay = el('div.pane-overlay.hidden');
-    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, el('div.ftable', this.thead, this.listEl), this.status, this.overlay);
+    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, el('div.ftable', this.thead, this.listEl), foot, this.overlay);
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
@@ -140,7 +140,7 @@ class Pane {
       this.setBusy(null);
       // 공유 폴더가 로그인을 요구하면 로그인 창 (한 번만: 로그인 직후 또 실패하면 오류만)
       if (!this.isRemote && !netRetry && NetShare.onGoError(this, p, e)) return false;
-      if (!quiet) toast(`${this.isRemote ? '원격' : '로컬'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
+      if (!quiet) toast(`${this.isRemote ? '서버' : '내 PC'} 폴더를 열 수 없습니다: ${e.message}`, 'error', 5000);
       if (document.activeElement !== this.pathInput) this.pathInput.value = this.displayPath(); // 입력 중이면 친 값을 남겨 고칠 수 있게
       return false;
     } finally {
@@ -463,7 +463,7 @@ class Pane {
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
       one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
-      ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [s.length && { label: '원격으로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
+      ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [s.length && { label: '서버로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
@@ -515,7 +515,7 @@ class Pane {
     }
     sync();
     const name = await modal({
-      title: `새로 만들기 (${this.isRemote ? '원격' : '로컬'})`,
+      title: `새로 만들기 (${this.isRemote ? '서버' : '내 PC'})`,
       body: el('div', seg, el('div.field-label', '이름'), input, el('label.check', after, afterLabel), hint),
       buttons: [{ label: '취소', value: null }, { label: '만들기', primary: true, value: () => input.value.trim() }],
       onOpen: () => setTimeout(selectName, 10),
@@ -568,9 +568,9 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '원격 서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '원격 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : '삭제', danger: true }))) return;
+    if (!(await confirmBox(this.isRemote ? '서버 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : '삭제', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
       if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
@@ -701,14 +701,15 @@ class Pane {
 class FilesTab {
   /**
    * opts.embedded: 터미널 탭에 붙는 파일 패널 (탭 목록에 안 나옴)
-   * opts.link: 터미널과 묶어 주는 Dock, opts.tailTools: 패널 툴바 끝 버튼들, opts.onState: 상태 변경 알림
+   * opts.link: 터미널과 묶어 주는 Dock, opts.onState: 상태 변경 알림
+   * opts.waitTerm: 터미널이 준비된 뒤 연결 (startAfterTerm)
    */
-  constructor(profile, { remoteDir, localDir, embedded, link, tailTools, onState } = {}) {
+  constructor(profile, { remoteDir, localDir, embedded, link, onState, waitTerm } = {}) {
     this.kind = 'files';
     this.embedded = !!embedded;
+    this.waitTerm = !!waitTerm;
     this.link = link || null;
     this.onStateCb = onState || null;
-    this.tailTools = tailTools || [];
     this.uid = 'ft' + (++tabUidSeq);
     FilesTabs.set(this.uid, this);
     this.profile = profile;
@@ -745,7 +746,7 @@ class FilesTab {
     const E = this.embedded;
     // 같은 서버 터미널 패널 (SSH 만, 터미널 탭에 붙는 파일 패널과 같은 Dock)
     if (this.isSSH && !E) this.link = this.dock = new Dock(this, 'term');
-    this.reBtn = reconnectBtn(() => this.reconnect(), E);
+    this.reBtn = reconnectBtn(() => (this.link ? this.link.reconnect(this) : this.reconnect()), E);
     this.retry = new AutoReconnect(this, (st) => {
       if (st.left) this.setStatus('closed', `연결 끊김 · ${st.left}초 후 다시 연결`);
       else if (st.hidden) this.setStatus('closed', '연결 끊김 · 탭을 열면 다시 연결');
@@ -753,19 +754,29 @@ class FilesTab {
     });
     this.el = el(E ? 'div.files-panel' : 'div.tabview.files-view',
       el('div.toolbar' + (E ? '.compact' : ''),
-        E ? el('span.panel-title', { title: '끌어서 터미널과 위/아래 자리 바꾸기' }, '⠿ 🗂 파일') : null,
+        E ? el('span.panel-title', { title: '끌어서 터미널과 위/아래 자리 바꾸기' }, '⠿', el('span.pt-name', ' 🗂 파일')) : null,
         this.statusEl,
         this.reBtn, this.retry.cancelBtn,
         el('span.spacer'),
-        el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 빠른 찾기'),
-        el('button.btn.small', { title: '파일 내용에서 찾기 (Ctrl+Shift+F)\n원격은 SSH 로 서버에서 grep 을 실행합니다', onclick: () => ContentSearch.open(this.activePane) }, '🔎 내용 검색'),
-        this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e) }),
-        this.layoutBtn = el('button.btn.small', { onclick: () => Settings.set('filesLayout', this.vertical ? 'h' : 'v') }),
-        this.dock ? (this.termBtn = el('button.btn.small', { title: `IDE 처럼 같은 서버의 터미널을 붙이거나 숨깁니다 (${Keys.label('app.togglePanel')})\n숨겨도 연결은 유지됩니다.`, onclick: () => this.toggleTerm() }, '⌨ 터미널')) : null,
-        ...(E ? this.tailTools : [])),
+        this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e.currentTarget) }),
+        el('button.btn.small', { title: `하위 폴더 전체에서 이름으로 찾기 (${Keys.label('files.quickOpen')})`, onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
+        moreBtn((btn) => this.moreItems(btn))),
       this.body, ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
     this.applyLayout();
-    if (this.dock) { this.dock.btn = this.termBtn; this.dock.attach(); }
+    if (this.dock) this.dock.attach();
+  }
+
+  /** 툴바 [⋯ 더보기] */
+  moreItems(btn) {
+    const L = this.link;
+    const items = L ? L.menuItems('files') : [];
+    return [
+      { label: '🔎 파일 내용에서 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
+      '-',
+      { label: this.vertical ? '⇆ 내 PC / 서버를 좌우로 놓기' : '⇅ 내 PC / 서버를 위아래로 놓기', action: () => Settings.set('filesLayout', this.vertical ? 'h' : 'v') },
+      ...items,
+    ];
   }
 
   /** 로컬/원격 좌우 ↔ 위아래 (환경 설정 filesLayout) */
@@ -774,8 +785,6 @@ class FilesTab {
     this.body.classList.toggle('vertical', this.vertical);
     const ratio = parseFloat(localStorage.getItem(this.vertical ? 'filesSplitV' : 'filesSplit') || '0.5');
     this.local.el.style.flexBasis = ratio * 100 + '%';
-    this.layoutBtn.textContent = this.vertical ? (this.embedded ? '⇅' : '⇅ 위/아래') : (this.embedded ? '⇆' : '⇆ 좌/우');
-    this.layoutBtn.title = `로컬/원격 배치: 지금 ${this.vertical ? '위/아래' : '좌/우'} — 누르면 ${this.vertical ? '좌/우' : '위/아래'}로 (모든 파일 창에 적용, 환경 설정에서도 변경)`;
   }
 
   /* ---------- 붙는 터미널 패널 (Dock) ---------- */
@@ -817,11 +826,12 @@ class FilesTab {
     const L = (e) => (State.encodings.find((x) => x.id === e) || { label: e }).label.replace(' (MS949)', '');
     this.convBtn.textContent = this.convOn ? `⇄ 내용 변환: ${L(this.conv.remote)}→${L(this.conv.local)}` : '⇄ 내용 변환: 끔';
     this.convBtn.classList.toggle('on', this.convOn);
+    this.convBtn.classList.toggle('hidden', !this.convOn); // 켜는 것은 ⋯ 메뉴에서, 켜져 있을 때만 툴바에 보임
     this.convBtn.title = '다운로드/업로드/편집할 때 텍스트 파일 내용의 인코딩을 변환합니다.\n(서버 인코딩 → 이 PC 인코딩, 올릴 때는 반대로)\n바이너리·이미 변환된 파일은 자동으로 건너뜁니다.';
   }
 
-  convMenu(e) {
-    const r = e.target.getBoundingClientRect();
+  convMenu(btn) {
+    const r = btn.getBoundingClientRect();
     const pairs = [['euc-kr', 'utf8'], ['cp949', 'utf8'], ['utf8', 'cp949'], ['utf8', 'euc-kr']];
     const L = (x) => (State.encodings.find((y) => y.id === x) || { label: x }).label;
     showMenu(r.left, r.bottom + 2, [
@@ -851,7 +861,6 @@ class FilesTab {
     if (!this.started) {
       this.started = true;
       this.connect();
-      if (this.isSSH && !this.embedded && Settings.get('filesTermAuto')) this.toggleTerm(true);
     }
     setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
     this.retry.onShow();
@@ -866,8 +875,28 @@ class FilesTab {
     if (this.embedded) { if (this.onStateCb) this.onStateCb(state); } else App.updateTab(this);
   }
 
-  /** auto: 끊긴 뒤 자동 재연결 시도 */
-  async connect(auto) {
+  /** 다시 연결할 때도 터미널 먼저: 준비될 때까지 기다린다 */
+  waitForTerm() {
+    this.retry.stop();
+    this.waitTerm = true;
+    this.connect();
+  }
+
+  /** 터미널이 준비됨: 로그인에 쓴 비밀번호로 이어서 연결 (null 이면 저장된 것 또는 물어보기) */
+  startAfterTerm(override) {
+    if (!this.waitTerm) return;
+    this.waitTerm = false;
+    this.connect(false, override);
+  }
+
+  /** 터미널 연결이 안 됨: 같은 이유로 또 실패하지 않게 기다린다 (터미널이 연결되면 이어서) */
+  termFailed() {
+    this.setStatus('closed', '터미널 연결 대기');
+    this.remote.setBusy('터미널이 연결되면 파일도 이어서 연결합니다.\n왼쪽 위 ⟳ 다시 연결 을 누르면 둘 다 연결합니다.');
+  }
+
+  /** auto: 끊긴 뒤 자동 재연결 시도, given: 물어보지 않고 쓸 접속 정보 */
+  async connect(auto, given) {
     const p = Profiles.byId(this.profile.id) || this.profile;
     this.profile = p;
     // 로컬 패널 먼저
@@ -876,8 +905,13 @@ class FilesTab {
       if (!ld || !(await api.call('local:exists', ld))) ld = await api.call('local:home');
       this.local.go(ld);
     }
-    const override = await Profiles.credentialsFor(p);
-    if (override == null) { this.setStatus('closed', '취소됨'); return; }
+    if (this.waitTerm) {
+      this.setStatus('connecting', '터미널 연결 후 이어서 연결…');
+      this.remote.setBusy('터미널에 먼저 접속하고 있습니다…');
+      return;
+    }
+    const override = given || await Profiles.credentialsFor(p);
+    if (override == null) { this.remote.setBusy(null); this.setStatus('closed', '취소됨'); return; }
     this.setStatus('connecting', `${p.host}:${p.port} 연결 중…`);
     this.remote.setBusy('연결 중…');
     try {
@@ -923,6 +957,7 @@ class FilesTab {
 
   async reconnect(auto) {
     this.retry.stop();
+    this.waitTerm = false;
     if (this.fsId) {
       FilesRegistry.delete(this.fsId);
       await api.call('fs:close', this.fsId).catch(() => {});
@@ -945,7 +980,7 @@ class FilesTab {
     if (this.fsId) {
       await api.call('fs:setEncoding', this.fsId, v);
       await this.remote.refresh();
-      toast(v === 'auto' ? '원격 파일명 인코딩: 자동 감지' : `원격 파일명 인코딩: ${encLabel(v)}로 고정`, 'info', 1800);
+      toast(v === 'auto' ? '서버 파일명 인코딩: 자동 감지' : `서버 파일명 인코딩: ${encLabel(v)}로 고정`, 'info', 1800);
     }
   }
 
@@ -974,7 +1009,7 @@ class FilesTab {
   }
 
   async transfer(direction, items, destDir) {
-    if (!this.fsId) return toast('원격 서버에 연결되어 있지 않습니다.', 'error');
+    if (!this.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
     if (!destDir || destDir === '::drives') return toast('대상 폴더를 먼저 여세요.', 'error');
     items = items.filter((x) => x.name && x.name !== '..');
     if (!items.length) return;
@@ -1056,7 +1091,7 @@ class FilesTab {
       title: '⇄ 다른 서버로 보내기',
       width: 560,
       body: el('div',
-        el('div.hint', `${items.length === 1 ? items[0].name : items.length + '개 항목'} 을(를) 받을 곳 — 그 탭의 원격 패널에 열린 폴더로 보냅니다.`),
+        el('div.hint', `${items.length === 1 ? items[0].name : items.length + '개 항목'} 을(를) 받을 곳 — 그 탭의 서버 패널에 열린 폴더로 보냅니다.`),
         el('div.relay-list', rows)),
       buttons: [{ label: '취소', value: null }, { label: '다음', primary: true, value: () => pick }],
     });

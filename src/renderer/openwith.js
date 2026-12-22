@@ -258,7 +258,7 @@ const OpenWith = {
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
     const node = el('div',
       el('div.form-sep', '열기 프로그램'),
-      row('기본 편집 프로그램', defPick, '파일을 열 때(원격 편집 포함) 쓸 프로그램. Windows 에서 확장자가 브라우저 등에 연결되어 편집할 수 없을 때 지정하세요.'),
+      row('기본 편집 프로그램', defPick, '파일을 열 때(서버 파일 편집 포함) 쓸 프로그램. Windows 에서 확장자가 브라우저 등에 연결되어 편집할 수 없을 때 지정하세요.'),
       row('적용 대상', scopeSeg, '"텍스트 파일만"이면 그림·PDF·오피스·압축 파일 등은 그대로 Windows 기본 프로그램으로 엽니다.'),
       row('확장자별', el('div', rulesBox, addRule), '여러 확장자는 띄어쓰기로 구분 (html htm). 확장자 없는 파일은 이름 그대로 (Makefile, .bashrc). 위에 있는 규칙이 먼저 적용됩니다.'),
       row('파일별 지정', filesBox, '우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > Windows 기본.'));

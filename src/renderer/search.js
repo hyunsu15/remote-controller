@@ -8,8 +8,8 @@ const ContentSearch = {
   async open(pane, dir) {
     const tab = pane.tab;
     if (pane.isRemote && !tab.isSSH) return toast('FTP 는 서버에서 명령을 실행할 수 없어 내용 검색을 지원하지 않습니다. SSH(SFTP) 프로파일로 접속하세요.', 'error', 5000);
-    if (pane.isRemote && !tab.fsId) return toast('원격 서버에 연결되어 있지 않습니다.', 'error');
-    if (!pane.isRemote && (!pane.cwd || pane.cwd === '::drives')) return toast('검색할 로컬 폴더를 먼저 여세요.', 'error');
+    if (pane.isRemote && !tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
+    if (!pane.isRemote && (!pane.cwd || pane.cwd === '::drives')) return toast('검색할 내 PC 폴더를 먼저 여세요.', 'error');
     const key = pane.isRemote ? 'remote' : 'local';
     tab.lastSearch = tab.lastSearch || {};
     const last = tab.lastSearch[key] || {};
@@ -17,7 +17,7 @@ const ContentSearch = {
 
     const q = el('input.input', { value: last.pattern || '', placeholder: '찾을 내용' });
     const caseBtn = el('button.btn.small.toggle', { type: 'button', title: '대소문자 구분' }, 'Aa');
-    const reBtn = el('button.btn.small.toggle', { type: 'button', title: '정규식 (원격은 grep -E 문법)' }, '.*');
+    const reBtn = el('button.btn.small.toggle', { type: 'button', title: '정규식 (서버는 grep -E 문법)' }, '.*');
     let ignoreCase = last.ignoreCase != null ? last.ignoreCase : saved.ignoreCase !== false;
     let regex = last.regex != null ? last.regex : !!saved.regex;
     const syncT = () => { caseBtn.classList.toggle('on', !ignoreCase); reBtn.classList.toggle('on', regex); };
@@ -136,7 +136,7 @@ const ContentSearch = {
     if (last.ran) status.textContent = `이전 검색 결과 ${results.length.toLocaleString()}건`;
     draw();
     await modal({
-      title: `🔎 내용 검색 — ${pane.isRemote ? (tab.profile.name || tab.profile.host) + ' (서버에서 grep)' : '로컬'}`,
+      title: `🔎 내용 검색 — ${pane.isRemote ? (tab.profile.name || tab.profile.host) + ' (서버에서 grep)' : '내 PC'}`,
       width: Math.min(1000, window.innerWidth - 80),
       body: el('div.sr',
         el('div.sr-form',

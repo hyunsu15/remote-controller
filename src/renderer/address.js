@@ -35,3 +35,46 @@ function parseAddress(str) {
   if (out.port && (out.port < 1 || out.port > 65535)) return null;
   return out;
 }
+
+/* ---------- 왼쪽 위 한 칸: 서버 찾기 + 바로 연결 ---------- */
+const Finder = {
+  /** 이름이 아니라 주소로 친 것이면 해석 결과 (user@host, ftp://…, 1.2.3.4, host:22) */
+  address(str) {
+    const s = String(str || '').trim();
+    if (!/^[a-z]+:\/\/./i.test(s) && !/^[^\s@]+@[^\s@]+/.test(s) && !/^\d{1,3}(\.\d{1,3}){3}([:\s]\d+)?$/.test(s) && !/^[\w-]+(\.[\w-]+)*:\d{2,5}$/.test(s)) return null;
+    return parseAddress(s);
+  },
+
+  history(q) {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem('quickHistory') || '[]'); } catch (_) {}
+    return list.filter((h) => h.toLowerCase().includes(q) && parseAddress(h)).slice(0, 5);
+  },
+
+  /** 친 주소와 똑같은 저장된 서버. 비슷한 주소(10.0.0.5 ↔ 10.0.0.50)로 잘못 들어가지 않게 완전히 같을 때만 */
+  saved(a) {
+    const same = State.profiles.filter((p) => p.host === a.host && (!a.username || p.username === a.username) && (!a.protocol || (p.protocol || 'ssh') === a.protocol) &&
+      (a.port ? +p.port === a.port : true));
+    return same.length === 1 && !a.password && !a.path ? same[0] : null;
+  },
+
+  /** Enter 로 열 줄 */
+  target(str) {
+    const a = this.address(str);
+    const list = $('#profileList');
+    if (!a) return list.querySelector('.profile[data-id]') || list.querySelector('.quick-row');
+    const p = this.saved(a);
+    return (p && list.querySelector(`.profile[data-id="${p.id}"]`)) || list.querySelector('.quick-row');
+  },
+
+  /** mode: undefined(설정대로) | 'files' | 'term' */
+  enter(mode) {
+    const box = $('#profileSearch');
+    const row = box.value.trim() && this.target(box.value);
+    if (!row) return box.value.trim() ? toast('맞는 서버가 없습니다. 바로 연결하려면 사용자@주소 로 입력하세요. (예: root@192.168.0.10)', 'info', 4000) : undefined;
+    if (row.go) return row.go(mode);
+    App.goServer(Profiles.byId(row.dataset.id), mode);
+    box.value = '';
+    Profiles.render();
+  },
+};

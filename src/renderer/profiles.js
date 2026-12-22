@@ -21,11 +21,16 @@ const Profiles = {
   protoLabel(p) { return { ssh: 'SSH', ftp: 'FTP', ftps: 'FTPS' }[p.protocol || 'ssh']; },
 
   render() {
-    const q = $('#profileSearch').value.trim().toLowerCase();
+    const raw = $('#profileSearch').value.trim();
+    const q = raw.toLowerCase();
     const list = $('#profileList');
     list.innerHTML = '';
     const items = State.profiles.filter((p) => !q ||
       [p.name, p.host, p.group, p.username].some((s) => (s || '').toLowerCase().includes(q)));
+    // 주소를 치면 맨 위에 "바로 연결", 전에 바로 연결한 주소도 함께
+    const addr = Finder.address(raw);
+    if (addr) list.append(this.renderQuick(raw, addr));
+    if (q) for (const h of Finder.history(q).filter((h) => h.toLowerCase() !== q)) list.append(this.renderQuick(h, parseAddress(h), true));
     const groups = new Map();
     for (const p of items) {
       const g = p.group || '';
@@ -47,42 +52,130 @@ const Profiles = {
       if (collapsed) continue;
       for (const p of groups.get(g)) list.append(this.renderItem(p));
     }
-    if (!State.profiles.length) {
+    if (!State.profiles.length && !q) {
       list.append(el('div.empty', '등록된 서버가 없습니다.', el('br'),
-        el('button.btn.small.primary', { style: { marginTop: '8px' }, onclick: () => this.edit(null) }, '＋ 서버 추가')));
+        el('button.btn.small.primary', { style: { marginTop: '8px' }, onclick: () => this.edit(null) }, '＋ 서버 추가'), el('br'),
+        el('button.btn.small', { style: { marginTop: '6px' }, title: 'PuTTY · WinSCP · FileZilla 에 저장해 둔 서버를 가져옵니다', onclick: () => this.importApps() }, '📥 다른 프로그램에서 가져오기')));
+    } else if (q && !list.childElementCount) {
+      list.append(el('div.empty', '맞는 서버가 없습니다.', el('div.small', { style: { marginTop: '6px' } }, '바로 연결하려면 사용자@주소 로 입력하세요.', el('br'), '예) root@192.168.0.10')));
     }
-    $('#welcome') && ($('#btnWelcomeAdd').style.display = State.profiles.length ? 'none' : '');
+    // Enter 를 누르면 연결될 줄 표시
+    const target = q && Finder.target(raw);
+    if (target) { target.classList.add('enter-target'); target.append(el('span.enter-hint', 'Enter')); }
+    this.syncConn();
+    $('#welcome') && ($('#btnWelcomeAdd').style.display = $('#btnWelcomeImport').style.display = State.profiles.length ? 'none' : '');
+  },
+
+  /** 저장하지 않고 바로 연결하는 줄 */
+  renderQuick(text, a, old) {
+    const go = (mode) => quickConnect(mode, text, sel ? sel.value : undefined);
+    const sel = a.protocol ? null : el('select', { title: '연결 방식', onclick: (e) => e.stopPropagation() },
+      [['ssh', 'SSH'], ['ftp', 'FTP'], ['ftps', 'FTPS']].map(([v, l]) => el('option', { value: v }, l)));
+    if (sel) sel.value = a.port === 21 ? 'ftp' : 'ssh';
+    const sub = el('div.psub');
+    const drawSub = () => { sub.textContent = App.tabAt(a, a.protocol || sel.value) ? '열린 탭으로 이동' : old ? '전에 바로 연결한 주소' : '저장하지 않고 바로 연결'; };
+    if (sel) sel.addEventListener('change', drawSub);
+    drawSub();
+    const row = el('div.profile.quick-row', { tabIndex: 0, title: '서버 목록에 저장하지 않고 바로 연결합니다. 이미 열려 있으면 그 탭으로 이동합니다', onclick: () => go(), onkeydown: (e) => { if (e.key === 'Enter' && e.target === row) go(); } },
+      el('span.quick-ico', old ? '🕘' : '⚡'),
+      el('div.pinfo', el('div.pname', text.replace(/:[^:@/]*@/, '@')), sub), sel);
+    row.go = go;
+    return row;
   },
 
   renderItem(p) {
     const item = el('div.profile', {
       dataset: { id: p.id }, tabIndex: 0,
-      title: `${p.name || p.host}\n더블클릭 또는 Enter: ${this.isSSH(p) ? '터미널' : '파일 관리자'} 열기 · 우클릭: 메뉴`,
       ondblclick: () => this.connectDefault(p),
       onkeydown: (e) => { if (e.key === 'Enter') this.connectDefault(p); if (e.key === 'Delete') this.remove(p); if (e.key === 'F2') this.edit(p); },
       oncontextmenu: (e) => { e.preventDefault(); this.menu(p, e.clientX, e.clientY); },
     },
     el('span.dot', { style: { background: p.color || '#5b8def' } }),
+    el('span.conn-dot'),
     el('div.pinfo',
       el('div.pname', p.name || p.host),
       el('div.psub', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`)),
     this.usesList(p) ? el('span.badge.vault', { title: `비밀번호 ${p.pwList.length}개 중 자동 시도` }, '🔑') : null,
+    el('span.badge.tab-count.hidden'),
     el('span.badge.' + (p.protocol || 'ssh'), this.protoLabel(p)),
     el('div.pactions',
-      this.isSSH(p) ? el('button.btn.small.pact', { title: '터미널로 연결 (명령 입력)', onclick: (e) => { e.stopPropagation(); App.openTerminal(p); } }, '⌨ 터미널') : null,
-      el('button.btn.small.pact', { title: '파일 관리자로 연결 (업로드·다운로드·편집)', onclick: (e) => { e.stopPropagation(); App.openFiles(p); } }, '🗂 파일')));
+      el('button.btn.small.primary.pact.go', { onclick: (e) => { e.stopPropagation(); this.connectDefault(p); } }, '연결'),
+      el('button.btn.small.pact.more', { onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, this.openItems(p)); } }, '▾')));
+    // 버튼을 빠르게 두 번 눌러도 두 번 연결되지 않게
+    item.lastChild.addEventListener('dblclick', (e) => e.stopPropagation());
     return item;
   },
 
-  connectDefault(p) {
-    if (this.isSSH(p)) App.openTerminal(p); else App.openFiles(p);
+  /** 목록의 점 = 지금 연결 상태 (열린 탭 기준), 열린 서버는 [연결] 대신 [이동], 탭이 여럿이면 개수. 서버 색은 왼쪽 세로 띠 */
+  syncConn() {
+    const best = new Map();
+    const rank = { closed: 1, connecting: 2, open: 3 };
+    for (const t of App.tabs) {
+      if (!t.profile) continue;
+      for (const st of [t.state, t.dock && t.dock.panel && t.dock.panel.state]) {
+        if ((rank[st] || 0) > (rank[best.get(t.profile.id)] || 0)) best.set(t.profile.id, st);
+      }
+    }
+    for (const row of document.querySelectorAll('#profileList .profile[data-id]')) {
+      const p = this.byId(row.dataset.id);
+      const n = p ? App.tabsOf(p).length : 0;
+      if (p && row.dataset.tabs !== String(n)) {
+        row.dataset.tabs = n;
+        row.title = `${p.name || p.host}\n더블클릭 또는 Enter: ${n ? '열린 탭으로 이동' : '연결'} · 우클릭: 메뉴${n ? ' (새 탭으로 열기)' : ''}`;
+        const go = row.querySelector('.go'), more = row.querySelector('.more'), c = row.querySelector('.tab-count');
+        go.textContent = n ? '이동' : '연결';
+        go.title = n ? '열린 탭으로 이동 (더블클릭과 같음)' : '이 서버에 연결 (더블클릭과 같음)';
+        more.title = n ? '새 탭으로 열기' : '터미널만 / 파일만 골라서 열기';
+        more.classList.toggle('hidden', !n && !this.isSSH(p)); // FTP 는 고를 것이 없음
+        c.classList.toggle('hidden', n < 2);
+        c.textContent = `탭 ${n}`;
+        c.title = `이 서버로 탭 ${n}개가 열려 있습니다`;
+      }
+      const st = best.get(row.dataset.id) || '';
+      const d = row.querySelector('.conn-dot');
+      if (d.dataset.st === st) continue;
+      d.dataset.st = st;
+      d.className = 'conn-dot ' + st;
+      d.title = { open: '연결됨', connecting: '연결 중', closed: '연결 끊김' }[st] || '연결 안 됨';
+    }
+  },
+
+  /** 더블클릭·Enter·[연결/이동] */
+  connectDefault(p) { App.goServer(p); },
+
+  /** 여는 방식 고르기. Enter 표시는 기본(환경 설정 "서버를 열 때") */
+  openItems(p) {
+    const tabs = App.tabsOf(p);
+    if (tabs.length) return this.openedItems(p, tabs);
+    if (!this.isSSH(p)) return [{ label: '🗂  파일 열기', key: 'Enter', action: () => App.openFiles(p) }];
+    const def = Settings.get('openMode');
+    return [['both', '⧉  터미널 + 파일'], ['term', '⌨  터미널만'], ['files', '🗂  파일만']]
+      .map(([mode, label]) => ({ label, key: mode === def ? 'Enter' : undefined, action: () => App.openServer(p, mode) }));
+  },
+
+  /** 이미 열린 서버: 그 탭으로 이동이 먼저, 새 탭은 그 아래 */
+  openedItems(p, tabs) {
+    const NAME = { both: '터미널 + 파일', term: '터미널만', files: '파일만' };
+    const STATE = { open: '연결됨', connecting: '연결 중', closed: '끊김' };
+    const what = (t) => {
+      const d = t.dock, side = d && d.hostHidden && d.panel ? d.panel : t;
+      return [d ? NAME[d.both ? 'both' : d.visible('term') ? 'term' : 'files'] : '', STATE[side.state], t === App.active ? '보는 중' : ''].filter(Boolean).join(' · ');
+    };
+    const def = Settings.get('openMode');
+    return [
+      ...(tabs.length === 1 ? [{ label: '→  열린 탭으로 이동', key: 'Enter', action: () => App.goTab(tabs[0]) }] : [
+        { label: `열린 탭 ${tabs.length}개 — 이동할 탭`, header: true },
+        ...tabs.slice(0, 10).map((t, i) => ({ label: `→  ${App.tabs.indexOf(t) + 1}번째 탭 (${what(t)})`, key: i ? undefined : 'Enter', action: () => App.goTab(t) })),
+        '-',
+      ]),
+      { label: '＋  새 탭으로 열기', action: () => App.openServer(p) },
+      ...(this.isSSH(p) ? ['both', 'term', 'files'].filter((m) => m !== def).map((m) => ({ label: `＋  새 탭: ${NAME[m]}`, action: () => App.openServer(p, m) })) : []),
+    ];
   },
 
   menu(p, x, y) {
     showMenu(x, y, [
-      this.isSSH(p) && { label: '⌨  터미널 열기', action: () => App.openTerminal(p) },
-      { label: '🗂  파일 관리자 열기', action: () => App.openFiles(p) },
-      this.isSSH(p) && { label: '⧉  터미널 + 파일 관리자', action: () => { App.openTerminal(p); App.openFiles(p); } },
+      ...this.openItems(p),
       ...(Bookmarks.norm(p.bookmarks).length ? [
         '-',
         { label: '📁 즐겨찾기 폴더로 열기', header: true },
@@ -111,6 +204,17 @@ const Profiles = {
   /** 접속 직전: 비밀번호도 키도 없으면 물어본다. 반환: override 객체 | null(취소) */
   async credentialsFor(p) {
     if (p.has_password || p.keyPath || this.usesList(p)) return {};
+    return this.askOnce('cred:' + p.id, () => this.askPassword(p));
+  },
+
+  /** 같은 서버의 터미널·파일이 함께 다시 연결할 때 같은 질문을 한 번만 */
+  asking: new Map(),
+  askOnce(key, fn) {
+    if (!this.asking.has(key)) this.asking.set(key, fn().finally(() => this.asking.delete(key)));
+    return this.asking.get(key);
+  },
+
+  async askPassword(p) {
     const pw = el('input.input', { type: 'password' });
     const save = el('input', { type: 'checkbox' });
     const v = await modal({
@@ -132,7 +236,9 @@ const Profiles = {
    * 인증 실패 후 비밀번호를 직접 입력받아 재시도. 이 프로파일의 비밀번호 목록에 추가하거나 비밀번호로 저장할 수 있다.
    * return override | null
    */
-  async askAfterAuthFail(p, message) {
+  askAfterAuthFail(p, message) { return this.askOnce('fail:' + p.id, () => this.askRetryPassword(p, message)); },
+
+  async askRetryPassword(p, message) {
     const isTemp = !!p.temp;
     const n = (p.pwList || []).length;
     const pw = el('input.input', { type: 'password', placeholder: '새 비밀번호' });
@@ -317,14 +423,14 @@ const Profiles = {
       row('빠른 입력', f.addr, 'user@host:port 를 한 줄로 넣고 Enter → 위 칸 자동 채움 (ftp://… sftp://… 가능)'),
       keyRow, ppRow,
       row('인코딩', f.encoding, '기본은 자동 감지: 한글이 깨져 보이면 EUC-KR(CP949)로 알아서 바꿉니다. 직접 고르면 그 값으로 고정됩니다. (탭에서도 바로 변경 가능)'),
-      row('원격 시작 폴더', f.remoteDir),
-      row('즐겨찾기 폴더', bmEd.el, '파일 관리자 ★ 메뉴와 프로파일 우클릭 메뉴에 나옵니다. 로컬 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 프로파일을 내보내면 함께 들어갑니다.'),
+      row('서버 시작 폴더', f.remoteDir),
+      row('즐겨찾기 폴더', bmEd.el, '파일 관리자 ★ 메뉴와 프로파일 우클릭 메뉴에 나옵니다. 내 PC 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 프로파일을 내보내면 함께 들어갑니다.'),
       row('파일 내용 변환', el('div',
         el('label.check', { style: { marginTop: '5px' } }, f.convEnabled, ' 다운로드/업로드/편집 시 텍스트 파일 내용의 인코딩 변환'),
         el('div.inline', { style: { marginTop: '6px' } }, el('span.muted', '서버'), f.convRemote, el('span', '⇄'), el('span.muted', '이 PC'), f.convLocal),
         el('div', { style: { marginTop: '6px' } }, f.convExts)),
         '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. 파일 관리자 툴바에서도 켜고 끌 수 있습니다.'),
-      row('로컬 시작 폴더', el('div.inline', f.localDir, pickLocal)),
+      row('내 PC 시작 폴더', el('div.inline', f.localDir, pickLocal)),
       scRow, insRow),
       State.info && !State.info.encryptAvailable ? el('div.warn', '⚠ 이 시스템에서 OS 암호화를 사용할 수 없어 비밀번호가 난독화만 된 상태로 저장됩니다.') : null);
 
@@ -568,6 +674,98 @@ const Profiles = {
     if (!r) return;
     await this.reload();
     toast(`프로파일 ${r.added}개 추가${r.replaced ? `, ${r.replaced}개 덮어씀` : ''}.`, 'ok', 4000);
+  },
+
+  /** PuTTY · WinSCP · FileZilla 에 저장된 서버 가져오기. file 을 주면 이 PC 대신 그 파일(.xml/.ini/.reg)에서 */
+  async importApps(file) {
+    let peek;
+    try {
+      peek = await api.call('profiles:scanApps', file || null);
+      if (!peek) return;
+    } catch (e) { return toast('가져오기 실패: ' + e.message, 'error', 6000); }
+    const items = peek.items;
+    const sel = new Set(items.filter((it) => !it.dup && !it.twin).map((it) => it.idx));
+    const PICK = 'file';
+    const pickBtn = { label: '📂 파일에서 찾기…', value: PICK };
+    let r;
+    if (!items.length) {
+      r = await modal({
+        title: '📥 다른 프로그램에서 가져오기', width: 560,
+        body: el('div',
+          el('p', file ? '이 파일에는 가져올 수 있는 서버가 없습니다.' : '이 PC 에서 PuTTY · WinSCP · FileZilla 에 저장된 서버를 찾지 못했습니다.'),
+          this.skippedNote(peek),
+          el('div.hint', '다른 PC 에 있거나 설치하지 않고 쓰는(포터블) 버전이면 "파일에서 찾기" 로 파일을 직접 고르세요.', el('br'),
+            'FileZilla: sitemanager.xml  ·  WinSCP: WinSCP.ini  ·  PuTTY: 레지스트리에서 내보낸 .reg 파일')),
+        buttons: [{ label: '닫기', value: null }, { ...pickBtn, primary: true }],
+      });
+    } else {
+      const list = el('div.target-list.pick-list');
+      const count = el('span.muted.small');
+      const pwCb = el('input', { type: 'checkbox', checked: true });
+      const pwText = el('span');
+      const pwRow = el('label.check', pwCb, pwText);
+      const draw = () => {
+        const top = list.scrollTop;
+        list.innerHTML = '';
+        for (const src of [...new Set(items.map((it) => it.source))]) {
+          const its = items.filter((it) => it.source === src);
+          const gcb = el('input', { type: 'checkbox', checked: its.every((it) => sel.has(it.idx)) });
+          gcb.indeterminate = !gcb.checked && its.some((it) => sel.has(it.idx));
+          gcb.addEventListener('change', () => { its.forEach((it) => (gcb.checked ? sel.add(it.idx) : sel.delete(it.idx))); draw(); });
+          list.append(el('label.pick-group', gcb, el('b', src), el('span.muted.small', ` ${its.length}개`)));
+          for (const it of its) {
+            const cb = el('input', { type: 'checkbox', checked: sel.has(it.idx) });
+            cb.addEventListener('change', () => { cb.checked ? sel.add(it.idx) : sel.delete(it.idx); draw(); });
+            list.append(el('label.pick-item', cb, el('span', it.name),
+              el('span.muted.small', ` ${it.group ? it.group + ' · ' : ''}${it.protocol.toUpperCase()} ${it.username ? it.username + '@' : ''}${it.host}:${it.port}`),
+              it.hasPassword ? el('span.small', { title: '저장된 비밀번호 있음' }, ' 🔒') : null,
+              it.keyNote ? el('span.small.key-note', { title: it.keyNote }, ' ⚠ 키 파일') : it.hasKey ? el('span.small', { title: '키 파일로 로그인' }, ' 🗝') : null,
+              it.dup ? el('span.dup-mark', { title: `이미 있는 서버: ${it.dup.name}\n체크하면 하나 더 추가합니다.` }, '이미 있음')
+                : it.twin ? el('span.dup-mark', { title: '같은 서버(주소·포트·사용자)가 이 목록에 또 있습니다. 체크하면 하나 더 추가합니다.' }, `${it.twin} 와 같음`) : null));
+          }
+        }
+        list.scrollTop = top;
+        count.textContent = `${sel.size} / ${items.length}개 선택`;
+        const n = items.filter((it) => it.hasPassword && sel.has(it.idx)).length;
+        pwRow.classList.toggle('hidden', !n);
+        pwText.textContent = ` 저장된 비밀번호도 가져오기 (${n}개) — 이 PC 의 Windows 계정으로 암호화해 저장합니다`;
+      };
+      draw();
+      const warn = items.some((it) => it.keyNote);
+      r = await modal({
+        title: '📥 다른 프로그램에서 가져오기', width: 640,
+        body: el('div',
+          el('div.hint', '가져올 서버를 고르세요. 원래 프로그램의 목록은 그대로 둡니다.'),
+          el('div.inline', { style: { margin: '8px 0 4px' } },
+            el('button.btn.small', { type: 'button', onclick: () => { items.forEach((it) => sel.add(it.idx)); draw(); } }, '전체 선택'),
+            el('button.btn.small', { type: 'button', onclick: () => { sel.clear(); draw(); } }, '선택 해제'),
+            el('span.spacer'), count),
+          list, pwRow,
+          warn ? el('div.hint', '⚠ 키 파일: PuTTY 형식(.ppk) 키는 그대로 쓸 수 없는 경우가 있습니다. 연결이 안 되면 PuTTYgen 의 Conversions → Export OpenSSH key 로 바꾼 뒤 서버 편집에서 지정하세요.') : null,
+          this.skippedNote(peek)),
+        buttons: [pickBtn, { label: '취소', value: null }, { label: '가져오기', primary: true,
+          value: () => ({ ids: [...sel], pw: pwCb.checked }),
+          validate: () => sel.size > 0 || (toast('가져올 서버를 고르세요.', 'error'), false) }],
+      });
+    }
+    if (r === PICK) {
+      let f;
+      try { f = await api.call('profiles:pickAppFile'); } catch (e) { return toast(e.message, 'error'); }
+      return f ? this.importApps(f) : undefined;
+    }
+    if (!r) return;
+    try {
+      const res = await api.call('profiles:importApps', peek.token, r.ids, r.pw);
+      await this.reload();
+      const noPw = res.added - res.withPw - res.withKey;
+      toast(`서버 ${res.added}개를 가져왔습니다.${noPw > 0 ? `\n비밀번호가 없는 ${noPw}개는 처음 연결할 때 물어봅니다.` : ''}`, 'ok', 5000);
+    } catch (e) { toast('가져오기 실패: ' + e.message, 'error', 6000); }
+  },
+
+  skippedNote(peek) {
+    const n = [...peek.skipped.map((s) => `${s.source} "${s.name}" (${s.why})`), ...peek.errors];
+    if (!n.length) return null;
+    return el('div.hint', { title: n.join('\n') }, `가져올 수 없는 항목 ${n.length}개: ${n.slice(0, 3).join(', ')}${n.length > 3 ? ' …' : ''}`);
   },
 
   async knownHosts() {

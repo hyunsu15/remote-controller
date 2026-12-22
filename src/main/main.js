@@ -9,6 +9,7 @@ const crypto = require('crypto');
 
 const { ProfileStore } = require('./profiles');
 const { KnownHosts, TerminalSession, execOnce, connectSSH } = require('./ssh');
+const { AppImport } = require('./external');
 const pwc = require('./pwchange');
 const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
@@ -199,6 +200,15 @@ function registerIpc() {
     return store.peekImport(file);
   });
   handle('profiles:import', (file, pass, indices, dupMode) => store.importFrom(file, pass, indices, dupMode));
+  /* PuTTY · WinSCP · FileZilla 에서 가져오기 */
+  const appImport = new AppImport(store);
+  handle('profiles:scanApps', (file) => appImport.peek(file));
+  handle('profiles:pickAppFile', async () => {
+    const r = await dialog.showOpenDialog(win, { title: '서버 목록 파일 고르기', properties: ['openFile'],
+      filters: [{ name: 'sitemanager.xml · WinSCP.ini · PuTTY .reg', extensions: ['xml', 'ini', 'reg'] }] });
+    return r.canceled ? null : r.filePaths[0] || null;
+  });
+  handle('profiles:importApps', (token, indices, withPassword) => appImport.run(token, indices, withPassword));
   handle('scripts:export', async (ids, suggestName) => {
     const r = await dialog.showSaveDialog(win, {
       title: '스크립트 내보내기', defaultPath: (suggestName || 'remote-scripts') + '-' + stamp() + '.json',

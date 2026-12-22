@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+let code = 0; // 중간에 멈추면 1
 const OUT = process.argv.find((a, i) => i > 1 && !a.startsWith('-') && !a.endsWith('gui-main.js')) || path.join(os.tmpdir(), 'rm-gui');
 fs.mkdirSync(OUT, { recursive: true });
 const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-ud-'));
@@ -267,7 +268,7 @@ app.on('browser-window-created', (_e, win) => {
         await js(`App.activate(__t1); __t1.toggleFiles(); true`);
         await wait(2500);
         const t1Text = `(() => { const b = __t1.term.buffer.active; let s=''; for (let i=Math.max(0,b.length-15);i<b.length;i++){ s += b.getLine(i).translateToString(true) + '|'; } return s.replace(/[|]+/g,'|'); })()`;
-        logs.push('term files: tabs ' + tabsBefore + '->' + await js(`App.tabs.length`) + ' shown=' + await js(`__t1.filesShown`) + ' state=' + await js(`__t1.files.state`) + ' remote=' + await js(`__t1.files.remote.cwd`) + ' btnConnected=' + await js(`__t1.filesBtn.classList.contains('connected')`));
+        logs.push('term files: tabs ' + tabsBefore + '->' + await js(`App.tabs.length`) + ' shown=' + await js(`__t1.filesShown`) + ' state=' + await js(`__t1.files.state`) + ' remote=' + await js(`__t1.files.remote.cwd`) + ' btnConnected=' + await js(`__t1.dock.viewBtns.files.classList.contains('connected')`));
         await js(`__t1.files.remote.go('/deep-proj'); true`);
         await wait(800);
         await js(`__t1.files.termCd(__t1.files.remote.cwd); true`);
@@ -290,7 +291,7 @@ app.on('browser-window-created', (_e, win) => {
         // 로컬/원격 위/아래 배치
         await js(`Settings.set('filesLayout', 'v'); true`);
         await wait(500);
-        logs.push('files layout v: ' + await js(`(() => { const l = __t1.files.local.el.getBoundingClientRect(), r = __t1.files.remote.el.getBoundingClientRect(); return 'vertical=' + __t1.files.vertical + ' remoteBelow=' + (r.top >= l.bottom - 1) + ' btn=' + __t1.files.layoutBtn.textContent; })()`));
+        logs.push('files layout v: ' + await js(`(() => { const l = __t1.files.local.el.getBoundingClientRect(), r = __t1.files.remote.el.getBoundingClientRect(); return 'vertical=' + __t1.files.vertical + ' remoteBelow=' + (r.top >= l.bottom - 1) + ' menu=' + __t1.files.moreItems().some(x => x.label && x.label.includes('좌우로 놓기')); })()`));
         await js(`App.activate(__f3); true`);
         await wait(500);
         logs.push('files tab layout v: ' + await js(`(() => { const l = __f3.local.el.getBoundingClientRect(), r = __f3.remote.el.getBoundingClientRect(); return 'remoteBelow=' + (r.top >= l.bottom - 1) + ' lh=' + Math.round(l.height) + ' rh=' + Math.round(r.height); })()`));
@@ -497,7 +498,7 @@ app.on('browser-window-created', (_e, win) => {
       await shot('20-scripts-remote');
 
       // 빠른 연결
-      await js(`document.querySelector('#quickConnect').value = 'test@127.0.0.1:2222'; quickConnect('files'); true`);
+      await js(`quickConnect('files', 'test@localhost:2222'); true`);
       await wait(1000);
       // 빠른 연결은 비밀번호를 물어봄 → 입력 후 연결
       await js(`(() => { const i = [...document.querySelectorAll('.modal .pw-field input')].pop(); i.value = '테스트pw'; [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='연결').click(); })(); true`);
@@ -585,10 +586,12 @@ app.on('browser-window-created', (_e, win) => {
     } catch (e) {
       let errs = '';
       try { errs = await win.webContents.executeJavaScript(`JSON.stringify(window.__errors || [])`); } catch (_) {}
+      code = 1;
+      console.error('GUI TEST ERROR: ' + e.stack);
       fs.writeFileSync(path.join(OUT, 'console.txt'), logs.join('\n') + '\nGUI TEST ERROR: ' + e.stack + '\nwindow errors: ' + errs);
     }
     win.destroy();
-    app.exit(0);
+    app.exit(code);
   });
   win.webContents.on('dom-ready', () => {
     win.webContents.executeJavaScript(`window.__errors=[];window.addEventListener('error',e=>__errors.push(e.message+' @'+e.filename+':'+e.lineno));window.addEventListener('unhandledrejection',e=>__errors.push('rejection: '+(e.reason&&e.reason.message||e.reason)));true`);
