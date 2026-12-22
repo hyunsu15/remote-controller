@@ -168,8 +168,8 @@ const Transfers = {
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : dt > 0 ? '보낼 파일이 더 최신' : '기존 파일이 더 최신') : '';
     const r = await modal({
       title: '같은 이름의 파일이 있습니다',
-      width: 560,
-      dismissable: false,
+      width: q.canResume ? 660 : 560,
+      sticky: true, // 바깥을 잘못 눌러 전송이 취소되지 않게. Esc 는 작업 취소
       body: el('div',
         el('div.mono.small.break', q.dst),
         el('div.cmp', line('보낼 파일', q.src), line('기존 파일', q.existing)),
@@ -178,14 +178,15 @@ const Transfers = {
         el('label.check', applyAll, ' 이 작업의 나머지 파일에도 같은 선택 적용')),
       buttons: [
         { label: '작업 취소', value: { action: 'cancel' } },
-        { label: '건너뛰기', value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
         { label: '새 이름으로', value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
         { label: '다르면 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ 이어받기', value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
-        { label: '덮어쓰기', primary: true, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+        { label: '덮어쓰기', value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+        // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기
+        { label: '건너뛰기', primary: true, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
       ].filter(Boolean),
     });
-    await api.call('xfer:answer', q.askId, r || { action: 'skip' });
+    await api.call('xfer:answer', q.askId, r || { action: 'cancel' });
   },
 };
 

@@ -8,8 +8,19 @@ function registerTerm(id, tab) {
   TermRegistry.set(id, tab);
   const p = TermPending.get(id);
   TermPending.delete(id);
-  if (p) for (const ev of p) ev[0] === 'data' ? tab.onData(ev[1]) : ev[0] === 'enc' ? tab.onAutoEncoding(ev[1]) : ev[0] === 'pwx' ? tab.onPwExpired(ev[1]) : tab.onExit(ev[1], ev[2]);
+  if (p) for (const ev of p) ev[0] === 'data' ? tab.onData(ev[1]) : ev[0] === 'enc' ? tab.onAutoEncoding(ev[1]) : ev[0] === 'pwx' ? tab.onPwExpired(ev[1]) : ev[0] === 'pww' ? tab.setPwWarn(ev[1]) : tab.onExit(ev[1], ev[2]);
 }
+/** 단축키로 하는 터미널 동작 (키는 keys.js). 단어 지우기는 셸의 편집 키를 대신 보냄 */
+const TERM_ACTIONS = {
+  'term.selectAll': (t) => t.selectAll(),
+  'term.find': (_t, tab) => tab.find.open(),
+  'term.wordBack': (t) => t.input('\x17'),  // Ctrl+W
+  'term.wordNext': (t) => t.input('\x1bd'), // Alt+D
+  'term.top': (t) => t.scrollToTop(),
+  'term.bottom': (t) => t.scrollToBottom(),
+  'term.lineUp': (t) => t.scrollLines(-1),
+  'term.lineDown': (t) => t.scrollLines(1),
+};
 function pendTerm(id, ev) {
   if (!TermPending.has(id)) {
     TermPending.set(id, []);
@@ -66,7 +77,7 @@ class TerminalTab {
         this.linkBox,
         this.bcBtn = el('button.btn.small.on.hidden', { title: '여러 터미널에 같은 입력을 보내는 중 — 눌러서 바꾸거나 끄기', onclick: (e) => this.bcMenu(e.currentTarget) }),
         labeledEnc(this.encSel),
-        moreBtn((btn) => this.moreItems(btn))),
+        moreBtn('터미널', (btn) => this.moreItems(btn))),
       this.box = el('div.term-box'),
       // 같은 서버 파일 관리자 패널 (파일 탭의 터미널 패널과 같은 Dock)
       ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
@@ -100,6 +111,7 @@ class TerminalTab {
       }
     });
     this.suggest = new TermSuggest(this);
+    this.find = new TermFind(this);
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
@@ -121,6 +133,7 @@ class TerminalTab {
   moreItems(btn) {
     const E = this.embedded, L = this.link;
     return [
+      { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       { label: '▶ 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
       this.encSel.menuItem(),
       { label: '⟳ 재연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
@@ -182,6 +195,15 @@ class TerminalTab {
     PwChange.open(this, { reason: 'expired', text: info.text });
   }
 
+  /** 툴바의 "🔑 N일 후 만료" 표시. days 가 null 이면 숨김 (비밀번호를 바꿨거나 연결이 끊김) */
+  setPwWarn(days) {
+    this.pwWarnDays = days;
+    this.pwChip.classList.toggle('hidden', days == null);
+    if (days == null) return;
+    this.pwChip.textContent = `🔑 ${days}일 후 만료`;
+    this.pwChip.title = '비밀번호가 곧 만료됩니다. 눌러서 지금 바꾸기 (새 비밀번호는 목록에 저장)';
+  }
+
   /** 비밀번호를 바꿈 → 새 비밀번호로 이어서 (직접 바꿔 새 비밀번호를 모르면 저장된 것/물어보기) */
   releaseHold(password) {
     if (!this.pwHold) return;
@@ -193,11 +215,19 @@ class TerminalTab {
 
   onKey(e) {
     if (e.type !== 'keydown') return true;
-    if (Keys.match(e, 'term.copy')) { this.copy(); return false; }
-    if (Keys.match(e, 'term.paste')) { this.paste(); return false; }
+    // Ctrl+C: 선택한 글자가 있으면 복사, 없으면 셸에 넘겨 명령 중단 (복사 키로 지정해 두어도 같음)
+    const ctrlC = e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyC';
+    if (ctrlC && this.term.hasSelection()) { e.preventDefault(); this.copy(); this.term.clearSelection(); return false; }
+    if (!ctrlC && Keys.match(e, 'term.copy')) { e.preventDefault(); this.copy(); return false; }
+    // preventDefault: 브라우저의 기본 붙여넣기까지 되어 두 번 들어가지 않게
+    if (Keys.match(e, 'term.paste')) { e.preventDefault(); this.paste(); return false; }
+    // 전체 화면 프로그램(vi, screen 등) 안에서는 Ctrl+A 같은 키를 그 프로그램에 넘긴다 (Ctrl+Shift 조합은 앱이 받음)
+    if (this.term.buffer.active.type === 'normal' || (e.ctrlKey && e.shiftKey)) {
+      const act = Object.keys(TERM_ACTIONS).find((id) => Keys.match(e, id));
+      if (act) { e.preventDefault(); TERM_ACTIONS[act](this.term, this); return false; }
+    }
     if (Keys.match(e, 'term.zoomIn')) { this.zoom(1); return false; }
     if (Keys.match(e, 'term.zoomOut')) { this.zoom(-1); return false; }
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyC' && this.term.hasSelection()) { this.copy(); this.term.clearSelection(); return false; }
     // 흐린 글씨 제안 채우기 (→ / End / Ctrl+→)
     if (this.state === 'open' && this.suggest.onKey(e)) { e.preventDefault(); return false; }
     // 앱 전체 단축키(F1 등)는 셸로 보내지 않음 — 전역 처리기에서 실행
@@ -220,7 +250,8 @@ class TerminalTab {
     showMenu(e.clientX, e.clientY, [
       { label: '복사', key: Keys.label('term.copy'), disabled: !this.term.hasSelection(), action: () => this.copy() },
       { label: '붙여넣기', key: Keys.label('term.paste'), action: () => this.paste() },
-      { label: '모두 선택', action: () => this.term.selectAll() },
+      { label: '모두 선택', key: Keys.label('term.selectAll'), action: () => this.term.selectAll() },
+      { label: '출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
       { label: '이 서버의 명령 제안 기록 지우기', action: async () => {
@@ -243,7 +274,7 @@ class TerminalTab {
     this.fontSize = Settings.get('termFontSize') || 14;
     this.term.options.fontSize = this.fontSize;
     this.term.options.fontFamily = Settings.get('termFont');
-    this.term.options.theme = Settings.termTheme();
+    this.term.options.theme = this.find.theme();
     this.doFit();
     if (this.files) this.files.applySettings();
   }
@@ -375,6 +406,7 @@ class TerminalTab {
     this.status.className = 'status ' + state;
     this.status.textContent = text;
     this.reBtn.setState(state);
+    if (state !== 'open') this.setPwWarn(null); // 다시 연결하면 서버가 새로 알려 준다
     if (this.embedded) { if (this.opts.onState) this.opts.onState(state); } else App.updateTab(this);
   }
 
@@ -504,11 +536,7 @@ api.on('term:autoEncoding', (id, e) => { const t = TermRegistry.get(id); if (t) 
 api.on('term:pwExpired', (id, info) => { const t = TermRegistry.get(id); if (t) t.onPwExpired(info); else pendTerm(id, ['pwx', info]); });
 api.on('term:pwWarn', (id, days) => {
   const t = TermRegistry.get(id);
-  if (!t) return;
-  t.pwWarnDays = days;
-  t.pwChip.textContent = `🔑 ${days}일 후 만료`;
-  t.pwChip.title = '비밀번호가 곧 만료됩니다. 눌러서 지금 바꾸기 (새 비밀번호는 목록에 저장)';
-  t.pwChip.classList.remove('hidden');
+  if (t) t.setPwWarn(days); else pendTerm(id, ['pww', days]);
 });
-api.on('term:pwChanged', (id) => { const t = TermRegistry.get(id); if (t && !PwChange.busy) PwChange.afterManual(t).finally(() => t.releaseHold()); });
+api.on('term:pwChanged', (id) => { const t = TermRegistry.get(id); if (t) PwChange.clearWarn([t.profile.id]); if (t && !PwChange.busy) PwChange.afterManual(t).finally(() => t.releaseHold()); });
 api.on('term:exit', (id, msg, reason) => { const t = TermRegistry.get(id); if (t) t.onExit(msg, reason); else pendTerm(id, ['exit', msg, reason]); });

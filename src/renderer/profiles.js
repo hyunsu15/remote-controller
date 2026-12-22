@@ -243,7 +243,7 @@ const Profiles = {
   async askRetryPassword(p, message) {
     const isTemp = !!p.temp;
     const n = (p.pwList || []).length;
-    const pw = el('input.input', { type: 'password', placeholder: '새 비밀번호' });
+    const pw = el('input.input', { type: 'password', placeholder: '비밀번호 다시 입력' });
     const toList = el('input', { type: 'checkbox', checked: !isTemp && (p.pwMode === 'multi' || !p.has_password) });
     const lLabel = el('input.input', { placeholder: '목록에 넣을 이름 (예: 2027년 1월)', value: `비밀번호 ${n + 1}` });
     const toProfile = el('input', { type: 'checkbox' });
@@ -253,13 +253,13 @@ const Profiles = {
       title: `${p.name || p.host} — 인증 실패`,
       width: 520,
       body: el('div',
-        el('div.err', message),
+        el('div.err.auth-msg', message),
         el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호를 입력하면 다시 시도합니다.`), pwField(pw),
         !isTemp ? el('label.check', toList, ` 이 서버의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''} — 다음부터 자동으로 시도`) : null,
         !isTemp ? lLabel : null,
         !isTemp && p.pwMode !== 'multi' ? el('label.check', toProfile, ' 저장된 비밀번호를 이것으로 바꿈') : null),
       buttons: [{ label: '취소', value: null }, { label: '다시 연결', primary: true, value: () => ({ password: pw.value }),
-        validate: () => { if (!pw.value) { toast('비밀번호를 입력하세요.', 'error'); return false; } return true; } }],
+        validate: () => !!pw.value || fieldError(pw, '비밀번호를 입력하세요.') }],
     });
     if (!v) return null;
     if (!isTemp) {
@@ -374,7 +374,7 @@ const Profiles = {
       if (a.path) f.remoteDir.value = a.path;
       return true;
     };
-    f.addr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (fillFromAddr(f.addr.value)) { f.addr.value = ''; f.password.focus(); } else toast('형식: user@host:port', 'error'); } });
+    f.addr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (fillFromAddr(f.addr.value)) { f.addr.value = ''; f.password.focus(); } else fieldError(f.addr, '주소를 읽을 수 없습니다. user@host:port 형식으로 입력하세요.'); } });
     f.addr.addEventListener('change', () => { if (fillFromAddr(f.addr.value)) f.addr.value = ''; });
     // 호스트 칸에 user@host:port 를 붙여넣어도 자동 분리
     f.host.addEventListener('change', () => { if (/[@:]/.test(f.host.value) && !/^[0-9a-f:]+$/i.test(f.host.value)) fillFromAddr(f.host.value); });
@@ -430,7 +430,7 @@ const Profiles = {
         el('label.check', { style: { marginTop: '5px' } }, f.convEnabled, ' 다운로드/업로드/편집 시 텍스트 파일 내용의 인코딩 변환'),
         el('div.inline', { style: { marginTop: '6px' } }, el('span.muted', '서버'), f.convRemote, el('span', '⇄'), el('span.muted', '이 PC'), f.convLocal),
         el('div', { style: { marginTop: '6px' } }, f.convExts)),
-        '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. 파일 화면의 ⋯ 더보기에서도 켜고 끌 수 있습니다.'),
+        '예) 서버의 EUC-KR 소스/로그를 PC에서는 UTF-8로 받고, 올릴 때는 다시 EUC-KR로. 바이너리와 이미 변환된 파일은 건너뜁니다. ⋯ 파일 더보기에서도 켜고 끌 수 있습니다.'),
       row('내 PC 시작 폴더', el('div.inline', f.localDir, pickLocal)),
       scRow, insRow),
       State.info && !State.info.encryptAvailable ? el('div.warn', '⚠ 이 시스템에서 OS 암호화를 사용할 수 없어 비밀번호가 난독화만 된 상태로 저장됩니다.') : null);
@@ -452,7 +452,7 @@ const Profiles = {
     let testing = false;
     const testConn = async () => {
       if (testing) return;
-      if (!f.host.value.trim()) { toast('호스트를 입력하세요.', 'error'); f.host.focus(); return; }
+      if (!f.host.value.trim()) return fieldError(f.host, '호스트를 입력하세요.');
       const d = collect(false);
       const plain = { password: f.pwMulti.checked ? '' : f.password.value, pwListPlain: f.pwMulti.checked ? pwItems.map((it) => it.password).filter(Boolean) : [], passphrase: f.passphrase.value };
       const hasSaved = p.has_password || (p.pwList || []).length;
@@ -477,11 +477,15 @@ const Profiles = {
       testBtn.disabled = false;
     };
 
+    // 입력한 것이 있는지: 열었을 때와 비교 (👁 로 꺼내 본 저장된 값은 바뀐 것이 아님)
+    const snap = () => JSON.stringify([collect(false), f.addr.value.trim(), f.clearPw.checked]);
+    const opened = snap();
     let connect = false; // [저장하고 연결]
     const result = await modal({
       title: isNew ? '새 서버 추가' : '서버 편집',
       width: 620,
       body,
+      dirty: () => snap() !== opened,
       buttons: [
         { label: '취소', value: null },
         !isNew && { label: '다른 이름으로 저장', value: () => collect(true) },
@@ -490,10 +494,9 @@ const Profiles = {
       ].filter(Boolean),
     });
     function valid() {
-      if (!f.host.value.trim()) { toast('호스트를 입력하세요.', 'error'); f.host.focus(); return false; }
-      if (f.pwMulti.checked && pwItems.some((it) => !it.id && !it.password && it.label.trim())) {
-        toast('비밀번호 목록에 비밀번호가 비어 있는 항목이 있습니다.', 'error'); return false;
-      }
+      if (!f.host.value.trim()) return fieldError(f.host, '호스트를 입력하세요.');
+      const blank = f.pwMulti.checked ? pwItems.findIndex((it) => !it.id && !it.password && it.label.trim()) : -1;
+      if (blank >= 0) return fieldError(f.pwBox.querySelectorAll('.pw-val')[blank], '이름만 있고 비밀번호가 비어 있습니다.');
       return true;
     }
     function collect(asNew) {
@@ -603,7 +606,8 @@ const Profiles = {
       buttons: [{ label: '취소', value: null }, { label: '파일로 저장…', primary: true, value: () => ({ inc: inc.checked, pass: pass.value }),
         validate: () => {
           if (!sel.size) { toast('내보낼 서버를 고르세요.', 'error'); return false; }
-          if (inc.checked && (!pass.value || pass.value !== pass2.value)) { toast('암호가 비어 있거나 일치하지 않습니다.', 'error'); return false; }
+          if (inc.checked && !pass.value) return fieldError(pass, '암호를 입력하세요.');
+          if (inc.checked && pass.value !== pass2.value) return fieldError(pass2, '위에 넣은 암호와 다릅니다.');
           return true;
         } }],
     });
@@ -666,7 +670,7 @@ const Profiles = {
         // 가져오기를 여기서 실행: 암호가 틀리면 창을 닫지 않고 다시 입력받음 (틀리면 아무것도 바뀌지 않음)
         validate: async () => {
           if (!sel.size) { toast('가져올 서버를 고르세요.', 'error'); return false; }
-          if (peek.encrypted && !pass.value) { toast('암호를 입력하세요.', 'error'); pass.focus(); return false; }
+          if (peek.encrypted && !pass.value) return fieldError(pass, '암호를 입력하세요.');
           try {
             result = await api.call('profiles:import', peek.file, pass.value, [...sel], dupReplace.checked ? 'replace' : 'new');
             return true;
@@ -788,6 +792,6 @@ const Profiles = {
       }
     };
     draw(map);
-    await modal({ title: '신뢰하는 호스트 키', width: 620, body, buttons: [{ label: '닫기', value: true, primary: true }] });
+    await modal({ title: '기억한 호스트 키', width: 620, body, buttons: [{ label: '닫기', value: true, primary: true }] });
   },
 };

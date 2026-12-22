@@ -75,7 +75,7 @@ class ScriptStore {
     if (ext === '.json') {
       let data;
       try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
-      if (data && Array.isArray(data.profiles)) throw new Error('서버 목록 파일입니다. 왼쪽 아래 "📦 서버 목록 가져오기 / 내보내기"를 쓰세요.');
+      if (data && Array.isArray(data.profiles)) throw new Error('서버 목록 파일입니다. 왼쪽 위 ⋯ → "내보낸 파일(.json)에서 가져오기"를 쓰세요.');
       if (!data || !Array.isArray(data.scripts)) throw new Error('올바른 스크립트 파일이 아닙니다.');
       return {
         file, type: 'bundle',
@@ -171,6 +171,16 @@ function decodeScriptFile(buf) {
 
 function defaultScripts() {
   return [
+    {
+      id: crypto.randomUUID(), name: '예제) 서버 상태 보기', kind: 'remote', useDefault: true,
+      content: [
+        '# 아래에서 대상 서버를 고르고 실행하면 한 줄씩 차례로 입력됩니다. (# 으로 시작하는 줄은 설명)',
+        'uptime',
+        'df -h',
+        'free -m',
+      ].join('\n'),
+      responders: [],
+    },
     {
       id: crypto.randomUUID(), name: '예제) su 로 계정 전환 후 명령', kind: 'remote', useDefault: true,
       content: [

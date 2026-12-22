@@ -233,14 +233,20 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
     assert.strictEqual(e2.status, 'error');
     assert.strictEqual(e2.runs[0].code, 3);
   });
-  await t('처음 보는 호스트 키는 예약 실행에서 거부 (대화상자로 멈추지 않음)', async () => {
+  await t('예약 실행: 처음 보는 호스트 키는 기억하고 접속, 바뀐 키는 거부 (대화상자로 멈추지 않음)', async () => {
     const items = [{ id: 's4', name: '새서버', kind: 'remote', content: 'whoami', targets: ['a'] }];
     const fresh = { knownHosts: new KnownHosts(path.join(TMP, 'kh-empty.json')), askHostKey: async () => { throw new Error('대화상자가 뜨면 안 됨'); } };
     const scriptStore = { items, list() { return this.items; }, persist() {} };
     const s = new Scheduler({ scriptStore, store: { getFull: () => ({ ...P(2222, 'ssh', 'utf8') }) }, sshCtx: () => ({ ...fresh }), logFile: path.join(TMP, 'slog-x.json') });
+    const first = await s.run(items[0], 'schedule');
+    assert.strictEqual(first.status, 'ok', first.runs[0].message);
+    const [hp, fp] = Object.entries(fresh.knownHosts.map)[0];
+    assert.ok(/^SHA256:/.test(fp), fp);
+    fresh.knownHosts.set(hp, 'SHA256:예전키');
     const e = await s.run(items[0], 'schedule');
     assert.strictEqual(e.status, 'error');
     assert.ok(/호스트 키|host key/i.test(e.runs[0].message), e.runs[0].message);
+    assert.strictEqual(fresh.knownHosts.get(hp), 'SHA256:예전키', '거부한 키로 바꾸지 않음');
   });
 
   su.close(); sk.close(); fk.close();

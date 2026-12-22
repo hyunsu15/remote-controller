@@ -65,8 +65,10 @@ function toast(text, type = 'info', ms = 3500) {
  * → Promise<value>  (Esc/배경 클릭 → null)
  * 버튼에 validate: () => bool|Promise<bool> 가 있으면 false 일 때 닫지 않음
  * sticky: 바깥을 눌러도 닫지 않음 (Esc 는 닫힘)
+ * dirty: () => bool. true 면 Esc·바깥 클릭으로 닫기 전에 입력한 내용을 버릴지 묻는다
+ * 버튼에 focus: true 가 있으면 처음 초점을 그 버튼에. 입력칸도 기본 버튼도 없으면(삭제 확인 등) 첫 버튼(취소)에
  */
-function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false }) {
+function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false, dirty }) {
   return new Promise((resolve) => {
     const root = $('#modalRoot');
     const prevFocus = document.activeElement;
@@ -76,6 +78,11 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
       document.removeEventListener('focusin', onFocus, true);
       if (prevFocus && prevFocus.focus) try { prevFocus.focus(); } catch (_) {}
       resolve(v);
+    };
+    /** Esc · 바깥 클릭 */
+    const dismiss = async () => {
+      if (dirty && dirty() && !(await confirmBox('입력한 내용 버리기', '아직 저장하지 않은 내용이 있습니다. 버리고 닫을까요?', { ok: '버리고 닫기', cancel: '계속 입력', danger: true }))) return;
+      close(null);
     };
     const btnRow = el('div.modal-btns');
     for (const b of buttons) {
@@ -92,11 +99,19 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
       el('div.modal-body', body || ''),
       btnRow);
     const back = el('div.modal-back', {
-      onmousedown: (e) => { if (e.target === back && dismissable && !sticky) close(null); },
+      onmousedown: (e) => { if (e.target === back && dismissable && !sticky) { e.preventDefault(); dismiss(); } },
     }, box);
     const onKey = (e) => {
       if (root.lastElementChild !== back) return; // 위에 다른 창이 떠 있으면 그 창이 처리
-      if (e.key === 'Escape' && dismissable) { e.stopPropagation(); close(null); }
+      // 창 뒤(파일 목록·터미널)에 남은 초점으로 키가 들어가지 않게
+      const t = e.target;
+      if (e.key !== 'Escape' && t instanceof Element && t !== document.body && !back.contains(t) && !t.closest('#ctxMenu')) {
+        e.preventDefault(); e.stopPropagation();
+        const to = home();
+        if (to) to.focus();
+        return;
+      }
+      if (e.key === 'Escape' && dismissable) { e.preventDefault(); e.stopPropagation(); dismiss(); return; }
       if (e.key === 'Enter' && !e.isComposing && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'BUTTON') {
         const prim = buttons.findIndex((b) => b.primary);
         if (prim >= 0) { e.preventDefault(); btnRow.children[prim].click(); }
@@ -108,14 +123,17 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
       if (root.lastElementChild !== back) return;
       if (back.contains(e.target)) { last = e.target; return; }
       if (e.target.closest && e.target.closest('#ctxMenu')) return;
-      const to = last && last.isConnected ? last : first || btnRow.querySelector('.primary');
+      const to = last && last.isConnected ? last : home();
       if (to) to.focus();
     };
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
     root.append(back);
     const first = box.querySelector('input,textarea,select');
-    setTimeout(() => { if (first) { first.focus(); if (first.select) first.select(); } else btnRow.lastChild && btnRow.querySelector('.primary')?.focus(); }, 0);
+    const focusBtn = btnRow.children[buttons.findIndex((b) => b.focus)];
+    /** 처음 초점 자리 */
+    const home = () => focusBtn || first || btnRow.querySelector('.primary') || btnRow.firstElementChild;
+    setTimeout(() => { const to = home(); if (!to) return; to.focus(); if (to === first && first.select) first.select(); }, 0);
     onOpen && onOpen(box, close);
   });
 }
@@ -130,16 +148,38 @@ async function promptText(title, label, value = '', opts = {}) {
   return v;
 }
 
-function confirmBox(title, text, { ok = '확인', danger = false } = {}) {
+/** danger: Enter 를 눌러도 실행되지 않고(초점은 취소), 버튼을 직접 골라야 한다 */
+function confirmBox(title, text, { ok = '확인', cancel = '취소', danger = false } = {}) {
   return modal({
     title,
     body: el('div.pre', text),
-    buttons: [{ label: '취소', value: false }, { label: ok, value: true, primary: !danger, danger }],
+    buttons: [{ label: cancel, value: false }, { label: ok, value: true, primary: !danger, danger }],
   }).then((v) => !!v);
 }
 
 function alertBox(title, text) {
   return modal({ title, body: el('div.pre', text), buttons: [{ label: '확인', value: true, primary: true }] });
+}
+
+/**
+ * 잘못 입력한 칸 바로 아래에 이유를 보이고 그 칸으로 옮긴다. 고쳐 쓰기 시작하면 사라진다.
+ * 반환 false (validate 에서 그대로 return)
+ */
+function fieldError(input, msg) {
+  const box = input.closest('.form-input') || input.closest('.pw-field') || input;
+  const host = box.classList.contains('form-input') ? box : box.parentNode;
+  $$('.field-err', host).forEach((x) => x.remove());
+  const note = el('div.field-err', { role: 'alert' }, msg);
+  // 같은 줄(호스트·포트 등)의 바로 아래, 설명글보다 위
+  const line = host === box ? [...box.children].find((c) => c.contains(input)) || input : box;
+  line.after(note);
+  input.classList.add('invalid');
+  input.setAttribute('aria-invalid', 'true');
+  const clear = () => { note.remove(); input.classList.remove('invalid'); input.removeAttribute('aria-invalid'); };
+  input.addEventListener('input', clear, { once: true });
+  input.focus();
+  note.scrollIntoView({ block: 'nearest' });
+  return false;
 }
 
 /* ---------------- 컨텍스트 메뉴 ---------------- */
@@ -244,9 +284,9 @@ function encodingSelect(value, onchange) {
 /** 이름을 붙인 인코딩 선택칸. 평소에는 숨기고(⋯ 더보기에서 고름), 직접 골랐거나 자동으로 EUC-KR 로 바뀌었을 때만 보인다 */
 function labeledEnc(sel) { sel.wrap = el('label.enc-wrap', { title: sel.title }, '한글 인코딩', sel); sel.sync(); return sel.wrap; }
 
-/** 툴바 끝의 [⋯ 더보기]. items(): showMenu 항목 */
-function moreBtn(items) {
-  return el('button.btn.small.more-btn', { type: 'button', title: '더보기', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, tidyMenu(items(e.currentTarget))); } }, '⋯ 더보기');
+/** 툴바 끝의 [⋯ 파일 더보기] · [⋯ 터미널 더보기]. items(): showMenu 항목 */
+function moreBtn(what, items) {
+  return el('button.btn.small.more-btn', { type: 'button', title: `${what}에서 할 수 있는 다른 일`, onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, tidyMenu(items(e.currentTarget))); } }, `⋯ ${what} 더보기`);
 }
 /** 빈 항목과 겹치는 구분선 정리 */
 function tidyMenu(items) {

@@ -334,7 +334,7 @@ class ScriptsTab {
     } else {
       parts.push(
         row('명령', f.content),
-        row('대상 서버', tlist, '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
+        row('대상 서버', tlist, '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
         row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
         row('', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP))));
     }
@@ -529,7 +529,7 @@ const Schedule = {
       el('div.inline', { style: { marginTop: '4px' } }, el('span.muted', '제한 시간'), timeout, el('span.muted', '분'), notify, el('span.spacer'), runNow),
       el('div.hint', sc.kind === 'local'
         ? '정한 시각에 이 PC에서 실행합니다. 프로그램이 켜져 있을 때만 실행되고, 1시간 넘게 놓친 예약은 건너뜁니다.'
-        : '정한 시각에 대상 서버마다 터미널 탭 없이 백그라운드로 접속해서 실행하고, 출력과 결과를 아래 기록에 남깁니다. 프로그램이 켜져 있을 때만 실행되고, 1시간 넘게 놓친 예약은 건너뜁니다. 처음 접속하는 서버는 호스트 키를 한 번 직접 신뢰해 두어야 합니다.'),
+        : '정한 시각에 대상 서버마다 터미널 탭 없이 백그라운드로 접속해서 실행하고, 출력과 결과를 아래 기록에 남깁니다. 프로그램이 켜져 있을 때만 실행되고, 1시간 넘게 놓친 예약은 건너뜁니다. 전과 호스트 키가 달라진 서버에는 접속하지 않습니다.'),
       el('div.field-label', { style: { marginTop: '6px' } }, '실행 기록'),
       hist);
     this.refreshHist = (id) => { if (id === sc.id) drawHist(); };

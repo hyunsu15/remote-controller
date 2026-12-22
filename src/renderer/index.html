@@ -14,17 +14,16 @@
       <div class="side-head">
         <span class="brand">RemoteManager</span>
         <button class="icon-btn" id="btnAddProfile" title="서버 추가 (Ctrl+N / 터미널에서는 Ctrl+Shift+N)">＋</button>
-        <button class="icon-btn" id="btnProfileMenu" title="더보기 — 가져오기/내보내기, 호스트 키">⋯</button>
+        <button class="icon-btn" id="btnProfileMenu" title="더보기 — 서버 목록 가져오기 / 내보내기, 데이터 폴더">⋯</button>
         <button class="icon-btn" id="btnHelp" title="도움말 / 단축키 (F1)"><b>?</b></button>
         <button class="icon-btn" id="btnSettings" title="환경 설정 (테마, 글자 크기, 다운로드 위치)">⚙</button>
       </div>
       <input id="profileSearch" class="search" spellcheck="false" placeholder="서버 찾기 또는 사용자@주소" title="저장한 서버를 이름·주소·그룹으로 찾습니다.&#10;root@192.168.0.10 처럼 주소를 치면 저장하지 않고 바로 연결합니다. (포트는 :2222, FTP 는 ftp://…)&#10;Enter: 연결 · Shift+Enter: 파일만 · Ctrl+Enter: 터미널만" />
       <div id="profileList"></div>
-      <button class="btn pc-open" id="btnLocalFiles" title="서버 없이 이 PC 안에서 파일·폴더를 복사/이동합니다 (Ctrl+Shift+E)&#10;두 폴더를 나란히 열고 끌어다 놓기, 즐겨찾기 폴더로 바로 보내기">💻 내 PC 파일 정리</button>
       <div class="side-foot">
         <button class="btn small" id="btnBatch" title="여러 서버에 같은 명령 실행">⚡ 일괄 명령</button>
         <button class="btn small" id="btnScripts" title="스크립트 실행 / 자동 응답">📜 스크립트</button>
-        <button class="btn small" id="btnProfileIO" title="PuTTY · WinSCP · FileZilla 의 서버 가져오기, 파일로 내보내기 / 가져오기 (.json 을 목록에 끌어다 놓아도 가져옵니다)">📦 서버 목록 가져오기 / 내보내기</button>
+        <button class="btn small" id="btnLocalFiles" title="서버 없이 이 PC 안에서 파일·폴더를 복사/이동합니다 (Ctrl+Shift+E)&#10;두 폴더를 나란히 열고 끌어다 놓기, 즐겨찾기 폴더로 바로 보내기">💻 내 PC 파일 정리</button>
       </div>
     </aside>
     <div id="splitter-side" class="splitter-v"></div>
@@ -82,6 +81,7 @@
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="util.js"></script>
   <script src="settings.js"></script>
   <script src="openwith.js"></script>
@@ -89,6 +89,7 @@
   <script src="address.js"></script>
   <script src="profiles.js"></script>
   <script src="termsuggest.js"></script>
+  <script src="termfind.js"></script>
   <script src="terminal.js"></script>
   <script src="pathcomplete.js"></script>
   <script src="files.js"></script>

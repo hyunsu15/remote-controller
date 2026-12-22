@@ -12,6 +12,19 @@ const TERM_THEME_LIGHT = {
   brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01', brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
 };
 
+/** 고를 수 있는 터미널 글꼴 (설치된 것만 목록에 나온다). 한글 고정폭 글꼴이 먼저 */
+const TERM_FONTS = [
+  ['D2Coding'], ['D2Coding ligature'], ['NanumGothicCoding', '나눔고딕코딩'], ['GulimChe', '굴림체'], ['DotumChe', '돋움체'], ['BatangChe', '바탕체'],
+  ['Consolas'], ['Cascadia Mono'], ['Cascadia Code'], ['JetBrains Mono'], ['Fira Code'], ['Source Code Pro'], ['Lucida Console'], ['Courier New'],
+];
+const fontStack = (name) => `"${name}", Consolas, "Malgun Gothic", "맑은 고딕", monospace`;
+/** 이 PC 에 있는 글꼴인지: 서로 다른 대체 글꼴 둘과 폭을 비교한다 */
+function hasFont(name) {
+  const c = document.createElement('canvas').getContext('2d');
+  const w = (f) => { c.font = `40px ${f}`; return c.measureText('mmmmWWlli10 가나다').width; };
+  return ['serif', 'sans-serif', 'monospace'].some((g) => w(`"${name}", ${g}`) !== w(g));
+}
+
 const Settings = {
   defaults: {
     theme: 'dark',          // dark | light | system
@@ -81,6 +94,25 @@ const Settings = {
     return paneCwd;
   },
 
+  /** 터미널 글꼴 고르기: 목록 + 직접 입력 + 미리보기 */
+  fontPicker(value) {
+    const AUTO = this.defaults.termFont;
+    const known = TERM_FONTS.filter(([n]) => hasFont(n));
+    const sel = el('select.input', { style: { width: 'auto' } },
+      el('option', { value: AUTO }, '자동 (권장)'),
+      known.map(([n, ko]) => el('option', { value: fontStack(n) }, ko ? `${ko} (${n})` : n)),
+      el('option', { value: 'custom' }, '직접 입력…'));
+    const text = el('input.input', { value, placeholder: '예) "D2Coding", Consolas, monospace' });
+    sel.value = [...sel.options].some((o) => o.value === value) ? value : 'custom';
+    const get = () => (sel.value === 'custom' ? text.value.trim() || AUTO : sel.value);
+    const preview = el('div.font-preview', '$ ls -al /home  가나다라 0O 1lI | {}');
+    const sync = () => { text.style.display = sel.value === 'custom' ? '' : 'none'; preview.style.fontFamily = get(); };
+    sel.addEventListener('change', () => { if (sel.value !== 'custom') text.value = sel.value; sync(); if (sel.value === 'custom') text.focus(); });
+    text.addEventListener('input', sync);
+    sync();
+    return { el: el('div', el('div.inline', sel, text), preview), get };
+  },
+
   async open() {
     const d = { ...this.data };
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
@@ -106,7 +138,7 @@ const Settings = {
       });
       return i;
     };
-    const termFont = el('input.input', { value: d.termFont });
+    const termFont = this.fontPicker(d.termFont);
     const dlDir = el('input.input', { value: d.downloadDir, placeholder: '예) D:\\다운로드' });
     const dlPick = el('button.btn.small', { type: 'button', onclick: async () => { const r = await api.call('dialog:openDir'); if (r) dlDir.value = r; } }, '찾아보기');
     const dlRow = row('', el('div.inline', dlDir, dlPick));
@@ -116,37 +148,53 @@ const Settings = {
     const termSug = el('input', { type: 'checkbox', checked: d.termSuggest !== false });
     const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
     const before = { ...this.data };
+    const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
     const ow = OpenWith.settingsSection(d);
 
-    const body = el('div.form.settings-grid',
-      el('div.form-sep', '화면'),
+    const pages = {
+      view: ['화면', el('div.set-page',
       row('테마', seg('theme', [['dark', '어두운'], ['light', '밝은'], ['system', 'Windows 설정 따름']])),
       row('화면 글자 크기', el('div.inline', num('uiFontSize', 10, 22), el('span.muted', 'px  (기본 13)'))),
       row('터미널 글자 크기', el('div.inline', num('termFontSize', 8, 32), el('span.muted', 'px  (터미널에서 Ctrl+= / Ctrl+- 로도 조절)'))),
-      row('터미널 글꼴', termFont, 'CSS 글꼴 목록. 한글 고정폭 글꼴(D2Coding 등)을 설치하면 정렬이 더 깔끔합니다.'),
-      el('div.form-sep', '파일'),
+      row('터미널 글꼴', termFont.el, '이 PC 에 설치된 글꼴만 나옵니다. 한글 고정폭 글꼴(D2Coding 등)을 설치하면 정렬이 더 깔끔합니다.'))],
+      files: ['파일', el('div.set-page',
       row('다운로드 위치', seg('downloadMode', [['pane', '내 PC 패널의 현재 폴더'], ['fixed', '지정한 폴더'], ['ask', '매번 묻기']]),
         '◀ 다운로드 버튼·F6·우클릭 다운로드에 적용됩니다. 내 PC 패널로 끌어다 놓으면 놓은 곳으로 받습니다.'),
       dlRow,
-      row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '파일 화면의 ⋯ 더보기에서도 바꿀 수 있습니다.'),
+      row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '⋯ 파일 더보기에서도 바꿀 수 있습니다.'),
       row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP 포함 모두'], ['off', '끄기']]),
         'IDE처럼 하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여주고, 더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP는 느려질 수 있습니다.'),
       row('', el('label.check', remember, ' 서버마다 마지막으로 본 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),
-      ow.node,
-      el('div.form-sep', '연결 · 터미널'),
+      ow.node)],
+      term: ['연결 · 터미널', el('div.set-page',
       row('서버를 열 때', seg('openMode', [['both', '터미널 + 파일'], ['term', '터미널만'], ['files', '파일만']]),
         'SSH 서버를 더블클릭하거나 [연결]을 눌렀을 때 보일 화면입니다. 연 뒤에도 탭 바로 아래 🗂 파일 · ⌨ 터미널 버튼으로 언제든 켜고 끌 수 있습니다. FTP 서버는 항상 파일만 엽니다.'),
       row('', el('label.check', autoRe, ' 연결이 끊기면 자동으로 다시 연결 (터미널·파일 탭)'),
         '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
+      row('터미널 단축키', seg('termStyle', [...Object.entries(TERM_STYLES).map(([m, x]) => [m, x.label]), ...(style0 === 'custom' ? [['custom', '직접 지정']] : [])]),
+        el('div', Keys.termStyleTable(),
+          'Ctrl+C 는 두 방식 모두 글자를 선택했으면 복사, 아니면 실행 중인 명령을 멈춥니다. vi·screen 같은 전체 화면 프로그램 안에서는 복사·붙여넣기 말고는 Ctrl 키를 그 프로그램에 그대로 넘깁니다. 윈도우식에서 vi 의 블록 선택(Ctrl+V)은 Ctrl+Q 를 쓰세요. 키를 하나씩 바꾸려면 F1 → 단축키.')),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
-        '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
-      el('div.form-sep', '보안'),
-      row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '신뢰하는 호스트 키 관리…')));
+        '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
+      security: ['보안', el('div.set-page',
+      row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 호스트 키 관리…'),
+        '서버마다 다른 고유 키입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
+    };
+    const tabs = el('div.seg.set-tabs');
+    const show = (k) => {
+      for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
+      for (const [id, [, page]] of Object.entries(pages)) page.classList.toggle('hidden', id !== k);
+    };
+    for (const [k, [label]] of Object.entries(pages)) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
+    const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
+    show('view');
     syncDl();
+    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, termSug.checked, autoRe.checked, ow.collect()]);
+    const opened = snap();
 
     const ok = await modal({
-      title: '⚙ 환경 설정', width: 720, body,
+      title: '⚙ 환경 설정', width: 720, body, dirty: () => snap() !== opened,
       buttons: [{ label: '취소', value: false }, { label: '저장', primary: true, value: true }],
     });
     if (!ok) {
@@ -156,7 +204,7 @@ const Settings = {
       this.apply();
       return;
     }
-    d.termFont = termFont.value.trim() || this.defaults.termFont;
+    d.termFont = termFont.get();
     d.downloadDir = dlDir.value.trim();
     d.rememberLastDir = remember.checked;
     d.confirmCloseTerm = confirmTerm.checked;
@@ -167,6 +215,7 @@ const Settings = {
     for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
+    if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
     toast('설정을 저장했습니다.', 'ok', 1500);
   },
 };

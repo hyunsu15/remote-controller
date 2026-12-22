@@ -519,16 +519,6 @@ async function init() {
   // 탭 표시줄: 휠로 가로 스크롤, 빈 곳 더블클릭 → 닫은 탭 다시 열기
   $('#tabbar').addEventListener('wheel', (e) => { if (e.deltaY) { e.preventDefault(); $('#tabbar').scrollLeft += e.deltaY; } }, { passive: false });
   $('#tabbar').addEventListener('dblclick', (e) => { if (e.target.id === 'tabbar') App.reopenClosed(); });
-  $('#btnProfileIO').addEventListener('click', (e) => {
-    const r = e.target.getBoundingClientRect();
-    showMenu(r.left, r.top - 4 - 5 * 30, [
-      { label: '📥 다른 프로그램에서 가져오기 (PuTTY · WinSCP · FileZilla)…', action: () => Profiles.importApps() },
-      { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
-      { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
-      '-',
-      { label: '📜 스크립트 내보내기/가져오기는 스크립트 탭에서', action: () => App.openScripts() },
-    ]);
-  });
   // 프로파일 파일(.json)을 사이드바에 끌어다 놓으면 가져오기
   const side = $('#sidebar');
   side.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); side.classList.add('drop-hover'); } });
@@ -554,7 +544,7 @@ async function init() {
       { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
       { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
       '-',
-      { label: '신뢰하는 호스트 키 관리', action: () => Profiles.knownHosts() },
+      { label: '기억한 호스트 키 관리', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },
       { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
     ]);

@@ -786,7 +786,7 @@ class FilesTab {
         el('span.spacer'),
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e.currentTarget) }),
         el('button.btn.small', { title: `하위 폴더 전체에서 이름으로 찾기 (${Keys.label('files.quickOpen')})`, onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
-        moreBtn((btn) => this.moreItems(btn))),
+        moreBtn('파일', (btn) => this.moreItems(btn))),
       this.body, ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
     this.applyLayout();
     if (this.dock) this.dock.attach();

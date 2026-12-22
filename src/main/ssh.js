@@ -185,7 +185,7 @@ function humanizeSshError(err) {
   if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (호스트/포트 확인): ' + m);
   if (/ETIMEDOUT|Timed out/i.test(m)) return new Error('연결 시간 초과: ' + m);
   if (/ENOTFOUND|EAI_AGAIN/.test(m)) return new Error('호스트를 찾을 수 없습니다: ' + m);
-  if (/host key|Host denied/i.test(m)) return new Error('호스트 키 검증을 거부하여 접속을 중단했습니다.');
+  if (/host key|Host denied/i.test(m)) return new Error('서버의 호스트 키를 확인하지 못해 접속하지 않았습니다.');
   return err instanceof Error ? err : new Error(m);
 }
 

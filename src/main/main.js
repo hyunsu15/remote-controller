@@ -47,7 +47,7 @@ function askPwChange(info) {
   });
 }
 
-/** 접속 컨텍스트: 호스트 키 확인 대화상자 */
+/** 접속 컨텍스트: 처음 보는 호스트 키는 묻지 않고 기억해 두고, 전과 달라졌을 때만 묻는다 */
 function sshCtx() {
   return {
     knownHosts,
@@ -74,20 +74,18 @@ function sshCtx() {
       if (changed && cand.key.startsWith('list:')) send('auth:used', { profileId: profile.id, label: cand.label });
     },
     askHostKey: async ({ hostPort, fingerprint, previous }) => {
-      const changed = !!previous;
+      if (!previous) return true;
       const r = await dialog.showMessageBox(win, {
-        type: changed ? 'warning' : 'question',
-        title: changed ? '⚠ 호스트 키가 변경되었습니다' : '새 호스트 키 확인',
-        message: changed
-          ? `${hostPort} 의 호스트 키가 이전과 다릅니다!\n중간자 공격(MITM)일 수 있습니다. 서버를 재설치했거나 키를 바꾼 경우가 아니라면 거부하세요.`
-          : `${hostPort} 에 처음 접속합니다. 이 서버의 호스트 키를 신뢰하시겠습니까?`,
-        detail: (changed ? `이전: ${previous}\n` : '') + `현재: ${fingerprint}`,
-        buttons: changed ? ['거부', '새 키로 교체하고 접속'] : ['신뢰하고 접속', '거부'],
+        type: 'warning',
+        title: '⚠ 전에 접속한 서버와 다릅니다',
+        message: `${hostPort} 의 서버 고유 키(호스트 키)가 지난번과 다릅니다.\n서버를 다시 설치했거나 장비를 바꿨다면 정상입니다. 그런 일이 없었다면 누군가 연결을 가로채는 것일 수 있으니 접속하지 말고 서버 관리자에게 확인하세요.`,
+        detail: `지난번: ${previous}\n지금: ${fingerprint}`,
+        buttons: ['접속 안 함', '새 키로 바꾸고 접속'],
         defaultId: 0,
-        cancelId: changed ? 0 : 1,
+        cancelId: 0,
         noLink: true,
       });
-      return changed ? r.response === 1 : r.response === 0;
+      return r.response === 1;
     },
   };
 }

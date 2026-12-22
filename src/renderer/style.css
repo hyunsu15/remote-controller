@@ -110,6 +110,9 @@ body.dragging, body.dragging * { user-select: none !important; }
 .pre { white-space: pre-wrap; word-break: break-all; user-select: text; }
 .break { word-break: break-all; }
 .err { color: var(--err); }
+.auth-msg { white-space: pre-wrap; }
+.field-err { color: var(--err); font-size: .88rem; margin-top: 3px; }
+.input.invalid, .input.invalid:focus { border-color: var(--err); }
 .ok-text { color: var(--ok); }
 mark { background: var(--mark); color: inherit; border-radius: 2px; }
 
@@ -185,7 +188,6 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .profile:hover .badge, .profile:focus .badge, .profile:focus-within .badge { visibility: hidden; }
 .empty { color: var(--fg2); text-align: center; padding: 30px 10px; }
 .side-foot > :last-child:nth-child(odd) { grid-column: span 2; }
-.side-foot #btnProfileIO { grid-column: span 2; }
 .side-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 
 .splitter-v { width: 4px; cursor: col-resize; background: var(--bg); flex: none; }
@@ -223,7 +225,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .tab-close:hover { opacity: 1; background: var(--bg4); }
 @keyframes blink { 50% { opacity: .3; } }
 
-#tabviews { flex: 1; position: relative; min-height: 0; }
+#tabviews { flex: 1; position: relative; min-height: 20rem; }
 .tabview { position: absolute; inset: 0; display: none; flex-direction: column; }
 .tabview.active { display: flex; }
 .toolbar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--bg); border-bottom: 1px solid var(--line); flex: none; flex-wrap: wrap; }
@@ -248,6 +250,12 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 /* ---------- 터미널 ---------- */
 .term-box { flex: 1; min-height: 0; background: var(--term-bg); padding: 4px 0 0 6px; }
 .term-box .xterm { height: 100%; }
+.term-box { position: relative; }
+.term-find { position: absolute; top: 6px; right: 18px; z-index: 20; display: flex; align-items: center; gap: 4px; padding: 5px 6px; background: var(--bg2); border: 1px solid var(--btn-line); border-radius: 6px; box-shadow: 0 3px 12px rgba(0, 0, 0, .35); max-width: calc(100% - 30px); }
+.term-find .input { width: 190px; min-width: 60px; flex: 0 1 auto; }
+.term-find .btn { flex: none; }
+.find-count { min-width: 58px; text-align: center; font-size: .88rem; white-space: nowrap; color: var(--fg2); }
+.find-count.none { color: var(--warn); }
 .term-box .xterm-viewport, .sc-out .xterm-viewport, .term-box .xterm, .sc-out .xterm { background-color: var(--term-bg) !important; }
 
 /* ---------- 파일 관리자 ---------- */
@@ -256,6 +264,10 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .dock-wrap { flex: none; display: flex; flex-direction: column; min-height: 80px; border-top: 1px solid var(--line); }
 .dock-wrap.hidden, .dock-split.hidden, .link-tools.hidden { display: none; }
 .dock-wrap.grow { flex: 1 1 0; } /* 터미널 탭에 붙은 파일 패널: 터미널 높이를 뺀 나머지 */
+/* 창이 작으면 터미널부터 줄여 파일 목록이 몇 줄은 보이게 (너무 작으면 터미널도 두세 줄 남김) */
+.has-dock > .dock-wrap.grow { min-height: min(21rem, calc(100% - 8rem)); }
+.has-dock > .files-body { min-height: min(18rem, calc(100% - 11rem)); }
+.has-dock > .term-box { min-height: 3.2rem; }
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .files-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .toolbar.compact { padding: 2px 6px; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
@@ -311,7 +323,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pane-tools { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pane-tools .idle { visibility: hidden; }
 .pane-more { font-weight: 700; }
-.filter-input { width: 110px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
+.filter-input { width: 110px; flex: 0 1 110px; min-width: 60px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
 .ftable { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .flist { flex: 1; overflow: auto; outline: none; }
 .frow { display: flex; align-items: center; height: 1.85rem; padding: 0 4px; border-bottom: 1px solid transparent; white-space: nowrap; cursor: default; }
@@ -340,8 +352,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .drag-ghost { position: fixed; top: -100px; left: 0; background: var(--accent2); color: #fff; padding: 3px 10px; border-radius: 4px; font-size: .92rem; }
 
 /* ---------- 전송 패널 ---------- */
-#xferPanel { height: 170px; display: flex; flex-direction: column; background: var(--bg2); flex: none; }
-#xferPanel.collapsed { height: 2.4rem !important; }
+#xferPanel { height: 170px; display: flex; flex-direction: column; background: var(--bg2); flex: 0 1 auto; min-height: 2.4rem; }
+#xferPanel.collapsed { height: 2.4rem !important; flex: none; }
 #xferPanel.collapsed #xferList { display: none; }
 .xfer-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line); flex: none; min-height: 2.3rem; }
 .xfer-head { white-space: nowrap; }
@@ -406,6 +418,10 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pw-row .pw-ok { color: var(--ok); font-size: .85rem; width: 3.4rem; flex: none; text-align: center; white-space: nowrap; }
 .vault-row .vpw { font-family: var(--mono); color: var(--fg2); min-width: 120px; user-select: text; }
 .settings-grid .form-label { width: 150px; }
+.settings-grid { min-height: min(34rem, 62vh); } /* 탭을 바꿔도 창 크기가 덜 흔들리게 */
+.set-tabs { margin-bottom: 14px; }
+.set-page > .form-sep:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.font-preview { margin-top: 6px; padding: 5px 10px; background: var(--term-bg); border: 1px solid var(--line); border-radius: 4px; font-size: 14px; white-space: pre; overflow: hidden; }
 .seg { display: inline-flex; border: 1px solid var(--btn-line); border-radius: 5px; overflow: hidden; }
 .seg button { border: 0; background: var(--btn); padding: .3rem .9rem; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--btn-line); }
@@ -604,6 +620,9 @@ details.adv > summary .muted { font-weight: 400; }
 kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1px solid var(--btn-line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
 .keys-table { display: flex; flex-direction: column; }
 .keys-group { font-weight: 700; color: var(--fg); margin: 10px 0 4px; }
+.style-seg { margin-left: 10px; font-weight: 400; vertical-align: middle; }
+.style-table { display: grid; grid-template-columns: max-content 1fr 1fr; gap: 4px 14px; margin: 4px 0 8px; align-items: center; }
+.style-table kbd { margin-right: 4px; }
 .keys-row { display: grid; grid-template-columns: 230px 1fr 150px; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; }
 .keys-row:hover { background: var(--bg3); }
 .keys-row.custom .keys-label { color: var(--accent); }
@@ -643,8 +662,6 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 
 /* ---------- 💻 내 PC 파일 (서버 탭과 구별되는 청록색) ---------- */
 :root { --pc: #2bb3a3; --pc-soft: rgba(43, 179, 163, .16); }
-.pc-open { margin: 6px 10px 0; border-color: var(--pc); color: var(--strong); background: var(--pc-soft); font-weight: 600; }
-.pc-open:hover { background: rgba(43, 179, 163, .3); }
 #btnWelcomeLocal { margin-left: 8px; border-color: var(--pc); background: var(--pc-soft); }
 .tab-dot.local { background: var(--pc); border-radius: 2px; }
 .pc-view > .toolbar { border-top: 2px solid var(--pc); }

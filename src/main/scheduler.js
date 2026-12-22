@@ -159,12 +159,12 @@ class Scheduler {
       if (ch === 'term:data') out = (out + data).slice(-OUT_MAX * 2);
     });
     const ctx = this.sshCtx();
-    if (trigger === 'schedule') ctx.askHostKey = async () => false; // 아무도 없을 때 대화상자로 멈추지 않게: 처음 보는 호스트 키는 거부
+    if (trigger === 'schedule') ctx.askHostKey = async ({ previous }) => !previous; // 아무도 없을 때 대화상자로 멈추지 않게: 처음 보는 키는 기억하고 접속, 바뀐 키는 거부
     ctx.askPwChange = null; // 백그라운드 실행 중에는 비밀번호 변경을 묻지 않음 (서버가 요구하면 실패로 기록)
     try {
       await session.open(ctx, 200, 50);
     } catch (e) {
-      const m = /host key|호스트 키/i.test(e.message) ? e.message + ' (처음 접속하는 서버는 한 번 직접 접속해서 호스트 키를 신뢰해 두세요)' : e.message;
+      const m = /host key|호스트 키/i.test(e.message) ? e.message + ' (전에 접속한 서버와 키가 다릅니다. 직접 접속해서 새 키로 바꿔도 되는지 확인하세요)' : e.message;
       return { target, status: 'error', message: m, output: '' };
     }
     let final = null;

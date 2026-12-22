@@ -100,9 +100,9 @@ const PwChange = {
       buttons: [{ label: '취소', value: null }, {
         label: '변경', primary: true,
         validate: () => {
-          if (!nw.value) { toast('새 비밀번호를 입력하거나 🎲 생성을 누르세요.', 'error'); nw.focus(); return false; }
-          if (nw.value !== nw2.value) { toast('새 비밀번호와 확인이 다릅니다.', 'error'); nw2.focus(); return false; }
-          if (cur.value && cur.value === nw.value) { toast('새 비밀번호가 현재 비밀번호와 같습니다.', 'error'); return false; }
+          if (!nw.value) return fieldError(nw, '새 비밀번호를 입력하거나 🎲 생성을 누르세요.');
+          if (nw.value !== nw2.value) return fieldError(nw2, '새 비밀번호와 다릅니다.');
+          if (cur.value && cur.value === nw.value) return fieldError(nw, '현재 비밀번호와 같습니다. 다른 것으로 정하세요.');
           return true;
         },
         value: () => ({
@@ -146,6 +146,9 @@ const PwChange = {
     await this.runAndReport(p, ans, () => api.call('pw:change', p.id, ans), () => this.forProfile(p, { reason: 'manual' }));
   },
 
+  /** 비밀번호를 바꾼 서버의 열린 터미널에서 "N일 후 만료" 표시 지우기 */
+  clearWarn(ids) { for (const t of TermRegistry.values()) if (ids.includes(t.profile.id)) t.setPwWarn(null); },
+
   async runAndReport(p, ans, run, retry) {
     const name = p.name || p.host;
     this.busy = true;
@@ -155,7 +158,10 @@ const PwChange = {
     catch (e) { this.busy = false; await Profiles.reload(); return alertBox('비밀번호 변경 실패', e.message); }
     this.busy = false;
     await Profiles.reload();
-    if (r.result === 'ok') return this.success(p, ans, r.peers || 0);
+    if (r.result === 'ok') {
+      this.clearWarn([p.id, ...(ans.peers || [])]);
+      return this.success(p, ans, r.peers || 0);
+    }
     if (r.result === 'fail') {
       const again = await modal({
         title: '✘ 비밀번호를 바꾸지 못했습니다',
@@ -215,7 +221,7 @@ const PwChange = {
         p.pwMode === 'multi' ? el('div', el('div.field-label', '목록에 보일 이름'), lab) : null),
       buttons: [{ label: '넣지 않음', value: null }, {
         label: '저장', primary: true, value: () => ({ password: pw.value, label: lab.value.trim() }),
-        validate: () => { if (!pw.value) { toast('새 비밀번호를 입력하세요.', 'error'); return false; } return true; },
+        validate: () => !!pw.value || fieldError(pw, '새 비밀번호를 입력하세요.'),
       }],
     });
     if (!v) return;
@@ -228,6 +234,7 @@ api.on('pwchange:ask', (id, info) => PwChange.ask(id, info));
 api.on('pw:changed', ({ profileId, peers, during }) => {
   const p = Profiles.byId(profileId);
   const name = p ? p.name || p.host : '';
+  PwChange.clearWarn([profileId]);
   if (during === 'confirm') toast(`🔑 ${name}: 새 비밀번호로 접속되어 비밀번호 변경을 확정했습니다.`, 'ok', 4000);
   else toast(`🔑 ${name}: 로그인하면서 비밀번호를 바꿨습니다.${peers ? ` 같은 비밀번호를 쓰던 서버 ${peers}개의 목록에도 넣었습니다.` : ''}`, 'ok', 5000);
   Profiles.reload();
