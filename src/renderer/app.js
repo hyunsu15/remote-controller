@@ -206,8 +206,10 @@ const App = {
     if (!list.length) { if (skipped) toast('고정된 탭은 일괄 닫기에서 제외됩니다.', 'info', 1800); return; }
     const live = list.filter((t) => t.kind === 'term' && t.state === 'open').length;
     if (live && Settings.get('confirmCloseTerm')) {
-      const ok = await confirmBox('탭 닫기', `탭 ${list.length}개를 닫습니다${live ? ` (연결된 터미널 ${live}개 포함)` : ''}. 계속할까요?`, { ok: '닫기' });
-      if (!ok) return;
+      const files = list.map((t) => (t instanceof FilesTab ? t : t.dock && t.dock.files)).filter(Boolean);
+      const note = await Edits.note(files, true);
+      const ok = await confirmBox('탭 닫기', `탭 ${list.length}개를 닫습니다${live ? ` (연결된 터미널 ${live}개 포함)` : ''}. 계속할까요?${note ? '\n\n' + note : ''}`, { ok: '닫기' });
+      if (!ok) { for (const f of files) f.editsTold = false; return; }
     }
     for (const t of list) await this.closeTab(t, { noConfirm: true });
     if (skipped) toast(`고정된 탭 ${skipped}개는 남겨 두었습니다.`, 'info', 1800);
@@ -614,7 +616,7 @@ async function init() {
     }, 700);
   });
   api.on('notify', (n) => {
-    toast(n.text, n.type === 'error' ? 'error' : 'ok', 4000);
+    toast(n.text, n.type === 'error' ? 'error' : 'ok', n.ms || 4000);
     if (n.refreshFs) { const t = FilesRegistry.get(n.refreshFs); if (t) t.remote.refresh(); }
   });
 }

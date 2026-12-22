@@ -319,7 +319,7 @@ class Pane {
 
   renderRow(e) {
     const cells = [
-      el('div.fc.c-name', { title: e.badName ? '⚠ 현재 인코딩으로 해석할 수 없는 파일명입니다. 인코딩을 바꿔보세요.' : e.name + (e.nameEnc ? `\n이름 인코딩: ${encLabel(e.nameEnc)}` : '') },
+      el('div.fc.c-name', { title: e.badName ? '⚠ 현재 인코딩으로 해석할 수 없는 파일명입니다. 인코딩을 바꿔보세요.' : e.name + (e.nameEnc ? `\n이름 인코딩: ${encLabel(e.nameEnc)}` : '') + (this.isRemote && (e.perm || e.owner) ? `\n권한: ${e.perm || '-'}${e.owner ? `   소유자: ${e.owner}${e.group ? ':' + e.group : ''}` : ''}` : '') },
         el('span.ficon', this.icon(e)),
         e.compact
           ? el('span.fname', { title: `→ ${e.compact.path}\n(하위 폴더가 하나뿐인 폴더를 한 줄로 표시. 더블클릭하면 맨 안쪽으로 이동)` },
@@ -1147,11 +1147,16 @@ class FilesTab {
     return dst.relayFrom(this, items, dst.remote.cwd);
   }
 
-  async editRemote(e, opener) {
+  async editRemote(e, opener, force) {
     if (e.size > 50 * 1024 * 1024 && !(await confirmBox('큰 파일 열기', `${e.name} (${fmtSize(e.size)}) 은 큰 파일입니다. 내려받아 열까요?`))) return;
     this.remote.setBusy(`${e.name} 내려받는 중…`);
     try {
-      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt(), opener || OpenWith.resolve(this.remote, e).opener);
+      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt(), opener || OpenWith.resolve(this.remote, e).opener, force);
+      if (r.unsent) {
+        this.remote.setBusy(null);
+        if (await confirmBox('올리지 않은 수정이 있습니다', `${e.name} 을(를) 고친 내용이 아직 서버에 올라가지 않았습니다.\n서버 파일을 새로 받아 열면 고친 내용은 사라집니다.`, { ok: '버리고 새로 열기', danger: true })) await this.editRemote(e, opener, true);
+        return;
+      }
       toast(`${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
     } catch (err) { toast('열기 실패: ' + err.message, 'error'); }
     this.remote.setBusy(null);
@@ -1159,6 +1164,7 @@ class FilesTab {
 
   async onClose() {
     this.retry.stop();
+    if (!this.editsTold) { const note = await Edits.note([this]); if (note) toast(note, 'info', 9000); }
     FilesTabs.delete(this.uid);
     if (this.dock) await this.dock.dispose();
     if (this.fsId) {
@@ -1168,6 +1174,35 @@ class FilesTab {
     return true;
   }
 }
+
+/** 서버 파일을 열어 고치는 중일 때의 확인과 안내 */
+const Edits = {
+  /** 이 탭들을 닫으면 더는 올라가지 않는 파일 안내 (없으면 ''). 확인 창에 보였으면 닫을 때 또 알리지 않는다 */
+  async note(tabs, told) {
+    const names = new Set();
+    for (const t of tabs) {
+      for (const n of await api.call('edit:affected', t.fsId, t.profile).catch(() => [])) names.add(n);
+      if (told) t.editsTold = true;
+    }
+    if (!names.size) return '';
+    const list = [...names];
+    return `편집하려고 연 파일 ${list.length}개(${list.slice(0, 3).join(', ')}${list.length > 3 ? ' …' : ''})는 탭을 닫으면 저장해도 바로 올라가지 않습니다.\n이 서버를 다시 열면 이어서 올립니다.`;
+  },
+  async conflict(id, { name, path, gone }) {
+    const yes = await modal({
+      title: gone ? '서버에서 없어진 파일입니다' : '서버 파일이 그사이 바뀌었습니다',
+      body: el('div.pre', gone
+        ? `${path}\n\n이 파일을 연 뒤에 서버에서 지워졌거나 이름이 바뀌었습니다. 고친 내용으로 다시 만들까요?`
+        : `${path}\n\n이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다. 덮어쓰면 그 내용은 사라집니다.`,
+      el('div.hint', '올리지 않아도 고친 내용은 편집기에 그대로 있습니다. 다시 저장하면 또 물어봅니다.')),
+      buttons: [{ label: '올리지 않기', value: false, focus: true }, { label: gone ? '다시 만들기' : '덮어쓰기', value: true, danger: true }],
+      sticky: true,
+    });
+    if (!yes) toast(`${name} 을(를) 올리지 않았습니다.`, 'info', 4000);
+    await api.call('edit:answer', id, !!yes);
+  },
+};
+api.on('edit:conflict', (id, info) => Edits.conflict(id, info));
 
 api.on('fs:autoEncoding', (id, e) => { const t = FilesRegistry.get(id); if (t) t.onAutoEncoding(e); });
 api.on('fs:closed', (id) => { const t = FilesRegistry.get(id); if (t) t.onClosed(); });

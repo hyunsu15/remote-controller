@@ -400,7 +400,8 @@ const Profiles = {
     f.addr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (fillFromAddr(f.addr.value)) { f.addr.value = ''; f.password.focus(); } else fieldError(f.addr, '주소를 읽을 수 없습니다. user@host:port 형식으로 입력하세요.'); } });
     f.addr.addEventListener('change', () => { if (fillFromAddr(f.addr.value)) f.addr.value = ''; });
     // 호스트 칸에 user@host:port 를 붙여넣어도 자동 분리
-    f.host.addEventListener('change', () => { if (/[@:]/.test(f.host.value) && !/^[0-9a-f:]+$/i.test(f.host.value)) fillFromAddr(f.host.value); });
+    const splitHost = () => { const h = f.host.value.trim(); if (/[@:]/.test(h) && !/^[0-9a-f:]+$/i.test(h)) fillFromAddr(h); };
+    f.host.addEventListener('change', splitHost);
     f.color = el('input', { type: 'color', value: p.color || '#5b8def' });
 
     const sshOnly = [], ftpsOnly = [];
@@ -475,6 +476,7 @@ const Profiles = {
     let testing = false;
     const testConn = async () => {
       if (testing) return;
+      splitHost();
       if (!f.host.value.trim()) return fieldError(f.host, '호스트를 입력하세요.');
       const d = collect(false);
       const plain = { password: f.pwMulti.checked ? '' : f.password.value, pwListPlain: f.pwMulti.checked ? pwItems.map((it) => it.password).filter(Boolean) : [], passphrase: f.passphrase.value };
@@ -508,6 +510,7 @@ const Profiles = {
       title: isNew ? '새 서버 추가' : '서버 편집',
       width: 620,
       body,
+      first: f.host,
       dirty: () => snap() !== opened,
       buttons: [
         { label: '취소', value: null },
@@ -517,6 +520,7 @@ const Profiles = {
       ].filter(Boolean),
     });
     function valid() {
+      splitHost(); // 칸을 벗어나지 않고 바로 Enter 를 누른 경우
       if (!f.host.value.trim()) return fieldError(f.host, '호스트를 입력하세요.');
       const blank = f.pwMulti.checked ? pwItems.findIndex((it) => !it.id && !it.password && it.label.trim()) : -1;
       if (blank >= 0) return fieldError(f.pwBox.querySelectorAll('.pw-val')[blank], '이름만 있고 비밀번호가 비어 있습니다.');

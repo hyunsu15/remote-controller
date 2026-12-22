@@ -159,6 +159,8 @@ git push origin main v1.5.0-beta.1
   - 결과를 클릭하면 그 줄을 강조한 미리보기, 더블클릭하면 그 폴더로 이동해 파일 선택
   - FTP는 서버에서 명령을 실행할 수 없어 지원하지 않습니다
 - 서버 파일을 더블클릭하면 기본 프로그램으로 열리고, **저장하면 자동으로 업로드**됩니다
+  - 연 뒤에 서버 파일이 바뀌었으면(크기·수정 시간) 덮어쓰기 전에 물어봅니다
+  - 연결이 끊겼거나 탭을 닫은 뒤 저장하면 알려 주고, 그 서버에 다시 연결하면 이어서 올립니다 (프로그램을 종료하기 전까지)
 - **열기 프로그램 지정**: 확장자가 브라우저 등에 연결되어 편집할 수 없을 때 열 프로그램을 정합니다
   - ⚙ 설정 → 열기 프로그램: **기본 편집 프로그램**(텍스트 파일만 / 모든 파일), **확장자별 규칙**(`html htm`, `Makefile`, `.bashrc`)
   - 파일 우클릭 → **더보기 → "열기 프로그램 선택…"**: 설치된 편집기(VS Code, Notepad++, 메모장 등)나 exe 를 골라 이번만 / 이 파일만 / 이 확장자 모두 / 기본값으로 적용. Windows "연결 프로그램" 창도 열 수 있습니다
@@ -334,6 +336,8 @@ npx electron test/gui-ux.js out   # 연결 점·전송 창·더보기·다시 �
 npx electron test/gui-dialog.js out # 확인 창의 Enter/Esc, 입력 보호, 작은 창 배치, 호스트 키, 설정 탭 점검 (시험 서버는 스스로 띄움)
 npx electron test/gui-term.js out # 터미널 단축키 방식(리눅스식/윈도우식), 출력에서 찾기, "N일 후 만료" 표시 점검 (시험 서버는 스스로 띄움, 클립보드는 되돌려 놓음)
 npx electron test/gui-first.js out # 처음 쓰는 사람 화면: 여러 줄 붙여넣기, 호스트 키 알림, 고른 서버, 한 줄 전송, 좁은 창, 첫 안내, 도움말 찾기 (시험 서버는 스스로 띄움, 클립보드는 되돌려 놓음)
+npx electron test/gui-edit.js out # 서버 파일 고치기(그사이 바뀜·재연결·탭 닫기), 주소 입력 후 Enter, 첫 커서, 좁은 목록의 이름 (시험 서버는 스스로 띄움)
+node test/edit-test.js            # 서버 파일 고치기: SFTP 는 스스로, FTP 는 ftp-server.py 가 떠 있을 때
 npx electron test/profiles-test.js
 node test/external-test.js        # PuTTY/WinSCP/FileZilla 목록 읽기
 ```

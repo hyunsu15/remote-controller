@@ -456,6 +456,11 @@ class SftpFS extends BaseFS {
   }
 
   /** 미리보기용: 앞부분 max 바이트만 읽기 */
+  async statFile(p) {
+    try { const a = await sftpCall(await this._xchan(), 'stat', this.toRaw(p)); return { size: a.size, mtime: a.mtime * 1000 }; }
+    catch (e) { if (e.code === 2) return null; throw e; }
+  }
+
   async readHead(p, max) {
     const raw = this.toRaw(p);
     const st = await sftpCall(this.sftp, 'stat', raw);
@@ -741,6 +746,23 @@ class FtpFS extends BaseFS {
         else await c.remove(this.toRaw(p));
         onItem && onItem(p);
       } catch (e) { throw humanizeFtpError(e); }
+    });
+  }
+
+  /** 파일 크기·수정 시간. 없으면 null */
+  statFile(p) {
+    return this.xrun(async (c) => {
+      const raw = this.toRaw(p);
+      try {
+        const size = await c.size(raw);
+        let mtime = 0;
+        try { mtime = (await c.lastMod(raw)).getTime(); } catch (_) {}
+        return { size, mtime };
+      } catch (_) {
+        // SIZE 를 모르는 서버이거나 파일이 없음 → 목록에서 찾는다
+        const e = (await this._list(c, posix.dirname(normRemote(p)))).find((x) => x.path === normRemote(p));
+        return e ? { size: e.size, mtime: 0 } : null;
+      }
     });
   }
 

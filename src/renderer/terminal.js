@@ -529,8 +529,10 @@ class TerminalTab {
 
   async onClose(noConfirm) {
     if (!noConfirm && this.state === 'open' && Settings.get('confirmCloseTerm')) {
-      const ok = await confirmBox('터미널 닫기', `${this.title} 연결을 종료할까요?`, { ok: '닫기' });
-      if (!ok) return false;
+      const files = this.dock && this.dock.files;
+      const note = files ? await Edits.note([files], true) : '';
+      const ok = await confirmBox('터미널 닫기', `${this.title} 연결을 종료할까요?${note ? '\n\n' + note : ''}`, { ok: '닫기' });
+      if (!ok) { if (files) files.editsTold = false; return false; }
     }
     this.retry.stop();
     clearTimeout(this.readyTimer);

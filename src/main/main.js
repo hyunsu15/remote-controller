@@ -4,8 +4,6 @@ require('./ssh2-patch'); // ssh2 보다 먼저 로드되어야 함
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
-const crypto = require('crypto');
 
 const { ProfileStore } = require('./profiles');
 const { KnownHosts, TerminalSession, execOnce, connectSSH } = require('./ssh');
@@ -21,13 +19,14 @@ const { ScriptStore, Automation, LocalRun, makeResolver, INTERP } = require('./s
 const { Scheduler } = require('./scheduler');
 const opener = require('./opener');
 const { withHint } = require('./errors');
+const { RemoteEdits } = require('./editor');
 
 let win = null;
 let store, knownHosts, transfers, scriptStore, scheduler;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession
 const fsSess = new Map();  // id → RemoteFS
-const watchers = new Map(); // fsId → [{watcher, ...}]
+const editAsks = new Map(); // 덮어쓸지 묻는 중 id → resolve
 const tails = new Map();   // id → TailSession
 const pwAsks = new Map();  // 로그인 중 비밀번호 변경 질문 id → resolve
 let idSeq = 0;
@@ -46,6 +45,24 @@ function askPwChange(info) {
     setTimeout(() => { if (pwAsks.has(id)) { pwAsks.delete(id); resolve(null); } }, 5 * 60 * 1000);
   });
 }
+
+/** 사용자는 편집기를 보고 있을 때가 많으니, 이 창이 뒤에 있으면 작업 표시줄을 깜빡인다 */
+function alertUser() {
+  if (!win || win.isDestroyed() || win.isFocused()) return;
+  win.flashFrame(true);
+  win.once('focus', () => { if (win && !win.isDestroyed()) win.flashFrame(false); });
+}
+
+/** 서버 파일 열어서 고치기 */
+const edits = new RemoteEdits({
+  sessions: fsSess, send, alert: alertUser,
+  ask: (info) => new Promise((resolve) => {
+    if (!win || win.isDestroyed()) return resolve(false);
+    const id = 'ed' + (++idSeq);
+    editAsks.set(id, resolve);
+    send('edit:conflict', id, info);
+  }),
+});
 
 /** 접속 컨텍스트: 처음 보는 호스트 키는 묻지 않고 기억해 두고, 전과 달라졌을 때만 묻는다 */
 function sshCtx() {
@@ -125,10 +142,14 @@ function createWindow() {
   win.on('close', (e) => {
     const active = terms.size + fsSess.size;
     const busy = transfers.list().filter((j) => j.status === 'running' || j.status === 'queued').length;
-    if (active === 0 && busy === 0) return;
+    const ed = edits.summary();
+    if (active === 0 && busy === 0 && !ed.unsent.length) return;
+    const head = active || busy ? `열린 연결 ${active}개${busy ? `, 진행 중인 전송 ${busy}건` : ''}이 있습니다. ` : '';
+    const detail = ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`
+      : ed.open ? `편집하려고 연 서버 파일 ${ed.open}개는 종료한 뒤 저장하면 서버에 올라가지 않습니다.` : undefined;
     const r = dialog.showMessageBoxSync(win, {
-      type: 'question', buttons: ['종료', '취소'], defaultId: 1, cancelId: 1, noLink: true,
-      message: `열린 연결 ${active}개${busy ? `, 진행 중인 전송 ${busy}건` : ''}이 있습니다. 종료할까요?`,
+      type: ed.unsent.length ? 'warning' : 'question', buttons: ['종료', '취소'], defaultId: 1, cancelId: 1, noLink: true,
+      message: `${head}종료할까요?`, detail,
     });
     if (r === 1) e.preventDefault();
   });
@@ -360,8 +381,9 @@ function registerIpc() {
     const id = newId('f');
     f.onAutoEncoding = (e) => send('fs:autoEncoding', id, e);
     const home = await f.open();
-    f.onClose = () => send('fs:closed', id);
+    f.onClose = () => { edits.onClosed(id); send('fs:closed', id); };
     fsSess.set(id, f);
+    edits.onOpened(id);
     let start = home;
     if (prof.remoteDir) {
       try { await f.list(prof.remoteDir); start = prof.remoteDir; } catch (_) {}
@@ -422,57 +444,19 @@ function registerIpc() {
   handle('fs:close', (id) => {
     const f = fsSess.get(id);
     transfers.cancelSession(id);
-    stopWatchers(id);
-    if (f) { f.close(); fsSess.delete(id); }
+    if (f) { fsSess.delete(id); f.close(); }
+    edits.onClosed(id);
   });
 
-  /** 원격 파일 열기/편집: 임시 폴더로 받아 기본 프로그램으로 열고, 저장하면 자동 업로드 */
-  handle('fs:edit', async (id, remotePath, mtime, convert, how) => {
-    const f = getFs(id);
-    const h = crypto.createHash('md5').update(id + remotePath).digest('hex').slice(0, 10);
-    const dir = path.join(os.tmpdir(), 'RemoteManager', h);
-    fs.mkdirSync(dir, { recursive: true });
-    const local = path.join(dir, localfs.safeLocalName(path.posix.basename(remotePath)));
-    await f.download(remotePath, local, null, mtime);
-    // 내용 인코딩 변환 (예: 서버 EUC-KR 파일을 PC 에서 UTF-8 로 편집)
-    const useConv = convert && conv.normPair(convert) && conv.isCandidate(local, conv.parseExts(convert.exts));
-    let converted = false;
-    let keep = false; // 원래 UTF-8 이던 파일은 저장 후 올릴 때도 그대로 (EUC-KR 로 바꾸지 않음)
-    if (useConv) {
-      try {
-        const r = conv.convertFile(local, local, convert.remote, convert.local);
-        converted = r.changed;
-        keep = conv.keepAsIs(r.kind, convert);
-      } catch (_) {}
-    }
-    stopWatcher(id, local);
-    let timer = null;
-    let lastSig = sig(local);
-    const w = fs.watch(local, () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const s = sig(local);
-        if (!s || s === lastSig) return;
-        lastSig = s;
-        try {
-          let src = local, tmp = null;
-          if (useConv && !keep) {
-            const r = conv.convertBuffer(fs.readFileSync(local), convert.local, convert.remote);
-            if (r.changed) { tmp = local + '.rmconv'; fs.writeFileSync(tmp, r.buf); src = tmp; }
-          }
-          try { await getFs(id).upload(src, remotePath, null); }
-          finally { if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} } }
-          send('notify', { type: 'ok', text: `저장된 내용을 업로드했습니다${src !== local ? ` (${convert.local.toUpperCase()}→${convert.remote.toUpperCase()} 변환)` : ''}: ${remotePath}`, refreshFs: id });
-        } catch (e) {
-          send('notify', { type: 'error', text: withHint(`자동 업로드 실패 (${remotePath}): ${e.message}`) });
-        }
-      }, 700);
-    });
-    if (!watchers.has(id)) watchers.set(id, []);
-    watchers.get(id).push({ local, w });
-    await opener.openWith(local, how);
-    return { local, converted };
+  /** 원격 파일 열기/편집: 임시 폴더로 받아 기본 프로그램으로 열고, 저장하면 자동 업로드 (editor.js) */
+  handle('fs:edit', async (id, remotePath, mtime, convert, how, force) => {
+    getFs(id);
+    const r = await edits.open(id, remotePath, mtime, convert, force);
+    if (!r.unsent) await opener.openWith(r.local, how);
+    return r;
   });
+  handle('edit:answer', (id, yes) => { const r = editAsks.get(id); if (r) { editAsks.delete(id); r(!!yes); } });
+  handle('edit:affected', (id, profile) => edits.affected(id, profile));
 
   /* ---- 로컬 파일 ---- */
   handle('local:home', () => localfs.home());
@@ -600,19 +584,6 @@ function registerIpc() {
   });
 }
 
-function sig(p) {
-  try { const s = fs.statSync(p); return s.size + ':' + s.mtimeMs; } catch (_) { return null; }
-}
-function stopWatcher(id, local) {
-  const list = watchers.get(id) || [];
-  for (const x of list.filter((x) => x.local === local)) { try { x.w.close(); } catch (_) {} }
-  watchers.set(id, list.filter((x) => x.local !== local));
-}
-function stopWatchers(id) {
-  for (const x of watchers.get(id) || []) { try { x.w.close(); } catch (_) {} }
-  watchers.delete(id);
-}
-
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -638,6 +609,7 @@ if (!gotLock) {
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();
     for (const t of tails.values()) t.stop();
+    edits.stopAll();
     for (const f of fsSess.values()) f.close();
     app.quit();
   });

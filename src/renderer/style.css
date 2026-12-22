@@ -335,7 +335,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pane-tools { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pane-tools .idle { visibility: hidden; }
 .pane-more { font-weight: 700; }
-/* 패널이 좁으면 버튼을 한 줄에 (삭제가 다음 줄로 밀리지 않게), 더 좁으면 권한·소유자 열을 뺀다 */
+/* 패널이 좁으면 버튼을 한 줄에 (삭제가 다음 줄로 밀리지 않게), 열은 아래 .c-owner / .c-perm 참고 */
 .pane { container-type: inline-size; }
 @container (max-width: 34rem) {
   .pane-tools { gap: 3px; }
@@ -363,8 +363,10 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .c-mtime { width: 9.8rem; flex: none; color: var(--fg2); }
 .c-perm { width: 7rem; flex: none; color: var(--fg2); font-size: .92rem; }
 .c-owner { width: 8.4rem; flex: none; color: var(--fg2); }
+/* 이름이 먼저 보이게: 좁아지면 소유자, 권한 순으로 뺀다 (이름에 마우스를 올리면 나온다) */
+@container (max-width: 44rem) { .c-owner { display: none; } }
+@container (max-width: 40rem) { .c-perm { display: none; } }
 @container (max-width: 25rem) {
-  .c-perm, .c-owner { display: none; }
   .c-name { min-width: 80px; }
   .c-size { width: 5.2rem; }
 }

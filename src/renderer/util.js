@@ -64,11 +64,12 @@ function toast(text, type = 'info', ms = 3500) {
  * modal({title, body: Node, buttons:[{label, value, primary, danger}], width, onOpen})
  * → Promise<value>  (Esc/배경 클릭 → null)
  * 버튼에 validate: () => bool|Promise<bool> 가 있으면 false 일 때 닫지 않음
+ * first: 처음 초점을 둘 입력칸 (없으면 맨 앞 칸)
  * sticky: 바깥을 눌러도 닫지 않음 (Esc 는 닫힘)
  * dirty: () => bool. true 면 Esc·바깥 클릭으로 닫기 전에 입력한 내용을 버릴지 묻는다
  * 버튼에 focus: true 가 있으면 처음 초점을 그 버튼에. 입력칸도 기본 버튼도 없으면(삭제 확인 등) 첫 버튼(취소)에
  */
-function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false, dirty }) {
+function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false, dirty, first: firstEl }) {
   return new Promise((resolve) => {
     const root = $('#modalRoot');
     const prevFocus = document.activeElement;
@@ -129,7 +130,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
     root.append(back);
-    const first = box.querySelector('input,textarea,select');
+    const first = firstEl || box.querySelector('input,textarea,select');
     const focusBtn = btnRow.children[buttons.findIndex((b) => b.focus)];
     /** 처음 초점 자리 */
     const home = () => focusBtn || first || btnRow.querySelector('.primary') || btnRow.firstElementChild;
