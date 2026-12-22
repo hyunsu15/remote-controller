@@ -139,10 +139,10 @@ app.on('browser-window-created', (_e, win) => {
       const add = async () => { await js(`document.querySelector('#btnAddProfile').click(); true`); await until(`document.querySelector('.modal-back')`); await sleep(150); };
       await add(); await key('Escape'); check('입력이 없으면 Esc 로 바로 닫힘', !(await modals()));
       await add(); await btn('저장하고 연결');
-      check('호스트가 비면 그 칸 아래에 표시', await js(`${field('호스트')}.querySelector('.field-err')?.textContent === '호스트를 입력하세요.' && document.activeElement.classList.contains('invalid') && !document.querySelector('.toast')`)); await shot('03-field-error');
-      await fill('호스트', '10.1.2.3'); check('고치면 표시가 사라짐', await js(`!document.querySelector('.field-err') && !document.querySelector('.invalid')`));
+      check('서버 주소가 비면 그 칸 아래에 표시', await js(`${field('서버 주소')}.querySelector('.field-err')?.textContent === '서버 주소를 입력하세요.' && document.activeElement.classList.contains('invalid') && !document.querySelector('.toast')`)); await shot('03-field-error');
+      await fill('서버 주소', '10.1.2.3'); check('고치면 표시가 사라짐', await js(`!document.querySelector('.field-err') && !document.querySelector('.invalid')`));
       await click(1200, 300); check('바깥 클릭: 버릴지 물음', await title() === '입력한 내용 버리기' && await focus() === '계속 입력', [await title(), await focus()]); await shot('04-discard');
-      await key('Return'); check('Enter: 계속 입력, 내용 그대로', await title() === '새 서버 추가' && await js(`${field('호스트')}.querySelector('input').value`) === '10.1.2.3', await title());
+      await key('Return'); check('Enter: 계속 입력, 내용 그대로', await title() === '새 서버 추가' && await js(`${field('서버 주소')}.querySelector('input').value`) === '10.1.2.3', await title());
       await key('Escape'); await key('Escape'); check('Esc 두 번이어도 내용이 남음', await title() === '새 서버 추가', await title());
       await key('Escape'); await btn('버리고 닫기'); check('버리고 닫기', !(await modals()));
       await js(`Profiles.edit(Profiles.byId('main')); true`); await sleep(200); await js(`${field('비밀번호')}.querySelector('.pw-field button').click(); true`); await sleep(300);

@@ -232,6 +232,7 @@ const PwChange = {
 
 api.on('pwchange:ask', (id, info) => PwChange.ask(id, info));
 api.on('pw:changed', ({ profileId, peers, during }) => {
+  Profiles.toSave.delete(profileId); // 로그인하면서 바뀐 새 비밀번호를 방금 입력한 예전 것으로 덮지 않게
   const p = Profiles.byId(profileId);
   const name = p ? p.name || p.host : '';
   PwChange.clearWarn([profileId]);

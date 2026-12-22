@@ -61,7 +61,7 @@ class TerminalTab {
     this.retry = new AutoReconnect(this, (st) => {
       if (st.left) this.setStatus('closed', `연결 끊김 · ${st.left}초 후 다시 연결`);
       else if (st.hidden) this.setStatus('closed', '연결 끊김 · 탭을 열면 다시 연결');
-      else if (st.cancelled) { this.setStatus('closed', '연결 끊김'); this.term.write('\x1b[90m[자동 재연결을 취소했습니다. Enter 를 누르면 다시 연결합니다.]\x1b[0m\r\n'); }
+      else if (st.cancelled) { this.setStatus('closed', '연결 끊김'); this.term.write('\x1b[90m[자동 연결을 취소했습니다. Enter 를 누르면 다시 연결합니다.]\x1b[0m\r\n'); }
     });
     // 파일과 묶인 경우 📂 터미널을 이 폴더로 · 🔗 따라가기 (Dock 이 채움)
     this.linkBox = el('span.inline.link-tools.hidden');
@@ -136,7 +136,7 @@ class TerminalTab {
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       { label: '▶ 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
       this.encSel.menuItem(),
-      { label: '⟳ 재연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
+      { label: '⟳ 다시 연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
       '-',
       !E && { label: '＋ 같은 서버 터미널 하나 더', action: () => App.openTerminal(this.profile) },
       !E && { label: '⫿ 오른쪽에 나란히 열기', key: Keys.label('app.split'), action: () => App.splitNew(this) },
@@ -281,7 +281,7 @@ class TerminalTab {
           TermHistory.clear(this.profile); this.suggest.clear(); toast('지웠습니다.', 'ok', 1200);
         }
       } },
-      { label: '재연결', action: () => this.askReconnect() },
+      { label: '다시 연결', action: () => this.askReconnect() },
       '-',
       { label: '🔑 이 서버 비밀번호 변경…', disabled: this.state !== 'open', action: () => PwChange.open(this, { reason: 'manual' }) },
     ]);
@@ -436,15 +436,21 @@ class TerminalTab {
   async connect(auto) {
     const p = Profiles.byId(this.profile.id) || this.profile;
     this.profile = p;
-    const override = await Profiles.credentialsFor(p);
-    if (override == null) { this.setStatus('closed', '취소됨 — Enter 로 다시 연결'); if (this.link) this.link.onTermFail(); return; }
-    let used = override;
+    let used;
     this.setStatus('connecting', `${p.host}:${p.port} 연결 중…`);
     // 다시 연결할 때는 성공하면 구분선만 남긴다
     if (!this.everOpen) this.term.write(`\x1b[90m${p.username ? p.username + '@' : ''}${p.host}:${p.port} 에 연결 중…\x1b[0m\r\n`);
     const cwd = this.everOpen ? this.cwd : null;
     const opts = { cwd };
     try {
+      const override = await Profiles.credentialsFor(p);
+      if (override == null) {
+        this.setStatus('closed', '취소됨 — Enter 로 다시 연결');
+        this.term.write('\x1b[90m연결을 취소했습니다. Enter 를 누르면 다시 연결합니다.\x1b[0m\r\n');
+        if (this.link) this.link.onTermFail();
+        return;
+      }
+      used = override;
       let r;
       try {
         r = await api.call('term:open', p.id, this.term.cols, this.term.rows, override, opts);
@@ -458,6 +464,7 @@ class TerminalTab {
         r = await api.call('term:open', p.id, this.term.cols, this.term.rows, ov, opts);
       }
       this.termId = r.id;
+      Profiles.keepPassword(p, used);
       api.termResize(r.id, this.term.cols, this.term.rows); // 접속하는 사이 패널이 붙어 크기가 바뀌었을 수 있음
       if (this.everOpen) this.writeSeparator(cwd);
       this.everOpen = true;
@@ -476,7 +483,7 @@ class TerminalTab {
       // 인증 실패는 다시 시도하지 않는다 (계속 틀리면 서버가 IP 를 막을 수 있음)
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
       this.term.write(`\r\n\x1b[31m[연결 실패] ${msg}\x1b[0m\r\n${hint.length ? `\x1b[33m${hint.join('\r\n')}\x1b[0m\r\n` : ''}\x1b[90m${this.retryText(wait)}\x1b[0m\r\n`);
-      if (this.link) this.link.onTermFail(used, /셸을 열 수 없/.test(msg));
+      if (this.link) this.link.onTermFail(used, /셸을 열 수 없/.test(msg), e.message, wait);
     }
   }
 
@@ -508,7 +515,7 @@ class TerminalTab {
     this.setStatus('closed', byUser ? '셸 종료' : '연결 끊김');
     // 프롬프트도 못 보고 바로 끝난 셸: 터미널을 막아 둔 계정(SFTP 전용)
     clearTimeout(this.readyTimer);
-    if (!this.ready && this.link) this.link.onTermFail(this.loginPw, byUser && !this.pwHold);
+    if (!this.ready && this.link) this.link.onTermFail(this.loginPw, byUser && !this.pwHold, msg);
     const wait = byUser ? 0 : this.retry.start();
     this.term.write(`\r\n\x1b[33m[${msg}]\x1b[0m \x1b[90m${this.retryText(wait)}\x1b[0m\r\n`);
   }
@@ -531,7 +538,7 @@ class TerminalTab {
     if (!noConfirm && this.state === 'open' && Settings.get('confirmCloseTerm')) {
       const files = this.dock && this.dock.files;
       const note = files ? await Edits.note([files], true) : '';
-      const ok = await confirmBox('터미널 닫기', `${this.title} 연결을 종료할까요?${note ? '\n\n' + note : ''}`, { ok: '닫기' });
+      const ok = await confirmBox('탭 닫기', `${this.title} 연결을 종료할까요?${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${note ? '\n\n' + note : ''}`, { ok: '닫기' });
       if (!ok) { if (files) files.editsTold = false; return false; }
     }
     this.retry.stop();

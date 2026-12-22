@@ -63,9 +63,7 @@ class Pane {
     this.tools = el('div.pane-tools',
       el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로', el('span.wide-only', ' 만들기')),
       this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
-        : this.isRemote
-          ? el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' }, '◀ 다운로드')
-          : el('button.btn.small.accent', { onclick: () => this.transferSelected(), title: '선택 항목을 서버의 지금 폴더로 (F6)' }, '업로드 ▶'),
+        : this.xferBtn = el('button.btn.small.accent', { disabled: true, onclick: () => this.transferSelected() }, this.isRemote ? '◀ 다운로드' : '업로드 ▶'),
       this.renameBtn, this.removeBtn,
       el('span.spacer'),
       this.filterInput);
@@ -375,6 +373,11 @@ class Pane {
     const total = this.view.length;
     this.renameBtn.classList.toggle('idle', selected.length !== 1 || this.cwd === '::drives');
     this.removeBtn.classList.toggle('idle', !selected.length || this.cwd === '::drives');
+    if (this.xferBtn) {
+      this.xferBtn.disabled = !selected.length;
+      this.xferBtn.title = !selected.length ? `먼저 ${this.isRemote ? '다운로드' : '업로드'}할 파일을 고르세요. 끌어다 놓아도 됩니다`
+        : this.isRemote ? '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' : '선택 항목을 서버의 지금 폴더로 (F6)';
+    }
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
     this.status.textContent = selected.length
       ? `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`
@@ -790,23 +793,27 @@ class FilesTab {
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e.currentTarget) }),
         el('button.btn.small', { title: `하위 폴더 전체에서 이름으로 찾기 (${Keys.label('files.quickOpen')})`, onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
         moreBtn('파일', (btn) => this.moreItems(btn))),
-      this.buildTip(),
+      this.tipEl = this.buildTip(),
       this.body, ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
     this.applyLayout();
     if (this.dock) this.dock.attach();
   }
 
-  /** 처음 한 번만 보이는 안내. 닫으면 열린 탭 모두에서 사라지고 다시 나오지 않는다 */
+  /** 처음 한 번만 보이는 한 줄 안내. 접속된 탭 하나에만 보이고(syncTip), 닫으면 다시 나오지 않는다 */
   buildTip() {
     if (localStorage.getItem('srvTipDone')) return null;
     const B = (t) => el('b', t);
-    return el('div.pc-tip.srv-tip',
-      el('div.pc-tip-title', '💡 처음이세요? 이렇게 씁니다'),
-      el('ol',
-        el('li', B('파일 옮기기'), ': 내 PC 와 서버 사이로 끌어다 놓거나, 파일을 고르고 ', B('업로드 ▶'), ' · ', B('◀ 다운로드'), '를 누르세요.'),
-        el('li', B('서버 파일 고치기'), ': 더블클릭해서 열고 저장하면 자동으로 올라갑니다. 다른 일은 우클릭하면 나옵니다.'),
-        el('li', this.isSSH ? ['왼쪽 위 ', B('🗂 파일'), ' · ', B('⌨ 터미널'), ' 버튼으로 각각 보이거나 숨깁니다. '] : null, '더 궁금하면 ', el('kbd', Keys.label('app.help') || 'F1'), ' 도움말에서 찾아보세요.')),
+    const text = el('span.srv-tip-text', '💡 ', B('끌어다 놓으면'), ' 업로드·다운로드 · 서버 파일을 ', B('더블클릭'), '해 고치고 저장하면 자동으로 올라감 · 다른 일은 ', B('우클릭'), ' · 도움말 ', el('kbd', Keys.label('app.help') || 'F1'));
+    text.title = text.textContent; // 칸이 좁아 잘리면 마우스를 올려 전부 볼 수 있게
+    return el('div.pc-tip.srv-tip.hidden', text,
       el('button.btn.small.primary', { type: 'button', onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); } }, '알겠어요'));
+  }
+
+  /** 첫 안내는 접속된 뒤에, 한 번에 한 탭에서만 */
+  syncTip() {
+    if (!this.tipEl) return;
+    const other = $$('.srv-tip:not(.hidden)').some((x) => x !== this.tipEl);
+    this.tipEl.classList.toggle('hidden', this.state !== 'open' || other);
   }
 
   /** 툴바 [⋯ 더보기] */
@@ -920,6 +927,7 @@ class FilesTab {
     this.statusEl.className = 'status ' + state;
     this.statusEl.textContent = text;
     if (this.reBtn) this.reBtn.setState(state);
+    this.syncTip();
     if (this.embedded) { if (this.onStateCb) this.onStateCb(state); } else App.updateTab(this);
   }
 
@@ -927,6 +935,7 @@ class FilesTab {
   waitForTerm() {
     this.retry.stop();
     this.waitTerm = true;
+    this.termDown = false;
     this.connect();
   }
 
@@ -938,9 +947,34 @@ class FilesTab {
   }
 
   /** 터미널 연결이 안 됨: 같은 이유로 또 실패하지 않게 기다린다 (터미널이 연결되면 이어서) */
-  termFailed() {
-    this.setStatus('closed', '터미널 연결 대기');
-    this.remote.setBusy('터미널이 연결되면 파일도 이어서 연결합니다.\n왼쪽 위 ⟳ 다시 연결 을 누르면 둘 다 연결합니다.');
+  termFailed(msg, wait) {
+    this.termDown = true;
+    this.setStatus('closed', msg ? '연결 실패' : '취소됨');
+    this.showFail(msg, wait > 0 ? `${wait}초 후 자동으로 다시 연결합니다.` : '터미널이 연결되면 파일도 이어서 연결합니다.');
+  }
+
+  /** 서버 칸에 연결하지 못한 이유와 다음에 할 일을 보여 준다. msg 가 없으면 사용자가 취소한 것 */
+  showFail(msg, note) {
+    const [head, ...hint] = String(msg || '').split('\n');
+    const p = this.profile;
+    this.remote.overlay.replaceChildren(el('div.conn-fail', { role: 'alert' },
+      el('div.conn-fail-title', msg ? '서버에 연결하지 못했습니다' : '연결을 취소했습니다'),
+      head ? el('div.conn-fail-msg', head) : null,
+      hint.length ? el('div.conn-fail-hint', hint.join('\n')) : null,
+      el('div.conn-fail-btns',
+        el('button.btn.primary', { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결'),
+        // 바로 연결(저장 안 한 주소)은 고칠 정보가 없다
+        p.temp ? null : el('button.btn', { type: 'button', title: '주소·포트·사용자·비밀번호를 고칩니다. 저장하면 바로 다시 연결합니다', onclick: () => this.fixServer() }, '✎ 서버 정보 고치기')),
+      note ? el('div.muted.small', note) : null));
+    this.remote.overlay.classList.remove('hidden');
+  }
+
+  /** 서버 정보를 고쳐 저장하면 바로 다시 연결 */
+  async fixServer() {
+    const id = this.profile.id;
+    const saved = await Profiles.edit(Profiles.byId(id) || this.profile);
+    if (!saved || saved.id !== id || this.state !== 'closed') return;
+    if (this.link) this.link.reconnect(this); else this.reconnect();
   }
 
   /** auto: 끊긴 뒤 자동 재연결 시도, given: 물어보지 않고 쓸 접속 정보 */
@@ -954,26 +988,29 @@ class FilesTab {
       this.local.go(ld);
     }
     if (this.waitTerm) {
+      if (this.termDown) return; // 내 PC 쪽을 여는 사이 터미널이 이미 실패함: 실패 안내를 덮지 않는다
       this.setStatus('connecting', '터미널 연결 후 이어서 연결…');
       this.remote.setBusy('터미널에 먼저 접속하고 있습니다…');
       return;
     }
-    const override = given || await Profiles.credentialsFor(p);
-    if (override == null) { this.remote.setBusy(null); this.setStatus('closed', '취소됨'); return; }
     this.setStatus('connecting', `${p.host}:${p.port} 연결 중…`);
     this.remote.setBusy('연결 중…');
     try {
+      let used = given || await Profiles.credentialsFor(p);
+      if (used == null) { this.setStatus('closed', '취소됨'); this.showFail(null); return; }
       let r;
       try {
-        r = await api.call('fs:open', p.id, override);
+        r = await api.call('fs:open', p.id, used);
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
         this.remote.setBusy(null);
         const ov = await Profiles.askAfterAuthFail(p, e.message);
         if (!ov) throw e;
         this.remote.setBusy('다시 연결 중…');
+        used = ov;
         r = await api.call('fs:open', p.id, ov);
       }
+      Profiles.keepPassword(p, used);
       this.kind_ = r.kind;
       this.fsId = r.id;
       FilesRegistry.set(r.id, this);
@@ -997,9 +1034,8 @@ class FilesTab {
       this.setStatus('closed', '연결 실패');
       // 인증 실패는 다시 시도하지 않는다
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
-      this.remote.overlay.classList.remove('hidden');
-      this.remote.overlay.textContent = '연결 실패: ' + e.message + (wait > 0 ? `\n\n${wait}초 후 자동으로 다시 연결합니다.` : '');
-      if (!wait) toast('연결 실패: ' + e.message, 'error', 6000);
+      this.showFail(e.message, wait > 0 ? `${wait}초 후 자동으로 다시 연결합니다.` : '');
+      if (!wait && !this.remote.el.offsetParent) toast('연결 실패: ' + e.message, 'error', 6000); // 다른 탭을 보고 있을 때만
     }
   }
 
@@ -1157,7 +1193,8 @@ class FilesTab {
         if (await confirmBox('올리지 않은 수정이 있습니다', `${e.name} 을(를) 고친 내용이 아직 서버에 올라가지 않았습니다.\n서버 파일을 새로 받아 열면 고친 내용은 사라집니다.`, { ok: '버리고 새로 열기', danger: true })) await this.editRemote(e, opener, true);
         return;
       }
-      toast(`${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
+      if (VIEW_ONLY_EXTS.has(OpenWith.ext(e.name))) toast(`${e.name} 을(를) 열었습니다. 내 PC 에 두려면 ◀ 다운로드 를 누르세요.`, 'info', 3500);
+      else toast(`${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
     } catch (err) { toast('열기 실패: ' + err.message, 'error'); }
     this.remote.setBusy(null);
   }

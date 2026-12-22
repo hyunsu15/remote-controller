@@ -90,14 +90,15 @@ class TailTab {
   async start(again) {
     const p = Profiles.byId(this.profile.id) || this.profile;
     this.profile = p;
-    const override = await Profiles.credentialsFor(p);
-    if (override == null) return this.setStatus('closed', '취소됨');
     this.setStatus('connecting', `${p.host} 연결 중…`);
     this.ended = false;
     try {
+      const override = await Profiles.credentialsFor(p);
+      if (override == null) return this.setStatus('closed', '취소됨');
       // 다시 연결할 때는 이미 본 줄 뒤부터 (줄 수 0)
       const r = await api.call('tail:start', p.id, this.raw, { id: this.tailId, lines: again ? 0 : this.initial, encoding: this.encoding, override });
       this.mode = r.mode;
+      Profiles.keepPassword(p, override);
       this.retry.reset();
       this.setStatus('open', `● ${r.mode === 'poll' ? '1초마다 확인 (SFTP)' : 'tail -F'}`);
       if (again) this.mark('다시 연결됨 — 끊긴 동안의 줄은 빠졌을 수 있습니다');

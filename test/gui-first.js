@@ -63,7 +63,7 @@ app.on('browser-window-created', (_e, win) => {
       // 첫 안내 + 호스트 키 알림
       await clickAt('.profile[data-id="a"]'); await clickAt('.profile[data-id="a"] .go'); await until(both);
       check('[연결] 버튼으로 접속', await js(`App.active.profile.id`) === 'a');
-      check('처음 접속하면 호스트 키를 기억했다고 알림', await until(`/호스트 키를 기억했습니다: 127\\.0\\.0\\.1:2291\\nSHA256:/.test(document.querySelector('#toasts').textContent)`, 3000), await js(`document.querySelector('#toasts').textContent`));
+      check('처음 접속하면 서버를 기억했다고 알림', await until(`/처음 접속한 서버를 기억했습니다: 127\\.0\\.0\\.1:2291\\n/.test(document.querySelector('#toasts').textContent)`, 3000), await js(`document.querySelector('#toasts').textContent`));
       check('서버 화면 첫 안내', await js(`document.querySelectorAll('.srv-tip').length`) === 1 && await js(`document.querySelector('.srv-tip').offsetHeight > 0`));
       await shot('02-tip');
       const rowsNow = () => js(`(() => { const l = App.active.dock.files.remote.listEl; return Math.floor(l.clientHeight / l.querySelector('.frow').offsetHeight); })()`);
@@ -72,7 +72,7 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('.srv-tip button').click(); true`);
       await js(`(async () => { await App.closeTab(App.active, { noConfirm: true }); document.querySelector('#toasts').innerHTML = ''; App.goServer(Profiles.byId('a')); return true; })()`); await until(both); await sleep(900);
       check('닫은 안내는 다시 나오지 않음', !(await js(`document.querySelectorAll('.srv-tip').length`)));
-      check('두 번째 접속부터는 키 알림 없음', !/호스트 키/.test(await js(`document.querySelector('#toasts').textContent`)));
+      check('두 번째 접속부터는 처음 접속 알림 없음', !/처음 접속한/.test(await js(`document.querySelector('#toasts').textContent`)));
       check('⋯ 는 서버 목록·파일·터미널 3개', await js(`[...document.querySelectorAll('#app button')].filter(b => b.offsetParent && b.textContent.includes('⋯')).length`) === 3);
 
       // 터미널을 이 폴더로

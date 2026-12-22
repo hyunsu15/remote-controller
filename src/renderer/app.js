@@ -11,6 +11,7 @@ const App = {
 
   addTab(tab, { activate = true } = {}) {
     this.tabs.push(tab);
+    Profiles.used(tab.profile);
     tab.btn = el('div.tab', {
       draggable: true,
       onmousedown: (e) => { if (e.button === 1) { e.preventDefault(); this.closeTab(tab); } else if (e.button === 0) this.activate(tab); },
@@ -602,17 +603,17 @@ async function init() {
     Profiles.reload();
   });
 
-  // 처음 접속한 서버의 호스트 키를 기억함. 일괄 명령처럼 한꺼번에 여러 대면 한 번만 알림
-  const newKeys = new Map();
-  api.on('hostkey:new', ({ hostPort, fingerprint }) => {
-    newKeys.set(hostPort, fingerprint);
+  // 처음 접속한 서버의 호스트 키를 기억함 (키 값은 환경 설정 → 보안에서 볼 수 있음). 일괄 명령처럼 한꺼번에 여러 대면 한 번만 알림
+  const newKeys = new Set();
+  api.on('hostkey:new', ({ hostPort }) => {
+    newKeys.add(hostPort);
     if (newKeys.size > 1) return;
     setTimeout(() => {
       const list = [...newKeys];
       newKeys.clear();
       toast((list.length === 1
-        ? `🔒 처음 접속한 서버라 호스트 키를 기억했습니다: ${list[0][0]}\n${list[0][1]}`
-        : `🔒 처음 접속한 서버 ${list.length}대의 호스트 키를 기억했습니다.`) + '\n다음에 키가 달라지면 접속하기 전에 알려 줍니다.', 'info', 7000);
+        ? `🔒 처음 접속한 서버를 기억했습니다: ${list[0]}`
+        : `🔒 처음 접속한 서버 ${list.length}대를 기억했습니다.`) + '\n다음에 다른 서버로 바뀌어 있으면 접속하기 전에 알려 줍니다.', 'info', 5000);
     }, 700);
   });
   api.on('notify', (n) => {

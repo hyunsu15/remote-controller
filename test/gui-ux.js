@@ -176,7 +176,7 @@ app.on('browser-window-created', (_e, win) => {
       await dbl('main'); await dbl('main'); await dbl('main');
       check('연결 중에 여러 번 더블클릭해도 탭 하나', await until(both) && await nTabs() === 1, await nTabs());
       const once = W.main.ok - logins0;
-      check('열린 서버는 [이동]', await face() === '이동/', await face());
+      check('열린 서버는 [탭 보기]', await face() === '탭 보기/', await face());
       await dbl('main'); await sleep(50);
       check('보고 있던 탭이면 반짝임', await js(`App.active.btn.classList.contains('here')`));
       await sleep(400); check('다시 접속하지 않음', W.main.ok - logins0 === once && await nTabs() === 1, { ok: W.main.ok - logins0, once });
@@ -187,7 +187,7 @@ app.on('browser-window-created', (_e, win) => {
       check('우클릭 메뉴: 이동이 먼저, 그 아래 새 탭', /열린 탭으로 이동.*Enter/.test(m[0]) && /새 탭으로 열기/.test(m[1]) && /터미널만/.test(m[2]) && /파일만/.test(m[3]), m);
       await shot('12-menu-opened');
       await pick('새 탭으로 열기'); await until(both);
-      check('새 탭으로 열기: 탭이 늘고 개수 표시', await nTabs() === 3 && await face() === '이동/탭 2', await face());
+      check('새 탭으로 열기: 탭이 늘고 개수 표시', await nTabs() === 3 && await face() === '탭 보기/탭 2', await face());
       m = await ctx(); await shot('13-menu-two-tabs');
       check('탭이 여럿이면 고를 수 있음', /열린 탭 2개/.test(m[0]) && /3번째 탭.*보는 중.*Enter/.test(m[1]) && /1번째 탭/.test(m[2]), m);
       await pick('1번째 탭'); check('고른 탭으로 이동', await js(`App.tabs.indexOf(App.active)`) === 0);

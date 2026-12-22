@@ -11,6 +11,10 @@ const OPEN_BINARY_EXTS = new Set(('png jpg jpeg gif bmp webp ico tif tiff psd he
   + 'pdf doc docx xls xlsx xlsm ppt pptx hwp hwpx odt ods odp rtf zip 7z rar tar gz tgz bz2 xz zst jar war ear '
   + 'exe dll msi iso img bin class so o a db sqlite mdb accdb ttf otf woff woff2 lnk').split(' '));
 
+/** 보통 고치지 않고 보기만 하는 파일. 열 때 "편집 후 저장하면…" 안내를 하지 않는다 (고쳐서 저장하면 올라가는 것은 같음) */
+const VIEW_ONLY_EXTS = new Set(('png jpg jpeg gif bmp webp ico tif tiff heic mp3 wav flac ogg m4a aac mp4 mkv avi mov wmv webm '
+  + 'pdf zip 7z rar tar gz tgz bz2 xz zst jar war ear exe dll msi iso img').split(' '));
+
 const OpenWith = {
   editors: null,
 

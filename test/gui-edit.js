@@ -86,7 +86,7 @@ app.on('browser-window-created', (_e, win) => {
 
       // 탭 닫기
       await js(`App.closeTab(App.active); true`); await until(`document.querySelector('.modal-back')`, 3000);
-      check('탭 닫기 확인 창에 연 파일 안내', /터미널 닫기/.test(await title()) && /application-config.properties/.test(await body()), await body()); await shot('04-close');
+      check('탭 닫기 확인 창에 연 파일 안내', /탭 닫기/.test(await title()) && /application-config.properties/.test(await body()), await body()); await shot('04-close');
       await clear(); await btn('닫기'); await until(`!App.tabs.length`, 3000); check('확인 창에서 알렸으면 또 알리지 않음', !/편집하려고/.test(await toasts()), await toasts());
       fs.writeFileSync(l, 'v7 닫은 뒤\n'); check('탭을 닫은 뒤 저장하면 알림', await until(`/아직 서버에 올리지 못했습니다/.test(document.querySelector('#toasts').textContent)`, 3000)); await clear();
       await js(`App.goServer(Profiles.byId('a')); true`); check('서버를 다시 열면 이어서 올라감', await until(both) && await wait(() => read() === 'v7 닫은 뒤\n')); await sleep(300); await clear();

@@ -200,6 +200,7 @@ class TransferManager {
       this.send('xfer:ask', {
         askId, jobId: job.id, direction: job.direction, dst,
         src: { size: src.size, mtime: src.mtime }, existing: { size: existing.size, mtime: existing.mtime },
+        many: job.isDir, // 폴더: 이 작업에 다른 파일도 있음
         canResume: !job.local && (existing.size || 0) > 0 && existing.size < src.size,
       });
     });

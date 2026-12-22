@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 
 const { ProfileStore } = require('./profiles');
-const { KnownHosts, TerminalSession, execOnce, connectSSH } = require('./ssh');
+const { KnownHosts, TerminalSession, execOnce, connectSSH, probe } = require('./ssh');
 const { AppImport } = require('./external');
 const pwc = require('./pwchange');
 const { TailSession } = require('./tail');
@@ -180,6 +180,8 @@ function registerIpc() {
   handle('profiles:addPw', (id, entry) => store.addPw(id, entry));
   handle('profiles:revealPw', (id, entryId) => store.revealPw(id, entryId));
   handle('profiles:reorder', (ids) => store.reorder(ids));
+  /** 서버에 닿는지만 확인 (비밀번호를 묻기 전). 닿지 않으면 오류 */
+  handle('conn:probe', (host, port) => probe(host, port));
   /** 연결 테스트: 저장하지 않은 입력값으로 접속 → 홈 폴더 목록까지 확인 */
   handle('conn:test', async (d) => {
     let base = {};

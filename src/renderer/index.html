@@ -40,8 +40,9 @@
           <h1>원격 종합 관리</h1>
           <p>SSH·SFTP·FTP 서버에 접속해 명령을 실행하고 파일을 주고받습니다.</p>
           <p id="welcomeHave" class="welcome-have"></p>
+          <div id="welcomeServers"></div>
           <ol class="steps">
-            <li id="welcomeStepAdd"><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 호스트·사용자·비밀번호를 넣습니다. PuTTY·WinSCP·FileZilla 를 쓰고 있었다면 서버 목록을 그대로 가져올 수 있습니다. (한 번만 쓸 거면 왼쪽 위 칸에 <code>사용자@주소</code> 입력 후 Enter)</li>
+            <li id="welcomeStepAdd"><b>서버 추가</b> — 왼쪽 위 <b>＋</b> 를 눌러 서버 주소·사용자·비밀번호를 넣습니다. PuTTY·WinSCP·FileZilla 를 쓰고 있었다면 서버 목록을 그대로 가져올 수 있습니다. (한 번만 쓸 거면 왼쪽 위 칸에 <code>사용자@주소</code> 입력 후 Enter)</li>
             <li><b>연결</b> — 왼쪽 목록에서 서버를 고르고 <b>연결</b>을 누르거나 <b>더블클릭</b>합니다. 위에는 파일, 아래에는 터미널이 열립니다. 하나만 보려면 탭 바로 아래 <b>🗂 파일</b> · <b>⌨ 터미널</b> 버튼으로 켜고 끕니다.</li>
             <li><b>파일 옮기기</b> — 파일 화면에서 왼쪽(내 PC)과 오른쪽(서버) 사이로 <b>끌어다 놓으면</b> 업로드·다운로드됩니다. 서버 파일을 더블클릭하면 열어서 고치고, 저장하면 자동으로 올라갑니다.</li>
           </ol>
@@ -62,7 +63,7 @@
             <select id="xferPolicy">
               <option value="ask">물어보기</option>
               <option value="overwrite">덮어쓰기</option>
-              <option value="newer">새롭거나 다른 경우만</option>
+              <option value="newer">바뀐 파일만 덮어쓰기</option>
               <option value="skip">건너뛰기</option>
               <option value="rename">새 이름으로</option>
               <option value="resume">이어받기 (받다 만 파일은 이어서, 같으면 건너뜀)</option>

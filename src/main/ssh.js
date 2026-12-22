@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
 const { Client } = require('ssh2');
 const enc = require('./encoding');
 const pwc = require('./pwchange');
@@ -178,13 +179,25 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
   });
 }
 
+/** 서버 주소·포트에 닿는지만 본다 (로그인하지 않음). 닿지 않으면 접속할 때와 같은 문구의 오류 */
+function probe(host, port, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    const s = net.connect({ host, port: +port });
+    const fail = (e) => { s.destroy(); reject(humanizeSshError(e)); };
+    s.setTimeout(timeoutMs, () => fail(new Error(`ETIMEDOUT ${host}:${port}`)));
+    // 주소가 여러 개(IPv4·IPv6)인 이름은 메시지가 비고 code 만 온다
+    s.once('error', (e) => fail(e.message ? e : new Error(`${e.code || '연결 실패'} ${host}:${port}`)));
+    s.once('connect', () => { s.destroy(); resolve(true); });
+  });
+}
+
 function humanizeSshError(err) {
   const m = String(err && err.message || err);
   if (err && err.level === 'client-authentication') return new Error('인증 실패: 서버가 로그인을 거부했습니다.');
   if (/Too many authentication|MaxAuthTries/i.test(m)) return new Error('인증 실패: 시도 횟수 초과로 서버가 연결을 끊었습니다.');
-  if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (호스트/포트 확인): ' + m);
+  if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (주소/포트 확인): ' + m);
   if (/ETIMEDOUT|Timed out/i.test(m)) return new Error('연결 시간 초과: ' + m);
-  if (/ENOTFOUND|EAI_AGAIN/.test(m)) return new Error('호스트를 찾을 수 없습니다: ' + m);
+  if (/ENOTFOUND|EAI_AGAIN/.test(m)) return new Error('서버 주소를 찾을 수 없습니다: ' + m);
   if (/host key|Host denied/i.test(m)) return new Error('서버의 호스트 키를 확인하지 못해 접속하지 않았습니다.');
   return err instanceof Error ? err : new Error(m);
 }
@@ -385,4 +398,4 @@ async function execOnce(profile, ctx, command, timeoutMs = 120000) {
   }
 }
 
-module.exports = { KnownHosts, connectSSH, TerminalSession, execOnce };
+module.exports = { KnownHosts, probe, connectSSH, TerminalSession, execOnce };

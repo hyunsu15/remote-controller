@@ -853,7 +853,7 @@ function humanizeFtpError(e) {
   const m = String(e && e.message || e);
   if (/530/.test(m)) return new Error('로그인 실패: 서버가 로그인을 거부했습니다. (' + m + ')');
   if (/550/.test(m)) return new Error('요청 거부(파일 없음/권한 없음/이미 존재): ' + m);
-  if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (호스트/포트 확인): ' + m);
+  if (/ECONNREFUSED/.test(m)) return new Error('연결 거부됨 (주소/포트 확인): ' + m);
   if (/ETIMEDOUT|Timeout/i.test(m)) return new Error('시간 초과: ' + m);
   if (/certificate|self.signed|CERT_/i.test(m)) return new Error('TLS 인증서 검증 실패. 서버 편집 → 고급 설정의 "서버 인증서 검증 안 함" 옵션을 확인하세요. (' + m + ')');
   return e instanceof Error ? e : new Error(m);

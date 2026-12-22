@@ -53,7 +53,9 @@ function fmtDuration(sec) {
 
 /* ---------------- 토스트 ---------------- */
 function toast(text, type = 'info', ms = 3500) {
-  const t = el('div.toast.' + type, text);
+  const t = el('div.toast.' + type, text), xfer = $('#xferPanel');
+  // 전송 목록이 펼쳐져 있으면 그 위에: 오류 줄의 ⟳ 버튼을 가리지 않게
+  document.body.style.setProperty('--toast-bottom', xfer.classList.contains('collapsed') ? '' : xfer.offsetHeight + 10 + 'px');
   $('#toasts').append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);
@@ -307,7 +309,7 @@ function reconnectBtn(onClick, compact, quiet) {
     const closed = st === 'closed';
     b.classList.toggle('attention', closed);
     b.classList.toggle('hidden', !!quiet && !closed);
-    b.textContent = closed ? '⟳ 다시 연결' : (compact ? '⟳' : '⟳ 재연결');
+    b.textContent = compact && !closed ? '⟳' : '⟳ 다시 연결';
     b.title = `${closed ? '다시 연결' : '연결을 끊고 다시 연결'} (${Keys.label('app.reconnect')})`;
   };
   b.setState('connecting');
@@ -328,7 +330,7 @@ class AutoReconnect {
     this.timer = null;
     this.tick = null;
     this.pending = false;
-    this.cancelBtn = el('button.btn.small.hidden', { type: 'button', title: '이번 자동 재연결을 멈춥니다', onclick: () => this.stop(true) }, '자동 연결 취소');
+    this.cancelBtn = el('button.btn.small.hidden', { type: 'button', title: '이번 자동 연결을 멈춥니다', onclick: () => this.stop(true) }, '자동 연결 취소');
   }
   get visible() { return !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
   clear() { clearTimeout(this.timer); clearInterval(this.tick); this.timer = this.tick = null; }

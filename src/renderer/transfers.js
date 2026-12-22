@@ -5,6 +5,7 @@ const Transfers = {
   jobs: new Map(),
   rows: new Map(),
   speed: new Map(), // id → {t, bytes, bps}
+  batches: new Map(), // 한 번에 보낸 묶음: 탭·방향·받는 폴더 → Map(id → job). 다 끝나면 토스트 하나로 알린다
 
   init() {
     const pol = localStorage.getItem('xferPolicy') || 'ask';
@@ -137,8 +138,33 @@ const Transfers = {
           ? el('button.icon-btn.tiny', { title: '다시 시도 — 받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다', onclick: () => this.retry(j) }, '⟳')
           : el('span.xbtn-ph'));
     if (j.status !== 'running') this.speed.delete(j.id);
-    if (j.status === 'error') toastOnce(j.id, `${local ? (j.direction === 'move' ? '이동' : '복사') : '전송'} 실패: ${j.name} — ${j.error}`);
+    if (!local) this.tellDone(j);
+    else if (j.status === 'error') toastOnce(j.id, `${j.direction === 'move' ? '이동' : '복사'} 실패: ${j.name} — ${j.error}`);
     this.summary();
+  },
+
+  /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 알리지 않는다 */
+  tellDone(j) {
+    const key = [j.tabUid, j.direction, j.destDir].join('|');
+    const live = ['queued', 'running'].includes(j.status);
+    let b = this.batches.get(key);
+    if (!b) { if (!live) return; this.batches.set(key, b = new Map()); }
+    b.set(j.id, j);
+    const all = [...b.values()];
+    if (all.some((x) => ['queued', 'running'].includes(x.status))) return;
+    this.batches.delete(key);
+    const by = (s) => all.filter((x) => x.status === s);
+    const done = by('done'), err = by('error'), skip = by('skipped');
+    const what = { up: '업로드', down: '다운로드' }[j.direction] || '전송';
+    const one = all.length === 1;
+    if (err.length) {
+      return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000);
+    }
+    if (done.length) {
+      const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${done[0].name} ${what}`;
+      return toast(`✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}\n→ ${j.destDir}`, 'ok', 2500);
+    }
+    if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
   },
 
   async retry(j) {
@@ -148,7 +174,7 @@ const Transfers = {
     }
     const tab = FilesTabs.get(j.tabUid);
     if (!tab) return toast('이 전송을 시작한 파일 탭이 닫혀 있어 다시 시도할 수 없습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).', 'error', 6000);
-    if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 재연결 후 다시 시도하세요.', 'error');
+    if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 다시 연결한 뒤 다시 시도하세요.', 'error');
     try {
       await api.call('xfer:retry', j.id, tab.fsId);
       this.rows.get(j.id)?.remove(); this.rows.delete(j.id); this.jobs.delete(j.id);
@@ -167,7 +193,10 @@ const Transfers = {
     if (this.collapsed && a.length) return box.replaceChildren(...this.oneLine(a));
     const last = this.collapsed && all.filter((j) => j.endedAt).sort((x, y) => y.endedAt - x.endedAt)[0];
     const mark = last && { done: '✔', error: '✘', cancelled: '취소됨:', skipped: '건너뜀:' }[last.status];
-    box.textContent = all.length ? (mark ? `${mark} ${last.name}  ·  ` : '') + `진행 ${run} · 대기 ${q} · 완료 ${all.filter((j) => j.status === 'done').length}${err ? ` · 오류 ${err}` : ''}` : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
+    const done = all.filter((j) => j.status === 'done').length;
+    // 0 인 것은 빼고, 방금 끝난 하나뿐이면 그 이름만
+    const count = mark && all.length === 1 ? '' : [run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`, err && `오류 ${err}개`].filter(Boolean).join(' · ');
+    box.textContent = all.length ? [mark && `${mark} ${last.name}`, count].filter(Boolean).join('  ·  ') : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
   },
 
   /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
@@ -197,11 +226,13 @@ const Transfers = {
         el('div.cmp', line('보낼 파일', q.src), line('기존 파일', q.existing)),
         newer ? el('div.muted', newer) : null,
         q.canResume ? el('div.hint', `기존 파일이 더 작습니다 — 중간에 끊긴 파일이면 "이어받기"로 ${fmtSize(q.existing.size)} 이후만 받을 수 있습니다.`) : null,
-        el('label.check', applyAll, ' 이 작업의 나머지 파일에도 같은 선택 적용')),
+        // 파일 하나짜리 작업에는 "나머지"가 없다
+        q.many ? [el('label.check', applyAll, ' 이 작업의 나머지 파일에도 같은 선택 적용'),
+          el('div.hint', '바뀐 파일만 덮어쓰기: 크기가 다르거나 보낼 파일이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 이 폴더의 남은 파일에도 묻지 않고 적용합니다.')] : null),
       buttons: [
         { label: '작업 취소', value: { action: 'cancel' } },
         { label: '새 이름으로', value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
-        { label: '다르면 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
+        q.many && { label: '바뀐 파일만 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ 이어받기', value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
         { label: '덮어쓰기', value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
         // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기

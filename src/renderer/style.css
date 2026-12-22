@@ -242,11 +242,19 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .script-chip.error { background: transparent; border-color: var(--err); color: var(--err); }
 .script-chip.done { background: transparent; border-color: var(--ok); color: var(--ok); }
 
-.welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--fg2); text-align: center; }
+.welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; padding: 12px; color: var(--fg2); text-align: center; }
+.welcome > * { flex: none; }
 .welcome h1 { color: var(--fg); font-weight: 600; margin: 0 0 10px; }
 .welcome ul { text-align: left; line-height: 1.9; }
 .welcome-have { color: var(--fg); font-weight: 600; }
 .welcome-have:empty { display: none; }
+#welcomeServers { width: min(420px, 100%); margin-bottom: 10px; }
+#welcomeServers:empty { display: none; }
+.home-srv { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 16px; margin-bottom: 6px; text-align: left; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.home-srv .dot { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; height: auto; border-radius: 0; margin: 0; }
+.home-srv .pinfo { flex: 1; min-width: 0; }
+.home-srv .pname { color: var(--fg); }
+.home-srv .btn { margin: 0; flex: none; }
 .welcome .btn { margin-top: 6px; }
 .welcome .steps { text-align: left; line-height: 1.7; max-width: 640px; padding-left: 22px; }
 .welcome .steps li { margin-bottom: 10px; }
@@ -272,13 +280,11 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 /* 창이 작으면 터미널부터 줄여 파일 목록이 몇 줄은 보이게 (너무 작으면 터미널도 두세 줄 남김) */
 .has-dock > .dock-wrap.grow { min-height: min(21rem, calc(100% - 8rem)); }
 .has-dock > .files-body { min-height: min(18rem, calc(100% - 11rem)); }
-/* 첫 안내가 떠 있는 동안에는 그만큼 파일 쪽을 더 남긴다 */
-.has-dock > .dock-wrap.grow:has(.srv-tip) { min-height: min(30rem, calc(100% - 8rem)); }
 .has-dock > .term-box { min-height: 3.2rem; }
 @media (max-height: 700px) {
   .has-dock > .dock-wrap.grow { min-height: min(25rem, calc(100% - 10rem)); }
   .has-dock > .files-body { min-height: min(22rem, calc(100% - 13rem)); }
-  .srv-tip { display: none; }
+  .pc-tip.srv-tip { display: none; }
 }
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .files-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -376,6 +382,13 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .frow.parent { color: var(--fg2); }
 .pane-status { padding: 3px 8px; font-size: .88rem; color: var(--fg2); background: var(--bg2); border-top: 1px solid var(--line); flex: none; display: flex; gap: 8px; }
 .pane-overlay { position: absolute; left: 0; right: 0; top: 4.6rem; bottom: 1.7rem; background: var(--overlay); display: flex; align-items: center; justify-content: center; color: var(--fg); padding: 20px; text-align: center; white-space: pre-wrap; }
+/* 연결하지 못한 이유 + 다시 연결 / 서버 정보 고치기. 칸이 낮으면 스크롤 */
+.pane-overlay:has(.conn-fail) { display: block; overflow-y: auto; padding: 14px 16px; white-space: normal; }
+.conn-fail { max-width: 34rem; margin: 0 auto; }
+.conn-fail-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 6px; }
+.conn-fail-msg { color: var(--err); overflow-wrap: anywhere; user-select: text; }
+.conn-fail-hint { margin-top: 4px; white-space: pre-wrap; user-select: text; }
+.conn-fail-btns { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
 .drag-ghost { position: fixed; top: -100px; left: 0; background: var(--accent2); color: #fff; padding: 3px 10px; border-radius: 4px; font-size: .92rem; }
 
 /* ---------- 전송 패널 ---------- */
@@ -486,7 +499,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .ctx-item.has-sub.open { background: var(--accent2); color: #fff; }
 .ctx-item.has-sub.open .ctx-key { color: #fff; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 2px; }
-#toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 300; pointer-events: none; }
+#toasts { position: fixed; right: 16px; bottom: var(--toast-bottom, 16px); display: flex; flex-direction: column; gap: 6px; z-index: 300; pointer-events: none; }
+body:has(#modalRoot > *) #toasts { top: 16px; bottom: auto; } /* 창이 떠 있으면 그 창의 버튼(오른쪽 아래)을 가리지 않게 위로 */
 .toast { background: var(--toast); color: var(--fg); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 8px 14px; border-radius: 5px; box-shadow: 0 4px 16px var(--shadow); max-width: 460px; transition: opacity .35s, transform .35s; white-space: pre-wrap; word-break: break-all; }
 .toast.ok { border-left-color: var(--ok); }
 .toast.error { border-left-color: var(--err); }
@@ -726,6 +740,10 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .pc-fav-drop.drop-hover { border-color: var(--pc); color: var(--strong); background: var(--pc-soft); }
 .pc-tip { flex: none; background: var(--pc-soft); border-bottom: 1px solid var(--pc); padding: 8px 14px 10px; font-size: .9rem; }
 .pc-tip-title { font-weight: 700; margin-bottom: 4px; }
+/* 서버 화면의 첫 안내: 접속된 뒤 한 줄로 */
+.srv-tip { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
+.srv-tip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv-tip .btn { flex: none; }
 .pc-tip ol { margin: 0 0 8px; padding-left: 20px; }
 .pc-tip li { margin: 2px 0; }
 .pc-drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--pc); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }

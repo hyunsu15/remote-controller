@@ -302,6 +302,10 @@ class ScriptsTab {
     };
     drawRules();
 
+    // 이름·명령·대상 서버만 먼저 보이고 나머지는 접어 둔다. 쓰고 있는 것이 있으면 펼친 채로
+    const fold = (title, state, open, ...rows) => el('details.adv', { open: !!open }, el('summary', title, el('span.muted.small', '  ' + state)), ...rows);
+    const autoState = (sc.useDefault !== false ? '비밀번호 자동 입력 켜짐' : '비밀번호 자동 입력 꺼짐') + (rules.length ? ` · 규칙 ${rules.length}개` : '');
+    const autoUsed = rules.length > 0 || sc.useDefault === false;
     const parts = [row('이름', f.name)];
     if (sc.kind === 'local') {
       f.interp = el('select.input', { style: { width: 'auto' } }, el('option', { value: 'auto' }, '자동 (파일 확장자)'),
@@ -324,22 +328,24 @@ class ScriptsTab {
         row('실행 방식', el('div.inline', f.interp, el('span.muted', '출력 인코딩'), f.outEnc)),
         row('파일', el('div.inline', f.filePath, pick)),
         contentRow,
-        row('인수', f.args),
-        row('작업 폴더', f.cwd),
         row('대상 서버', f.target, '고르면 RM_HOST / RM_USER / RM_PASSWORD 등이 환경변수로 들어가고 {password} 자동 응답에 쓰입니다.'),
-        row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
-        row('', el('label.check', f.vaultEnv, ' 대상 서버의 비밀번호 목록 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공')),
-        row('', el('details.help', el('summary', '도움말'), el('pre', LOCAL_HELP))));
+        row('', el('details.help', el('summary', '도움말'), el('pre', LOCAL_HELP))),
+        fold('실행 옵션', '인수, 작업 폴더, 자동 응답 …', sc.args || sc.cwd || sc.vaultEnv || autoUsed,
+          row('인수', f.args),
+          row('작업 폴더', f.cwd),
+          row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
+          row('', el('label.check', f.vaultEnv, ' 대상 서버의 비밀번호 목록 전체를 환경변수(RM_PW_1, RM_PW_2 …)로 제공'))));
       syncFile();
     } else {
       parts.push(
         row('명령', f.content),
+        row('', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP))),
         row('대상 서버', tlist, '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
-        row('자동 응답', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable)),
-        row('', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP))));
+        fold('자동 응답', autoState, autoUsed,
+          row('', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable))));
     }
     const sched = Schedule.editor(sc, () => this.save(true));
-    parts.push(row('⏰ 예약 실행', sched.el));
+    parts.push(fold('⏰ 예약 실행 · 실행 기록', Schedule.describe(sc.schedule), sc.schedule && sc.schedule.enabled, row('', sched.el)));
     parts.push(el('div.inline', { style: { marginTop: '10px' } },
       el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행'),
       el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),

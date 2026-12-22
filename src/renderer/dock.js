@@ -305,11 +305,11 @@ class Dock {
     if (this.files) this.files.startAfterTerm(override);
   }
 
-  /** 터미널이 준비되기 전에 실패. noShell: 로그인은 됐지만 셸이 없는 계정 → 파일만 연결 */
-  onTermFail(override, noShell) {
+  /** 터미널이 준비되기 전에 실패. noShell: 로그인은 됐지만 셸이 없는 계정 → 파일만 연결. msg: 이유 (없으면 사용자가 취소) */
+  onTermFail(override, noShell, msg, wait) {
     const f = this.files;
     if (!f || !f.waitTerm) return;
-    if (noShell) { this.noShell = true; f.startAfterTerm(override); } else f.termFailed();
+    if (noShell) { this.noShell = true; f.startAfterTerm(override); } else f.termFailed(msg, wait);
   }
 
   /** 📂·🔗 버튼을 터미널 툴바에 둔다. 둘 다 보일 때만 보인다 */
