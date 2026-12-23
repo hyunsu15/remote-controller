@@ -64,6 +64,7 @@ app.on('browser-window-created', (_e, win) => {
     const folded = () => js(`document.querySelector('#xferPanel').classList.contains('collapsed')`);
     try {
       win.setSize(1280, 800); win.show(); win.focus();
+      await js(`window.removeEventListener('blur', hideMenu); true`); // 다른 창이 앞으로 나와도 메뉴 점검이 흔들리지 않게
       await until(`document.querySelectorAll('.profile').length === 3`);
       // 1. 색 띠 / 연결 점
       check('연결 전 점은 "연결 안 됨"', await dot('main') === '연결 안 됨', await dot('main'));
@@ -256,6 +257,18 @@ app.on('browser-window-created', (_e, win) => {
       check('하위 폴더까지 이어서 찾음', await until(`document.querySelector('.qo-item')?.textContent.includes('깊은파일.txt')`) && await js(`document.querySelector('.qo-input').value === '깊은'`)); await shot('07e-quick');
       check('개발자 말 없음', !/SSH find|수집/.test(await js(`${top}.innerText`)), await js(`${top}.innerText`)); await btn('닫기'); await until(`!${top}`);
       await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent === '찾기 지우기').click(); true`); check('찾기 지우기', await note() === '' && await js(`${F}.remote.filterInput.value === ''`));
+      // 내용으로 찾기: 쉬운 말, 파일 종류는 .txt 로 써도 됨
+      await js(`ContentSearch.open(${F}.remote); true`); await until(`document.querySelector('.sr')`); await sleep(100);
+      check('내용으로 찾기 창에 개발자 말 없음', !/grep|패턴|Aa|\.\*/.test(await js(`${top}.innerText`)), await js(`${top}.innerText`)); await shot('07f-content');
+      const grep = async (q, inc) => { await js(`(() => { const i = document.querySelectorAll('.sr-form input'); i[0].value = ${J(q)}; i[2].value = ${J(inc)}; ${top}.querySelector('.sr-form .btn.primary').click(); })()`); await sleep(100); await until(`!${top}.querySelector('.sr-form .btn.primary').disabled`); return js(`document.querySelector('.sr-list').innerText`); };
+      let sr = await grep('안녕하세요', '.txt'); check('파일 종류 .txt', /안내.txt/.test(sr), sr);
+      await js(`document.querySelector('.sr-row').click(); true`); check('결과를 누르면 그 줄을 강조해 미리보기', await until(`document.querySelector('.pv-hl')`, 4000) && /안내.txt : 1/.test(await js(`${top.replace("document.querySelector('.modal-back')", "[...document.querySelectorAll('.modal-back')].pop()")}.innerText`))); await js(`[...document.querySelectorAll('.modal-back')].pop().querySelector('.modal-btns button').click(); true`); await until(`document.querySelectorAll('.modal-back').length === 1`);
+      sr = await grep('없는말', '*.log'); check('못 찾으면 다음에 할 일', /"없는말"/.test(sr) && /파일 종류를/.test(sr), sr); await shot('07g-content-none'); await btn('닫기'); await until(`!${top}`);
+      // 탭 우클릭: 자주 쓰는 것부터, 쓸 수 없는 것은 없음
+      const tabMenu = () => js(`(() => { const t = App.active; App.tabMenu(t, { clientX: 300, clientY: 20 }); const m = document.querySelector('#ctxMenu'); return { items: [...m.querySelectorAll('.ctx-item > span:first-child')].map(x => x.textContent), off: m.querySelectorAll('.disabled').length, scroll: m.scrollHeight > m.clientHeight + 1 }; })()`);
+      let tm = await tabMenu(); check('탭 하나일 때 메뉴', tm.items[0] === '같은 연결 새 탭' && tm.items.indexOf('닫기') < 6 && !tm.off && !tm.items.some((x) => /다른 탭|오른쪽 탭|왼쪽 탭|모두 닫기/.test(x)), tm); await js(`hideMenu(); true`);
+      await js(`App.openBatch ? App.openBatch() : document.querySelector('#btnBatch').click(); document.querySelector('#btnScripts').click(); App.activate(App.tabs[1]); App.activate(App.tabs[0]); true`); await sleep(200);
+      tm = await tabMenu(); const at = (x) => tm.items.findIndex((y) => y.startsWith(x)); check('여러 탭: 스크롤 없이, 드문 닫기는 맨 아래', !tm.scroll && !tm.off && at('다른 탭 모두 닫기') === at('닫기') + 1 && at('오른쪽 탭') > at('서버 편집') && at('모두 닫기') === tm.items.length - 1, tm); await shot('07h-tabmenu'); await js(`hideMenu(); true`);
       await closeAll();
 
       // 가져오기

@@ -76,6 +76,13 @@ app.on('browser-window-created', (_e, win) => {
         check('기본은 리눅스식', await js(`Keys.termStyle()`) === 'linux');
         await press('V', ['control', 'shift']); let got = await sent(); check('Ctrl+Shift+V 는 한 번만 붙여넣음', got === 'abc', got);
         await press('Insert', ['shift']); got = await sent(); check('Shift+Insert 는 한 번만 붙여넣음', got === 'abc', got);
+        // 처음 Ctrl+V: 아무 일도 없어 보이지 않게 안내
+        const hint = () => js(`document.querySelector('.toast.paste-hint')?.innerText || ''`), hintBtn = (t) => js(`[...document.querySelectorAll('.paste-hint button')].find(b => b.textContent.includes(${JSON.stringify(t)})).click(); true`);
+        await press('V', ['control']); await press('V', ['control']); got = await sent();
+        check('처음 Ctrl+V 는 안내 하나 (셸에 이상한 글자를 넣지 않음)', got === '' && /Ctrl\+Shift\+V/.test(await hint()) && await js(`document.querySelectorAll('.paste-hint').length`) === 1, [got, await hint()]); await shot('01-paste-hint');
+        await hintBtn('윈도우식'); await sleep(250); got = await sent(); check('안내에서 윈도우식으로 바꾸고 붙여넣기', got === 'abc' && await js(`Keys.termStyle()`) === 'windows' && !await hint(), got);
+        await js(`Keys.setTermStyle('linux'); localStorage.removeItem('pasteHintDone'); true`);
+        await press('V', ['control']); await hintBtn('그대로'); check('그대로 쓰기', await sent() === '' && !await hint() && await js(`Keys.termStyle()`) === 'linux' && await js(`!!document.activeElement.closest('.xterm')`));
         await press('V', ['control']); got = await sent(); check('리눅스식: Ctrl+V 는 셸로', got === '\x16', got);
         await press('A', ['control']); got = await sent(); check('리눅스식: Ctrl+A 는 셸로', got === '\x01', got);
         await press('Backspace', ['control']); got = await sent(); check('리눅스식: Ctrl+Backspace 는 그대로', got === '\x08', got);

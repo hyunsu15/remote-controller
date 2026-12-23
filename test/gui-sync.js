@@ -161,6 +161,15 @@ app.on('browser-window-created', (_e, win) => {
       check('확인하면 지움', read(root, '서버만.log') === null && read(root, '같음.txt') === 'same', await js(`[...Transfers.jobs.values()].map(j => j.name + j.status + j.error)`));
       await sync(); check('다시 비교하면 같음', await js(`/두 폴더가 같습니다/.test(document.querySelector('.sync-sum').textContent) && document.querySelector('.modal-btns').lastChild.disabled`)); await btn('닫기'); await sleep(200);
       // 체크섬
+      // 수정 시각은 같고 크기만 다르면 고르게 하고, 덮어쓸 개수를 보여 줌
+      put(local, '애매.txt', '내 PC 내용'); put(root, '애매.txt', '서버'); { const at = new Date(Date.now() - 60000); for (const d of [local, root]) fs.utimesSync(path.join(d, '애매.txt'), at, at); }
+      await sync(); await js(`document.querySelector('.sync .seg [data-v=down]').click(); true`);
+      const sumT = () => js(`document.querySelector('.sync-sum').textContent`);
+      check('시각이 같고 크기만 다르면 건너뜀', (await rows())['애매.txt'] === 'skip' && /직접 고를 것 1개/.test(await sumT()) && !/덮어쓰기/.test(await sumT()), [await rows(), await sumT()]); await shot('10a-unsure');
+      await js(`(() => { const s = [...document.querySelectorAll('.sync-list .sync-row')].find(r => r.textContent.includes('애매.txt')).querySelector('select'); s.value = 'down'; s.dispatchEvent(new Event('change')); return true; })()`);
+      check('고르면 덮어쓰기 개수', /내 PC 파일 덮어쓰기 1개/.test(await sumT()) && !/직접 고를 것/.test(await sumT()), await sumT()); await shot('10b-over');
+      await btn('닫기'); await sleep(200); check('닫으면 그대로', read(local, '애매.txt') === '내 PC 내용'); for (const d of [local, root]) fs.rmSync(path.join(d, '애매.txt'));
+
       put(local, '설정.conf', 'port=8080'); put(root, '설정.conf', 'port=9090'); await sync();
       const note = () => js(`document.querySelector('.sync-note').textContent`);
       check('기본 비교의 한계를 안내', /모두 같으면 같은 파일로/.test(await note()) && /같습니다/.test(await js(`document.querySelector('.sync-sum').textContent`)), await note());

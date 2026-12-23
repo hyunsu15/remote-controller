@@ -130,12 +130,9 @@ const Preview = {
       content.append(box);
       infoEl.textContent = `${fmtSize(state.size == null ? b.length : state.size)}  ·  ${lines.length.toLocaleString()}줄${state.truncated ? ` (앞부분 ${fmtSize(b.length)})` : ''}  ·  ${enc === 'euc-kr' ? 'EUC-KR/CP949' : enc.toUpperCase()}${encSel === 'auto' ? ' (자동)' : ''}`;
       if (opts.line && opts.line <= lines.length) {
-        requestAnimationFrame(() => {
-          const lh = parseFloat(getComputedStyle(body).lineHeight) || 18;
-          const mark = el('div.pv-hl', { style: { top: (opts.line - 1) * lh + 'px', height: lh + 'px' } });
-          box.append(mark);
-          content.scrollTop = Math.max(0, (opts.line - 1) * lh - content.clientHeight / 3);
-        });
+        const lh = parseFloat(getComputedStyle(body).lineHeight) || 18;
+        box.append(el('div.pv-hl', { style: { top: (opts.line - 1) * lh + 'px', height: lh + 'px' } }));
+        content.scrollTop = Math.max(0, (opts.line - 1) * lh - content.clientHeight / 3);
       }
     };
 

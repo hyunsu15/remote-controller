@@ -65,6 +65,7 @@ function toast(text, type = 'info', ms = 3500) {
   $('#toasts').append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);
+  return t;
 }
 
 /* ---------------- 모달 ---------------- */

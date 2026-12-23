@@ -15,18 +15,14 @@ const ContentSearch = {
     const last = tab.lastSearch[key] || {};
     const saved = JSON.parse(localStorage.getItem('searchOpts') || '{}');
 
-    const q = el('input.input', { value: last.pattern || '', placeholder: '찾을 내용' });
-    const caseBtn = el('button.btn.small.toggle', { type: 'button', title: '대소문자 구분' }, 'Aa');
-    const reBtn = el('button.btn.small.toggle', { type: 'button', title: '정규식 (서버는 grep -E 문법)' }, '.*');
+    const q = el('input.input', { value: last.pattern || '', placeholder: '파일 안에 적힌 글자 (예: 오류)' });
     let ignoreCase = last.ignoreCase != null ? last.ignoreCase : saved.ignoreCase !== false;
     let regex = last.regex != null ? last.regex : !!saved.regex;
-    const syncT = () => { caseBtn.classList.toggle('on', !ignoreCase); reBtn.classList.toggle('on', regex); };
-    caseBtn.addEventListener('click', () => { ignoreCase = !ignoreCase; syncT(); });
-    reBtn.addEventListener('click', () => { regex = !regex; syncT(); });
-    syncT();
-    const inc = el('input.input', { value: last.include != null ? last.include : (saved.include || ''), placeholder: '파일 패턴 (예: *.java, *.xml) — 비우면 전체' });
+    const caseBox = el('input', { type: 'checkbox', checked: !ignoreCase, onchange: () => { ignoreCase = !caseBox.checked; } });
+    const reBox = el('input', { type: 'checkbox', checked: regex, onchange: () => { regex = reBox.checked; } });
+    const inc = el('input.input', { value: last.include != null ? last.include : (saved.include || ''), placeholder: '예: *.txt, *.log — 비우면 모든 파일' });
     const dirIn = el('input.input.mono', { value: dir || last.dir || pane.cwd });
-    const goBtn = el('button.btn.primary', { type: 'button' }, '🔎 검색');
+    const goBtn = el('button.btn.primary', { type: 'button' }, '🔎 찾기');
     const status = el('span.muted.small');
     const list = el('div.sr-list');
 
@@ -54,7 +50,8 @@ const ContentSearch = {
     };
     const draw = () => {
       list.innerHTML = '';
-      if (!results.length) { list.append(el('div.muted.sr-empty', last.ran ? '찾은 결과가 없습니다.' : '검색어를 입력하고 Enter')); return; }
+      if (!results.length) { list.append(el('div.muted.sr-empty', !last.ran ? '찾을 내용을 넣고 Enter 를 누르세요. 아래 하위 폴더에 있는 파일까지 모두 찾습니다.'
+        : `"${last.pattern}" 이(가) 들어 있는 파일이 없습니다.` + (last.include ? `\n파일 종류를 ${last.include} 로 좁혀 두었습니다. 비우고 다시 찾아 보세요.` : last.ignoreCase === false ? '\n"대소문자 구분"을 끄고 다시 찾아 보세요.' : ''))); return; }
       let curFile = null;
       results.forEach((r, i) => {
         if (r.path !== curFile) {
@@ -105,13 +102,13 @@ const ContentSearch = {
     const runSearch = async () => {
       const pattern = q.value;
       if (!pattern) { q.focus(); return; }
-      if (regex) { try { new RegExp(pattern); } catch (e) { if (!pane.isRemote) return toast('정규식 오류: ' + e.message, 'error'); } }
-      const opts = { pattern, ignoreCase, regex, include: inc.value.trim(), maxResults: 2000 };
+      if (regex) { try { new RegExp(pattern); } catch (e) { if (!pane.isRemote) return toast('정규식이 잘못되었습니다: ' + e.message, 'error'); } }
+      const opts = { pattern, ignoreCase, regex, include: inc.value.trim().replace(/(^|[,;\s])(\.\w+)(?=$|[,;\s])/g, '$1*$2'), maxResults: 2000 };
       localStorage.setItem('searchOpts', JSON.stringify({ ignoreCase, regex, include: opts.include }));
       goBtn.disabled = true;
-      status.textContent = '검색 중…';
+      status.textContent = '찾는 중…';
       list.innerHTML = '';
-      list.append(el('div.muted.sr-empty', pane.isRemote ? '서버에서 grep 실행 중… (폴더가 크면 오래 걸릴 수 있습니다)' : '파일을 읽는 중…'));
+      list.append(el('div.muted.sr-empty', pane.isRemote ? '서버에서 찾는 중… (폴더가 크면 오래 걸릴 수 있습니다)' : '파일을 읽는 중…'));
       const t0 = Date.now();
       try {
         const d = dirIn.value.trim() || pane.cwd;
@@ -125,7 +122,7 @@ const ContentSearch = {
       } catch (e) {
         results = [];
         status.textContent = '';
-        toast('검색 실패: ' + e.message, 'error', 6000);
+        toast('찾지 못했습니다: ' + e.message, 'error', 6000);
       }
       goBtn.disabled = false;
       draw();
@@ -133,16 +130,18 @@ const ContentSearch = {
     goBtn.addEventListener('click', runSearch);
     for (const i of [q, inc, dirIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); runSearch(); } });
 
-    if (last.ran) status.textContent = `이전 검색 결과 ${results.length.toLocaleString()}건`;
+    if (last.ran) status.textContent = `지난번에 찾은 결과 ${results.length.toLocaleString()}건`;
     draw();
     await modal({
-      title: `🔎 내용으로 찾기 — ${pane.isRemote ? (tab.profile.name || tab.profile.host) + ' (서버에서 grep)' : '내 PC'}`,
+      title: `🔎 내용으로 찾기 — ${pane.isRemote ? (tab.profile.name || tab.profile.host) : '내 PC'}, 하위 폴더까지`,
       width: Math.min(1000, window.innerWidth - 80),
       body: el('div.sr',
         el('div.sr-form',
-          el('div.inline', q, caseBtn, reBtn, goBtn),
-          el('div.inline', inc),
-          el('div.inline', el('span.muted.small', { style: { whiteSpace: 'nowrap' } }, '폴더'), dirIn)),
+          el('div.inline', el('span.form-label', '찾을 내용'), q, goBtn),
+          el('div.inline', el('span.form-label', '찾을 폴더'), dirIn),
+          el('div.inline', el('span.form-label', '파일 종류'), inc,
+            el('label.check', { title: '켜면 Error 와 error 를 다른 글자로 봅니다' }, caseBox, ' 대소문자 구분'),
+            el('label.check', { title: '글자 대신 규칙으로 찾습니다. 예: 오류|경고 (둘 중 하나). 보통은 끄고 쓰세요' + (pane.isRemote ? '\n서버의 grep -E 문법' : '') }, reBox, ' 정규식'))),
         el('div.inline', status),
         list),
       buttons: [{ label: '닫기', value: null }],

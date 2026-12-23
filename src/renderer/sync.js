@@ -3,7 +3,10 @@
 
 /** 화면과 무관한 계산 (test/sync-test.js 에서도 씀) */
 const SyncPlan = {
-  /** 방향(up|both|down)과 삭제 여부에 따른 기본 동작. 받는 쪽이 더 새것이면 덮어쓰지 않는다 */
+  /** 수정 시각은 같은데 크기만 다름: 어느 쪽이 맞는지 알 수 없어 사람이 고른다 (시각을 모르는 파일은 고른 방향대로) */
+  unsure(row) { return row.kind === 'diff' && !row.newer && !row.content && !!(row.l.mtime && row.r.mtime); },
+
+  /** 방향(up|both|down)과 삭제 여부에 따른 기본 동작. 받는 쪽이 더 새것이거나 알 수 없으면 덮어쓰지 않는다 */
   action(row, dir, del) {
     if (row.kind === 'skip') return 'skip';
     if (dir === 'both') {
@@ -11,7 +14,7 @@ const SyncPlan = {
       return row.kind === 'l' ? 'up' : 'down';
     }
     const from = dir === 'up' ? 'l' : 'r';
-    if (row.kind === 'diff') return row.newer && row.newer !== from ? 'skip' : dir;
+    if (row.kind === 'diff') return (row.newer && row.newer !== from) || this.unsure(row) ? 'skip' : dir;
     return row.kind === from ? dir : del ? 'del' : 'skip';
   },
 
@@ -101,19 +104,19 @@ const Sync = {
       ]);
     };
     const info = (s, newer) => (s ? el('span', { class: newer ? 'sync-new' : '' }, `${fmtSize(s.size)} · ${fmtDate(s.mtime)}`) : el('span.muted', '없음'));
-    const why = (r) => r.why || (r.kind !== 'diff' ? (r.isDir ? '빈 폴더' : '') : r.newer ? `${r.content ? '내용이 다름 · ' : ''}${r.newer === 'l' ? '내 PC' : '서버'} 쪽이 더 새것` : r.content ? '내용만 다름' : '크기만 다름 — 방향을 직접 고르세요');
+    const why = (r) => r.why || (r.kind !== 'diff' ? (r.isDir ? '빈 폴더' : '') : r.newer ? `${r.content ? '내용이 다름 · ' : ''}${r.newer === 'l' ? '내 PC' : '서버'} 쪽이 더 새것` : r.content ? '내용만 다름' : SyncPlan.unsure(r) || dir === 'both' ? '크기만 다름 — 직접 고르세요' : '크기가 다름 · 수정 시간은 모름');
 
     const draw = () => {
       list.innerHTML = '';
-      const n = { up: 0, down: 0, del: 0, skip: 0 }, bytes = { up: 0, down: 0 };
-      if (res) res.rows.forEach((r, i) => { n[acts[i]]++; if (acts[i] === 'up' && r.l) bytes.up += r.l.size; if (acts[i] === 'down' && r.r) bytes.down += r.r.size; });
+      const n = { up: 0, down: 0, del: 0, skip: 0, overUp: 0, overDown: 0, pick: 0 }, bytes = { up: 0, down: 0 };
+      if (res) res.rows.forEach((r, i) => { n[acts[i]]++; if (r.kind === 'diff' && acts[i] === 'up') n.overUp++; if (r.kind === 'diff' && acts[i] === 'down') n.overDown++; if (acts[i] === 'skip' && (SyncPlan.unsure(r) || (dir === 'both' && r.kind === 'diff'))) n.pick++; if (acts[i] === 'up' && r.l) bytes.up += r.l.size; if (acts[i] === 'down' && r.r) bytes.down += r.r.size; });
       const total = n.up + n.down + n.del;
       const go = seg.closest('.modal') && seg.closest('.modal').querySelector('.modal-btns').lastChild;
       if (go) { go.disabled = !ready || !total; go.textContent = total ? `동기화 시작 (${total}개)` : '동기화 시작'; }
       bulk.disabled = !ready || !res.rows.length;
       if (!ready) return;
       sum.textContent = !res.rows.length ? `✔ 두 폴더가 같습니다 (같은 파일 ${res.same}개)`
-        : [n.up && `⬆ 업로드 ${n.up}개 (${fmtSize(bytes.up)})`, n.down && `⬇ 다운로드 ${n.down}개 (${fmtSize(bytes.down)})`, n.del && `🗑 삭제 ${n.del}개`, n.skip && `건너뜀 ${n.skip}개`, `같은 파일 ${res.same}개`].filter(Boolean).join('   ·   ');
+        : [n.up && `⬆ 업로드 ${n.up}개 (${fmtSize(bytes.up)}${n.overUp ? `, 서버 파일 덮어쓰기 ${n.overUp}개` : ''})`, n.down && `⬇ 다운로드 ${n.down}개 (${fmtSize(bytes.down)}${n.overDown ? `, 내 PC 파일 덮어쓰기 ${n.overDown}개` : ''})`, n.del && `🗑 삭제 ${n.del}개`, n.skip && `건너뜀 ${n.skip}개${n.pick ? ` (직접 고를 것 ${n.pick}개)` : ''}`, `같은 파일 ${res.same}개`].filter(Boolean).join('   ·   ');
       const vis = visible();
       for (const i of vis.slice(0, this.SHOW)) {
         const r = res.rows[i];

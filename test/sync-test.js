@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 폴더 비교/동기화 점검 (앱 없이).  node test/sync-test.js
- * SFTP 시험 서버(2261)는 스스로 띄운다. FTP 는 test/ftp-server.py 가 떠 있으면(2122) 함께 점검.
+ * SFTP 시험 서버(2267)는 스스로 띄운다. FTP 는 test/ftp-server.py 가 떠 있으면(2122) 함께 점검.
  */
 require('../src/main/ssh2-patch');
 const fs = require('fs');
@@ -129,9 +129,9 @@ async function suite(name, f, rroot, isFtp) {
 
 (async () => {
   const watch = { ok: 0, bad: 0, clients: new Set(), size: null };
-  startServer(2261, 'utf8', R, { watch });
-  startServer(2262, 'utf8', R, { noHash: true });
-  const f = createRemoteFS({ protocol: 'ssh', host: '127.0.0.1', port: 2261, username: 'test', password: '테스트pw', encoding: 'utf8' }, ctx);
+  startServer(2267, 'utf8', R, { watch });
+  startServer(2268, 'utf8', R, { noHash: true });
+  const f = createRemoteFS({ protocol: 'ssh', host: '127.0.0.1', port: 2267, username: 'test', password: '테스트pw', encoding: 'utf8' }, ctx);
   await f.open();
   await suite('SFTP', f, '/', false);
 
@@ -159,7 +159,11 @@ async function suite(name, f, rroot, isFtp) {
     assert.strictEqual(view(await compare(f, L, '/', { by: 'time' }))['s.txt'], 'diffl');
     const v = await compare(f, L, '/', { by: 'size' });
     assert.strictEqual(view(v)['s.txt'], undefined);
-    assert.deepStrictEqual([view(v)['q.txt'], view(v, acts(v, 'both'))['q.txt'], view(v, acts(v, 'up'))['q.txt']], ['diff', 'skip', 'up']);
+    assert.deepStrictEqual([view(v)['q.txt'], view(v, acts(v, 'both'))['q.txt'], view(v, acts(v, 'up'))['q.txt']], ['diff', 'skip', 'skip']);
+  });
+  await t('시간이 같고 크기만 다르면 어느 방향이든 건너뜀, 시간을 모르면 고른 방향대로', async () => {
+    const row = (l, r, x = {}) => ({ kind: 'diff', newer: null, l: { size: 1, mtime: l }, r: { size: 2, mtime: r }, ...x });
+    for (const dir of ['up', 'down']) assert.deepStrictEqual([SyncPlan.action(row(5, 5), dir), SyncPlan.action(row(5, 0), dir), SyncPlan.action(row(5, 5, { content: true }), dir)], ['skip', dir, dir]);
   });
   await t('체크섬: 시간만 다르면 같음, 시간·크기가 같아도 내용이 다르면 다름', async () => {
     seed();
@@ -202,7 +206,7 @@ async function suite(name, f, rroot, isFtp) {
   });
   await t('체크섬을 못 쓰는 서버는 이유를 알려 주고, 크기 + 시간은 그대로 됨', async () => {
     seed();
-    const g = createRemoteFS({ protocol: 'ssh', host: '127.0.0.1', port: 2262, username: 'test', password: '테스트pw', encoding: 'utf8' }, ctx);
+    const g = createRemoteFS({ protocol: 'ssh', host: '127.0.0.1', port: 2268, username: 'test', password: '테스트pw', encoding: 'utf8' }, ctx);
     await g.open();
     try {
       await assert.rejects(compare(g, L, '/', { by: 'hash' }), /체크섬을 구할 수 없습니다/);

@@ -322,37 +322,40 @@ const App = {
     const idx = this.tabs.indexOf(tab);
     const sameCount = tab.profile ? this.tabs.filter((t) => t.profile && t.profile.id === tab.profile.id).length : 0;
     const deadCount = this.tabs.filter((t) => t.state === 'closed').length;
-    showMenu(e.clientX, e.clientY, [
+    const ssh = tab.profile && Profiles.isSSH(tab.profile);
+    const n = this.tabs.length;
+    // 자주 쓰는 것부터. 지금 쓸 수 없는 것은 흐리게 두지 않고 뺀다
+    showMenu(e.clientX, e.clientY, tidyMenu([
       tab.profile && { label: '같은 연결 새 탭', action: () => this.openServer(tab.profile, !tab.dock ? 'files' : tab.dock.both ? 'both' : tab.dock.visible('term') ? 'term' : 'files') },
-      tab.dock && { label: tab.dock.visible('files') ? '🗂 파일 숨기기' : '🗂 파일 보이기', disabled: tab.dock.visible('files') && !tab.dock.both, action: () => tab.dock.setVisible('files', !tab.dock.visible('files')) },
-      tab.dock && { label: tab.dock.visible('term') ? '⌨ 터미널 숨기기' : '⌨ 터미널 보이기', disabled: tab.dock.visible('term') && !tab.dock.both, action: () => tab.dock.setVisible('term', !tab.dock.visible('term')) },
-      tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
-      tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
-      tab.profile && Profiles.isSSH(tab.profile) && tab.kind === 'files' && { label: '터미널 새 탭으로 열기', action: () => this.openTerminal(tab.profile) },
-      tab.profile && !tab.profile.temp && { label: '서버 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
-      tab.profile && tab.profile.temp && { label: '💾 서버 목록에 저장…', action: () => saveTempProfile(tab.profile) },
-      tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
-      '-',
-      tab.profile && { label: '⫿ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
-      this.tabs.length > 1 && !(this.split && this.isVisible(tab) && tab === this.split.right) && { label: '⫿ 오른쪽에 나란히 보기', action: () => this.splitWith(tab) },
-      this.split && { label: '좌우 바꾸기', action: () => this.swapSplit() },
-      this.split && { label: '분할 해제', action: () => this.unsplit() },
-      tab.kind === 'term' && { label: this.broadcast.has(tab) ? '📡 동시 입력에서 빼기' : '📡 동시 입력…', action: () => { const r = tab.btn.getBoundingClientRect(); this.broadcastMenu(tab, r.left, r.bottom); } },
-      tab.profile && { label: '주소 복사', action: () => { const p = tab.profile; api.call('clip:write', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`); toast('복사됨', 'info', 900); } },
-      '-',
-      { label: tab.pinned ? '📌 고정 해제' : '📌 탭 고정', action: () => this.togglePin(tab) },
+      tab.dock && !(tab.dock.visible('files') && !tab.dock.both) && { label: tab.dock.visible('files') ? '🗂 파일 숨기기' : '🗂 파일 보이기', action: () => tab.dock.setVisible('files', !tab.dock.visible('files')) },
+      tab.dock && !(tab.dock.visible('term') && !tab.dock.both) && { label: tab.dock.visible('term') ? '⌨ 터미널 숨기기' : '⌨ 터미널 보이기', action: () => tab.dock.setVisible('term', !tab.dock.visible('term')) },
       { label: '탭 이름 바꾸기…', action: () => this.renameTab(tab) },
+      { label: tab.pinned ? '📌 고정 해제' : '📌 탭 고정', action: () => this.togglePin(tab) },
       '-',
       { label: '닫기', key: Keys.label('app.closeTab'), action: () => this.closeTab(tab) },
-      { label: '다른 탭 모두 닫기', disabled: this.tabs.length < 2, action: () => this.closeTabs(this.tabs.filter((t) => t !== tab)) },
-      { label: '오른쪽 탭 모두 닫기', disabled: idx === this.tabs.length - 1, action: () => this.closeTabs(this.tabs.slice(idx + 1)) },
-      { label: '왼쪽 탭 모두 닫기', disabled: idx === 0, action: () => this.closeTabs(this.tabs.slice(0, idx)) },
-      tab.profile && { label: `같은 서버 탭 모두 닫기 (${sameCount})`, disabled: sameCount < 2, action: () => this.closeTabs(this.tabs.filter((t) => t.profile && t.profile.id === tab.profile.id)) },
-      { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, disabled: !deadCount, action: () => this.closeTabs(this.tabs.filter((t) => t.state === 'closed')) },
-      { label: '모두 닫기', action: () => this.closeTabs([...this.tabs]) },
+      n > 1 && { label: '다른 탭 모두 닫기', action: () => this.closeTabs(this.tabs.filter((t) => t !== tab)) },
+      deadCount && { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, action: () => this.closeTabs(this.tabs.filter((t) => t.state === 'closed')) },
+      this.closedStack.length && { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), action: () => this.reopenClosed() },
       '-',
-      { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), disabled: !this.closedStack.length, action: () => this.reopenClosed() },
-    ].filter(Boolean));
+      n > 1 && !(this.split && this.isVisible(tab) && tab === this.split.right) && { label: '⫿ 오른쪽에 나란히 보기', action: () => this.splitWith(tab) },
+      tab.profile && { label: '⫿ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
+      this.split && { label: '좌우 바꾸기', action: () => this.swapSplit() },
+      this.split && { label: '분할 해제', action: () => this.unsplit() },
+      tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
+      tab.kind === 'term' && { label: this.broadcast.has(tab) ? '📡 동시 입력에서 빼기' : '📡 동시 입력…', action: () => { const r = tab.btn.getBoundingClientRect(); this.broadcastMenu(tab, r.left, r.bottom); } },
+      '-',
+      tab.profile && tab.profile.temp && { label: '💾 서버 목록에 저장…', action: () => saveTempProfile(tab.profile) },
+      tab.profile && !tab.profile.temp && { label: '서버 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
+      tab.profile && { label: '주소 복사', action: () => { const p = tab.profile; api.call('clip:write', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`); toast('복사됨', 'info', 900); } },
+      tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
+      ssh && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
+      ssh && tab.kind === 'files' && { label: '터미널 새 탭으로 열기', action: () => this.openTerminal(tab.profile) },
+      '-',
+      n > 2 && idx < n - 1 && { label: '오른쪽 탭 모두 닫기', action: () => this.closeTabs(this.tabs.slice(idx + 1)) },
+      n > 2 && idx > 0 && { label: '왼쪽 탭 모두 닫기', action: () => this.closeTabs(this.tabs.slice(0, idx)) },
+      sameCount > 1 && sameCount < n && { label: `같은 서버 탭 모두 닫기 (${sameCount})`, action: () => this.closeTabs(this.tabs.filter((t) => t.profile && t.profile.id === tab.profile.id)) },
+      n > 1 && { label: '모두 닫기', action: () => this.closeTabs([...this.tabs]) },
+    ]));
   },
 
   /** 서버 연결. mode: both(터미널+파일 한 탭) | term | files — 안 주면 환경 설정 "서버를 열 때" */

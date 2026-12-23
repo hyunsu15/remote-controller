@@ -227,6 +227,7 @@ class TerminalTab {
     if (!ctrlC && Keys.match(e, 'term.copy')) { e.preventDefault(); this.copy(); return false; }
     // preventDefault: 브라우저의 기본 붙여넣기까지 되어 두 번 들어가지 않게
     if (Keys.match(e, 'term.paste')) { e.preventDefault(); this.paste(); return false; }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyV' && this.pasteHintDue()) { e.preventDefault(); this.pasteHint(); return false; }
     // 전체 화면 프로그램(vi, screen 등) 안에서는 Ctrl+A 같은 키를 그 프로그램에 넘긴다 (Ctrl+Shift 조합은 앱이 받음)
     if (this.term.buffer.active.type === 'normal' || (e.ctrlKey && e.shiftKey)) {
       const act = Object.keys(TERM_ACTIONS).find((id) => Keys.match(e, id));
@@ -240,6 +241,20 @@ class TerminalTab {
     if (['app.help', 'app.nextTab', 'app.prevTab', 'app.reopenTab', 'app.searchServer', 'app.togglePanel', 'app.reconnect', 'app.localFiles'].some((id) => Keys.match(e, id, true))) return false;
     if (['app.newServer', 'app.closeTab', 'app.split'].some((id) => Keys.match(e, id, true))) return false;
     return true;
+  }
+
+  /** 리눅스식에서 Ctrl+V 를 누르면 아무 일도 없어 보인다 → 한 번 답할 때까지 안내. PowerShell 은 스스로 붙여넣으므로 제외 */
+  pasteHintDue() {
+    return localStorage.getItem('pasteHintDone') !== '1' && Keys.termStyle() === 'linux' && this.state === 'open' && this.term.buffer.active.type === 'normal'
+      && !(this.isLocal && ['powershell', 'pwsh'].includes(this.shellId));
+  }
+
+  pasteHint() {
+    document.querySelector('.toast.paste-hint')?.remove();
+    const pick = (label, fn, cls = '') => el('button.btn.small' + cls, { type: 'button', onclick: () => { localStorage.setItem('pasteHintDone', '1'); t.remove(); this.term.focus(); fn(); } }, label);
+    const t = toast([`터미널에서 붙여넣기는 ${Keys.label('term.paste')} 입니다.\nCtrl+V 로 붙여넣으려면 단축키를 윈도우식으로 바꾸세요. ⚙ 설정에서 되돌릴 수 있습니다.`,
+      el('div.toast-btns', pick('윈도우식으로 바꾸고 붙여넣기', () => { Keys.setTermStyle('windows'); this.paste(); }, '.primary'), pick('그대로 쓰기', () => {}))], 'info', 15000);
+    t.classList.add('paste-hint');
   }
 
   async copy() {

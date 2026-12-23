@@ -513,6 +513,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 #toasts { position: fixed; right: 16px; bottom: var(--toast-bottom, 16px); display: flex; flex-direction: column; gap: 6px; z-index: 300; pointer-events: none; }
 body:has(#modalRoot > *) #toasts { top: 16px; bottom: auto; } /* 창이 떠 있으면 그 창의 버튼(오른쪽 아래)을 가리지 않게 위로 */
 .toast { background: var(--toast); color: var(--fg); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 8px 14px; border-radius: 5px; box-shadow: 0 4px 16px var(--shadow); max-width: 460px; transition: opacity .35s, transform .35s; white-space: pre-wrap; word-break: break-all; }
+.toast-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; pointer-events: auto; }
 .toast.ok { border-left-color: var(--ok); }
 .toast.error { border-left-color: var(--err); }
 .toast.out { opacity: 0; transform: translateX(20px); }
@@ -596,9 +597,11 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .sr { display: flex; flex-direction: column; gap: 6px; height: min(70vh, 860px); }
 .sr-form { display: flex; flex-direction: column; gap: 5px; }
 .sr-form .input { flex: 1; }
+.sr-form .check { margin-top: 0; white-space: nowrap; }
+.sr-form .form-label { width: 5rem; flex: none; text-align: right; color: var(--fg2); font-size: .88rem; }
 .btn.toggle { font-family: var(--mono); min-width: 2.2rem; }
 .sr-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); font-size: .9rem; }
-.sr-empty { padding: 14px; }
+.sr-empty { padding: 14px; white-space: pre-wrap; }
 .sr-file { position: sticky; top: 0; background: var(--bg2); padding: 3px 8px; display: flex; align-items: baseline; gap: 2px; cursor: default; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .sr-count { margin-left: auto; padding: 0 6px; border-radius: 8px; background: var(--bg4); font-size: .78rem; }
 .sr-row { display: flex; gap: 8px; padding: 1px 8px 1px 22px; cursor: pointer; white-space: nowrap; }

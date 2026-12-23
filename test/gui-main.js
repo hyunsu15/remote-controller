@@ -230,7 +230,7 @@ app.on('browser-window-created', (_e, win) => {
       // ---- 내용 검색 (서버 grep) + 결과 미리보기 ----
       await js(`ContentSearch.open(__f3.remote, '/'); true`);
       await wait(500);
-      await js(`(() => { const q = document.querySelector('.sr-form input'); q.value = '테스트'; [...document.querySelectorAll('.sr-form button')].find(b=>b.textContent.includes('검색')).click(); })(); true`);
+      await js(`(() => { const q = document.querySelector('.sr-form input'); q.value = '테스트'; [...document.querySelectorAll('.sr-form button')].find(b=>b.textContent.includes('찾기')).click(); })(); true`);
       await wait(2000);
       logs.push('search: ' + await js(`document.querySelector('.sr > .inline .muted.small')?.textContent`) + ' rows=' + await js(`document.querySelectorAll('.sr-row').length`) + ' first=' + await js(`document.querySelector('.sr-row')?.textContent`));
       await shot('15d-content-search');
