@@ -142,7 +142,7 @@ class TerminalTab {
       !E && { label: '⫿ 오른쪽에 나란히 열기', key: Keys.label('app.split'), action: () => App.splitNew(this) },
       !E && { label: '📡 여러 터미널에 동시 입력…', action: () => this.bcMenu(btn) },
       '-',
-      L && L.both && { label: `🔗 폴더 따라가기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
+      L && L.both && { label: `🔗 폴더 자동으로 맞추기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
       ...(L ? L.menuItems('term').filter((x) => x === '-' || !x.danger) : []),
       '-',
       ...this.zoomItems(),
@@ -484,11 +484,12 @@ class TerminalTab {
       this.term.focus();
       if (this.opts.onOpen) this.opts.onOpen(this);
     } catch (e) {
-      const [msg, ...hint] = e.message.split('\n');
+      const [first, ...hint] = e.message.split('\n');
+      const [msg, raw] = splitErr(first);
       this.setStatus('closed', '연결 실패');
       // 인증 실패는 다시 시도하지 않는다 (계속 틀리면 서버가 IP 를 막을 수 있음)
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
-      this.term.write(`\r\n\x1b[31m[연결 실패] ${msg}\x1b[0m\r\n${hint.length ? `\x1b[33m${hint.join('\r\n')}\x1b[0m\r\n` : ''}\x1b[90m${this.retryText(wait)}\x1b[0m\r\n`);
+      this.term.write(`\r\n\x1b[31m[연결 실패] ${msg}\x1b[0m\r\n${hint.length ? `\x1b[33m${hint.join('\r\n')}\x1b[0m\r\n` : ''}\x1b[90m${raw ? `자세히: ${raw}\r\n` : ''}${this.retryText(wait)}\x1b[0m\r\n`);
       if (this.link) this.link.onTermFail(used, /셸을 열 수 없/.test(msg), e.message, wait);
     }
   }

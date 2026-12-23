@@ -103,7 +103,7 @@ class LocalTerm extends TerminalTab {
       { label: '셸 바꾸기', sub: this.shellItems() },
       { label: '⟳ 새로 시작', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
       '-',
-      L.both && { label: `🔗 폴더 따라가기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
+      L.both && { label: `🔗 폴더 자동으로 맞추기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
       ...dock.filter((x) => !x.danger),
       '-',
       ...this.zoomItems(),
@@ -139,7 +139,7 @@ class LocalDock extends Dock {
   takeStartDir() { const d = this.pendingCd; this.pendingCd = null; return d; }
 
   get paneName() { return '고른 패널'; }
-  cdTitle() { const d = this.filesDir(); return `지금 고른 패널에 열린 폴더로 터미널을 옮깁니다${d ? '\n' + d : ''}`; }
+  cdTitle() { const d = this.filesDir(); return `지금 고른 패널에 열린 폴더로 터미널을 한 번 옮깁니다${d ? '\n' + d : ''}\n${FOLLOW_TIP}`; }
 
   syncView() {
     super.syncView();

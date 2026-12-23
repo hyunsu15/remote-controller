@@ -196,7 +196,7 @@ const Transfers = {
     const done = all.filter((j) => j.status === 'done').length;
     // 0 인 것은 빼고, 방금 끝난 하나뿐이면 그 이름만
     const count = mark && all.length === 1 ? '' : [run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`, err && `오류 ${err}개`].filter(Boolean).join(' · ');
-    box.textContent = all.length ? [mark && `${mark} ${last.name}`, count].filter(Boolean).join('  ·  ') : '끌어다 놓거나 ◀ ▶ 버튼으로 전송';
+    box.textContent = all.length ? [mark && `${mark} ${last.name}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
   },
 
   /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
@@ -213,27 +213,33 @@ const Transfers = {
   },
 
   async ask(q) {
+    // 어느 쪽 파일인지 이름으로 (보낼 파일/기존 파일은 올릴 때와 받을 때가 헷갈린다)
+    const [mine, theirs, verb, resume] = {
+      up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기'],
+      down: ['서버 파일', '내 PC 파일', '받습니다', '이어받기'],
+      relay: ['보내는 서버 파일', '받는 서버 파일', '보냅니다', '이어서 보내기'],
+    }[q.direction] || [q.direction === 'move' ? '옮길 파일' : '복사할 파일', '이미 있는 파일'];
     const applyAll = el('input', { type: 'checkbox' });
     const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
-    const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : dt > 0 ? '보낼 파일이 더 최신' : '기존 파일이 더 최신') : '';
+    const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
     const r = await modal({
       title: '같은 이름의 파일이 있습니다',
       width: q.canResume ? 660 : 560,
       sticky: true, // 바깥을 잘못 눌러 전송이 취소되지 않게. Esc 는 작업 취소
       body: el('div',
         el('div.mono.small.break', q.dst),
-        el('div.cmp', line('보낼 파일', q.src), line('기존 파일', q.existing)),
+        el('div.cmp', line(mine, q.src), line(theirs, q.existing)),
         newer ? el('div.muted', newer) : null,
-        q.canResume ? el('div.hint', `기존 파일이 더 작습니다 — 중간에 끊긴 파일이면 "이어받기"로 ${fmtSize(q.existing.size)} 이후만 받을 수 있습니다.`) : null,
-        // 파일 하나짜리 작업에는 "나머지"가 없다
-        q.many ? [el('label.check', applyAll, ' 이 작업의 나머지 파일에도 같은 선택 적용'),
-          el('div.hint', '바뀐 파일만 덮어쓰기: 크기가 다르거나 보낼 파일이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 이 폴더의 남은 파일에도 묻지 않고 적용합니다.')] : null),
+        q.canResume ? el('div.hint', `전송이 중간에 끊긴 파일로 보입니다. "${resume}"를 누르면 이미 있는 ${fmtSize(q.existing.size)} 뒤부터 ${verb}.`) : null,
+        // 파일 하나만 보낼 때는 "나머지"가 없다
+        q.many ? [el('label.check', applyAll, q.waiting ? ` 함께 고른 나머지(${q.waiting}개)에도 같은 선택 적용` : ' 이 폴더의 나머지 파일에도 같은 선택 적용'),
+          el('div.hint', `바뀐 파일만 덮어쓰기: 크기가 다르거나 ${mine}이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 남은 파일에도 묻지 않고 적용합니다.`)] : null),
       buttons: [
-        { label: '작업 취소', value: { action: 'cancel' } },
+        { label: '작업 취소', value: () => ({ action: 'cancel', applyAll: applyAll.checked }) },
         { label: '새 이름으로', value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
         q.many && { label: '바뀐 파일만 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
-        q.canResume && { label: '⏩ 이어받기', value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
+        q.canResume && { label: '⏩ ' + resume, value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
         { label: '덮어쓰기', value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
         // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기
         { label: '건너뛰기', primary: true, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },

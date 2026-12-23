@@ -3,7 +3,7 @@
  * 터미널 ↔ 파일 결합 패널 (한 탭 안에 위/아래로 붙는 패널).
  * 터미널 탭에 파일을 붙이든, 파일 탭에 터미널을 붙이든 같은 규칙으로 동작한다.
  *  - 툴바에는 자주 쓰는 것만 두고 나머지(새 탭 · 위아래 바꾸기 · 연결 끊기 …)는 [⋯ 더보기] 에 모은다
- *  - 📂 터미널을 이 폴더로 는 항상 "터미널" 툴바에. 🔗 따라가기 는 켰을 때만 보이고, 켜는 것은 터미널 ⋯ 메뉴에서
+ *  - 📂 터미널을 이 폴더로 는 항상 "터미널" 툴바에. 🔗 따라가기 는 (화면 이름: 폴더 자동으로 맞추기) 켰을 때만 보이고, 켜는 것은 터미널 ⋯ 메뉴에서
  *  - IDE 처럼 "터미널" 기준 규칙 하나: 터미널 위치(위/아래)와 터미널 높이를 두 경우가 같이 쓴다.
  *    터미널 탭에서 파일을 붙이든 파일 탭에서 터미널을 붙이든 터미널은 같은 자리·같은 높이에 온다.
  *    경계선을 끌면 언제나 터미널 높이가 바뀌고, 나머지는 파일이 채운다.
@@ -36,6 +36,7 @@ const DockPrefs = {
   set follow(v) { localStorage.setItem('dockFollow', v); },
 };
 
+const FOLLOW_TIP = '늘 같은 폴더로 맞추려면 ⋯ 터미널 더보기 → 폴더 자동으로 맞추기';
 const FOLLOW_LABEL = { off: '끔', f2t: '파일→터미널', t2f: '터미널→파일', both: '양쪽' };
 
 class Dock {
@@ -78,7 +79,7 @@ class Dock {
 
   cdTitle() {
     const d = this.filesDir();
-    return `서버 파일 패널에 열린 폴더로 터미널을 옮깁니다${d ? `\ncd ${d}` : ' (cd)'}`;
+    return `서버 파일 패널에 열린 폴더로 터미널을 한 번 옮깁니다${d ? `\ncd ${d}` : ' (cd)'}\n${FOLLOW_TIP}`;
   }
 
   get shown() { return !this.wrap.classList.contains('hidden'); }
@@ -429,7 +430,7 @@ class Dock {
       },
     });
     showMenu(r.left, r.bottom + 2, [
-      { label: '🔗 따라가기 — 한쪽에서 폴더를 옮기면 다른 쪽도', header: true },
+      { label: '🔗 폴더 자동으로 맞추기 — 한쪽에서 옮기면 다른 쪽도', header: true },
       opt('off', '끔'),
       opt('f2t', `파일 → 터미널   (${this.paneName}에서 폴더를 옮기면 터미널이 cd)`),
       opt('t2f', `터미널 → 파일   (터미널에서 cd 하면 ${this.paneName}이 따라옴)`),
@@ -439,7 +440,7 @@ class Dock {
 
   drawFollow() {
     const f = DockPrefs.follow;
-    this.followBtn.textContent = '🔗 따라가기: ' + FOLLOW_LABEL[f];
+    this.followBtn.textContent = '🔗 자동 맞춤: ' + FOLLOW_LABEL[f];
     this.followBtn.classList.toggle('on', f !== 'off');
     this.followBtn.classList.toggle('hidden', f === 'off');
     this.followBtn.title = '한쪽에서 폴더를 옮기면 다른 쪽도 따라갑니다 (눌러서 방향 선택).\n' +

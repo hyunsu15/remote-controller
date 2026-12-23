@@ -204,6 +204,17 @@ function relay(src, dst, opts, policy) {
     assert.strictEqual(j.resumed, 1);
     assert.ok(big.equals(fs.readFileSync(dst)));
   });
+  await t('이어 보내기: 이름만 같은 다른 파일이면 이어 붙이지 않음', async () => {
+    const dst = path.join(ROOT_K, 'it4dst', 'big.bin');
+    fs.writeFileSync(dst, 'other file');
+    const tm = await new Promise((resolve) => {
+      const m = new TransferManager((ch, p) => { if (ch === 'xfer:ask') { m.asked = p; setImmediate(() => m.answer(p.askId, { action: 'overwrite' })); } if (ch === 'xfer:finished') resolve(m); });
+      m.setPolicy('resume');
+      m.enqueue(sk, { sessId: 's', direction: 'relay', srcFs: su, srcSessId: 'u', items: [{ name: 'big.bin', path: '/it4/보낼폴더/big.bin', size: big.length }], destDir: '/it4dst' });
+    });
+    assert.strictEqual(tm.asked.canResume, false);
+    assert.ok(big.equals(fs.readFileSync(dst)));
+  });
   await t('같은 이름이 있으면 건너뛰기 정책', async () => {
     const j = await relay(su, sk, { items: [{ name: 'big.bin', path: '/it4/보낼폴더/big.bin', size: big.length }], destDir: '/it4dst' }, 'skip');
     assert.strictEqual(j.status, 'skipped');

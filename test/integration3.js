@@ -142,6 +142,50 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
       assert.ok(fs.readFileSync(fp).equals(bigBuf));
     });
   }
+  // 이름만 같은 더 작은 파일에 이어 붙이면 두 파일이 섞인다 → 이어받지 않고 물어본다
+  const other = Buffer.from(bigBuf.subarray(0, 1500000)); other[1200000] ^= 0xff; // 끊긴 곳 가까이만 다름
+  const asking = (fsys, opts, policy, answer) => new Promise((resolve) => {
+    const asks = [];
+    let left = opts.items.length;
+    const tm = new TransferManager((ch, p) => {
+      if (ch === 'xfer:ask') { asks.push(p); setImmediate(() => tm.answer(p.askId, answer(p))); }
+      if (ch === 'xfer:update' && ['done', 'error', 'skipped', 'cancelled'].includes(p.status) && --left === 0) resolve({ asks, jobs: tm.list() });
+    });
+    tm.setPolicy(policy);
+    tm.enqueue(fsys, { sessId: 's', ...opts });
+  });
+  for (const [label, fsys, root] of [['SFTP', su, ROOT_U], ['FTP', fk, FTP_K]]) {
+    await t(`${label}: 이름만 같은 다른 파일에는 이어받기를 하지 않고 물어봄 (올리기·받기)`, async () => {
+      const src = path.join(TMP, 'diff-' + label + '.bin'), name = path.basename(src), there = path.join(root, 'it3', 'sub', name);
+      fs.writeFileSync(src, bigBuf);
+      for (const small of [Buffer.from('old-a\nold-b\n'), other]) {
+        fs.writeFileSync(there, small);
+        const up = await asking(fsys, { direction: 'up', items: [{ path: src, name, size: BIG }], destDir: '/it3/sub' }, 'resume', () => ({ action: 'skip' }));
+        assert.deepStrictEqual(up.asks.map((q) => q.canResume), [false], JSON.stringify(up.jobs));
+        assert.ok(fs.readFileSync(there).equals(small), '서버 파일이 그대로여야 함');
+        const dl = path.join(TMP, 'diff-dl-' + label); fs.mkdirSync(dl, { recursive: true });
+        fs.writeFileSync(path.join(dl, 'big.bin'), small);
+        const down = await asking(fsys, { direction: 'down', items: [{ path: '/it3/big.bin', name: 'big.bin', size: BIG }], destDir: dl }, 'ask', () => ({ action: 'overwrite' }));
+        assert.deepStrictEqual(down.asks.map((q) => q.canResume), [false], JSON.stringify(down.jobs));
+        assert.ok(fs.readFileSync(path.join(dl, 'big.bin')).equals(bigBuf));
+      }
+    });
+  }
+  await t('여러 개를 골라 보낼 때: 나머지에도 적용하면 한 번만 물어보고, 작업 취소도 나머지까지', async () => {
+    const dl = path.join(TMP, 'many'); fs.mkdirSync(dl, { recursive: true });
+    const items = ['a.java', 'big.bin', 'sub/b.xml'].map((n) => ({ path: '/it3/' + n, name: path.basename(n), size: fs.statSync(path.join(ROOT_U, 'it3', n)).size }));
+    const put = () => items.forEach((x) => fs.writeFileSync(path.join(dl, x.name), 'OLD'));
+    const go = (answer) => { put(); return asking(su, { direction: 'down', items, destDir: dl }, 'ask', answer); };
+    let r = await go(() => ({ action: 'overwrite', applyAll: true }));
+    assert.deepStrictEqual(r.asks.map((q) => [q.many, q.waiting]), [[true, 2]]);
+    assert.ok(items.every((x) => fs.statSync(path.join(dl, x.name)).size === x.size));
+    r = await go(() => ({ action: 'skip' }));
+    assert.deepStrictEqual(r.asks.map((q) => q.waiting), [2, 1, 0]); // 적용을 안 켜면 하나씩
+    r = await go(() => ({ action: 'cancel', applyAll: true }));
+    assert.strictEqual(r.asks.length, 1);
+    assert.deepStrictEqual(r.jobs.map((j) => j.status), ['cancelled', 'cancelled', 'cancelled']);
+    assert.ok(items.every((x) => fs.readFileSync(path.join(dl, x.name), 'utf8') === 'OLD'));
+  });
   await t('실패한 작업 다시 하기: 폴더 안에서 다 받은 파일은 건너뛰고 받다 만 파일은 이어받기', async () => {
     const dst = path.join(TMP, 'retry');
     fs.mkdirSync(path.join(dst, 'it3', 'sub'), { recursive: true });

@@ -478,6 +478,20 @@ class SftpFS extends BaseFS {
     return { buf: Buffer.concat(chunks).subarray(0, want), size: st.size };
   }
 
+  /** start 부터 len 바이트만 읽기 (이어받기 전에 앞부분이 같은 파일인지 볼 때) */
+  async readRange(p, start, len) {
+    const s = await this._xchan();
+    const chunks = [];
+    await this.cancellable(new Promise((resolve, reject) => {
+      const rs = s.createReadStream(this.toRaw(p), { start, end: start + len - 1 });
+      rs.on('data', (d) => chunks.push(d));
+      rs.on('error', (e) => reject(sftpErr(e)));
+      rs.on('close', resolve);
+      rs.on('end', resolve);
+    }));
+    return Buffer.concat(chunks).subarray(0, len);
+  }
+
   /** offset > 0 이면 이어받기 (로컬 파일의 offset 위치부터 이어 씀) */
   async download(remote, local, onProgress, mtime, offset = 0) {
     const s = await this._xchan();
@@ -766,28 +780,38 @@ class FtpFS extends BaseFS {
     });
   }
 
-  /** 미리보기용: 앞부분 max 바이트만. 넘치면 전송 채널을 끊고 다음에 다시 로그인 */
+  /** start 부터 max 바이트만 받는다. 넘치면 전송 채널을 끊고 다음에 다시 로그인 */
+  async _readPart(c, raw, start, max) {
+    const chunks = [];
+    let got = 0, cut = false;
+    const w = new Writable({
+      write(chunk, _e, cb) {
+        chunks.push(chunk); got += chunk.length;
+        if (got >= max) { cut = true; cb(new Error('preview-cut')); } else cb();
+      },
+    });
+    try { await c.downloadTo(w, raw, start); } catch (e) {
+      if (!cut) throw humanizeFtpError(e);
+      try { c.close(); } catch (_) {}
+      this.xclient = null;
+    }
+    return { buf: Buffer.concat(chunks).subarray(0, max), cut };
+  }
+
+  /** 미리보기용: 앞부분 max 바이트만 */
   readHead(p, max) {
     return this.xrun(async (c) => {
       const raw = this.toRaw(p);
       let size = null;
       try { size = await c.size(raw); } catch (_) {}
-      const chunks = [];
-      let got = 0, cut = false;
-      const w = new Writable({
-        write(chunk, _e, cb) {
-          chunks.push(chunk); got += chunk.length;
-          if (got >= max) { cut = true; cb(new Error('preview-cut')); } else cb();
-        },
-      });
-      try { await c.downloadTo(w, raw); } catch (e) {
-        if (!cut) throw humanizeFtpError(e);
-        try { c.close(); } catch (_) {}
-        this.xclient = null;
-      }
-      const buf = Buffer.concat(chunks).subarray(0, max);
+      const { buf, cut } = await this._readPart(c, raw, 0, max);
       return { buf, size: size != null ? size : (cut ? null : buf.length) };
     });
+  }
+
+  /** start 부터 len 바이트만 읽기 (이어받기 전에 앞부분이 같은 파일인지 볼 때) */
+  readRange(p, start, len) {
+    return this.xrun(async (c) => (await this._readPart(c, this.toRaw(p), start, len)).buf);
   }
 
   async download(remote, local, onProgress, mtime, offset = 0) {

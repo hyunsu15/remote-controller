@@ -273,6 +273,8 @@ const App = {
   },
 
   activate(tab) {
+    // 왼쪽 서버 목록의 선택도 보고 있는 탭의 서버로
+    if (tab.profile) Profiles.follow(tab.profile.id);
     if (this.active === tab) return;
     if (this.split && !this.isVisible(tab)) {
       // 분할 중: 지금 활성인 쪽에 새 탭을 보여줌
@@ -555,7 +557,7 @@ async function init() {
       { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
       { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
       '-',
-      { label: '기억한 호스트 키 관리', action: () => Profiles.knownHosts() },
+      { label: '기억한 서버 확인 정보…', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },
       { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
     ]);

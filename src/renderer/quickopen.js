@@ -12,12 +12,13 @@ const QuickOpen = {
 
   key(pane) { return (pane.isRemote ? pane.tab.fsId : 'local') + '|' + pane.cwd; },
 
-  async open(pane) {
+  /** query: 처음부터 넣어 둘 찾을 말 */
+  async open(pane, query = '') {
     if (!pane || !pane.cwd || pane.cwd === '::drives') return toast('먼저 폴더를 여세요.', 'error');
     if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
     const base = pane.cwd;
     const sep = pane.isRemote ? '/' : '\\';
-    const input = el('input.input.qo-input', { placeholder: '이름 일부, 약어(예: usi → UserServiceImpl), 경로 일부(service/impl). 공백으로 여러 단어' });
+    const input = el('input.input.qo-input', { value: query, placeholder: '파일이나 폴더 이름의 일부 (예: 회의록)' });
     const status = el('div.qo-status');
     const list = el('div.qo-list');
     let entries = [];
@@ -34,7 +35,7 @@ const QuickOpen = {
       const k = this.key(pane);
       let c = this.cache.get(k);
       if (force || !c || Date.now() - c.at > 5 * 60 * 1000) {
-        status.textContent = '⏳ 하위 폴더 목록을 수집하는 중… (큰 폴더는 몇 초 걸릴 수 있습니다)';
+        status.textContent = '⏳ 하위 폴더를 읽는 중… (큰 폴더는 몇 초 걸릴 수 있습니다)';
         list.innerHTML = '';
         try {
           const r = pane.isRemote ? await api.call('fs:index', pane.tab.fsId, base) : await api.call('local:index', base);
@@ -42,18 +43,17 @@ const QuickOpen = {
           for (const e of c.entries) e.rel = relOf(e.p), e.lrel = e.rel.toLowerCase().replace(/\\/g, '/'), e.lbase = e.lrel.slice(e.lrel.lastIndexOf('/') + 1);
           this.cache.set(k, c);
         } catch (err) {
-          status.textContent = '수집 실패: ' + err.message;
+          status.textContent = '하위 폴더를 읽지 못했습니다: ' + err.message;
           return;
         }
       }
       entries = c.entries;
-      const how = { find: 'SSH find', list: '폴더 조회', local: '내 PC' }[c.method] || c.method;
       status.innerHTML = '';
       status.append(
-        el('span', `${entries.length.toLocaleString()}개 항목 (${how}${c.truncated ? ', 일부만 — 더 아래 폴더에서 찾으세요' : ''})`),
+        el('span', `파일·폴더 ${entries.length.toLocaleString()}개${c.truncated ? ' (너무 많아 일부만 읽음 — 더 아래 폴더에서 찾으세요)' : ''}`),
         el('span.spacer'),
-        el('span.muted', '기준: ' + base),
-        el('button.btn.small', { type: 'button', onclick: () => load(true) }, '⟳ 다시 수집'));
+        el('span.muted', '찾는 곳: ' + base),
+        el('button.btn.small', { type: 'button', title: '방금 바뀐 파일이 안 보이면 누르세요', onclick: () => load(true) }, '⟳ 새로 읽기'));
       filter();
     };
 
@@ -93,7 +93,7 @@ const QuickOpen = {
         },
         el('span', e.d ? '📁' : '📄'),
         el('span.qo-name', highlight(name, toks)),
-        el('span.qo-path', dir || '.')));
+        el('span.qo-path', dir || '이 폴더')));
       });
       if (!results.length) frag.append(el('div.muted', { style: { padding: '10px' } }, entries.length ? '일치하는 항목이 없습니다.' : ''));
       list.append(frag);
@@ -136,9 +136,10 @@ const QuickOpen = {
     });
 
     modal({
-      title: `🔍 파일 찾기 — ${pane.isRemote ? '서버' : '내 PC'}`,
+      title: `🔍 이름으로 찾기 — ${pane.isRemote ? '서버' : '내 PC'}, 하위 폴더까지`,
       width: 820,
       body: el('div', input, status, list,
+        el('div.hint', '단어를 띄어 쓰면 모두 들어간 것만, 경로(service/impl)나 줄임말(usi → UserServiceImpl)로도 찾습니다.'),
         el('div.hint', 'Enter: 이동 · Ctrl+Enter: 열기 · Shift+Enter: ' + (pane.isRemote ? '다운로드' : '업로드') + ' · .git / node_modules 등은 제외')),
       buttons: [{ label: '닫기', value: null }],
       onOpen: (_box, close) => { closeFn = close; },

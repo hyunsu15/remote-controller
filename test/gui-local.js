@@ -2,7 +2,7 @@
 /**
  * GUI 점검: 💻 내 PC 탭의 터미널(PowerShell·cmd·Git Bash), 끌어 놓기의 폴더 안 / 현재 폴더 구분과 안내.
  *   npx electron test/gui-local.js <출력폴더>
- * 시험 서버(2261)와 폴더를 스스로 만들어 쓰므로 다른 점검과 동시에 돌려도 된다. 실패가 있으면 종료 코드 1.
+ * 시험 서버(2265)와 폴더를 스스로 만들어 쓰므로 다른 점검과 동시에 돌려도 된다. 실패가 있으면 종료 코드 1.
  */
 const { app, dialog } = require('electron');
 const fs = require('fs');
@@ -24,8 +24,8 @@ for (let i = 1; i <= 60; i++) { fs.mkdirSync(path.join(right, '폴더' + String(
 const ODD = ["it's $(calc) & 100%", '둥근’따옴표; echo 뚫림'];
 for (const n of ODD) fs.mkdirSync(path.join(left, n));
 
-startServer(2261, 'utf8', root, {});
-fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'sv', name: '시험', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2261, username: 'test', encoding: 'utf8', localDir: left, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') }] }));
+startServer(2265, 'utf8', root, {});
+fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'sv', name: '시험', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2265, username: 'test', encoding: 'utf8', localDir: left, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') }] }));
 dialog.showMessageBox = async () => ({ response: 0 });
 let quitAsked = null;
 dialog.showMessageBoxSync = (_w, o) => { quitAsked = o.message; return 1; }; // 취소
@@ -203,7 +203,7 @@ app.on('browser-window-created', (_e, win) => {
         await type(cmd + '\r');
         // 명령이 끝나 프롬프트가 다시 뜬 뒤에 옮긴다
         check(`${label} 명령과 한글`, await until(`${text}.includes('\\n한글Windows_NT')`), (await js(text)).slice(-300));
-        await until(`T.dock.panel.busy().then(b => { window.__b = b; }) && window.__b === false`);
+        await js(`window.__b = true`); await until(`T.dock.panel.busy().then(b => { window.__b = b; }) && window.__b === false`);
         await sleep(300); await oddTrip(label);
         await js(`T.dock.termCd(${J(right)})`); await cwdIs(right);
       }
@@ -219,7 +219,7 @@ app.on('browser-window-created', (_e, win) => {
       check('고른 폴더로 감', await cwdIs(path.join(right, '폴더01')));
       const mm = await js(`T.dock.panel.el.querySelector('.more-btn').click(); [...document.querySelectorAll('#ctxMenu .ctx-item > span:first-child')].map(x => x.textContent)`);
       check('더보기에 서버 전용 항목이 없음', mm.includes('⏏ 터미널 끄기') && !mm.some((x) => /서버|인코딩|스크립트|연결|동시/.test(x)), mm);
-      await js(`document.body.click(); document.querySelector('#ctxMenu')?.remove(); true`);
+      await js(`hideMenu(); true`);
       // 닫았다 다시 열기
       await js(`App.closeTab(T)`);
       check('놀고 있는 터미널은 묻지 않고 닫힘', await js(`!App.tabs.length && !document.querySelector('.modal-btns')`));
@@ -246,11 +246,44 @@ app.on('browser-window-created', (_e, win) => {
       await shot('06-server');
       await drop('b', 'dir02', 'side');
       check('서버의 현재 폴더에 올라감', await untilFs(() => fs.existsSync(path.join(root, '가.txt'))) && !fs.existsSync(path.join(root, 'dir02', '가.txt')));
+      await until(`T.b.view.length === 61 && T.b.overlay.classList.contains('hidden')`); // 새로 읽는 동안은 놓을 수 없음
       await js(`DT.start(T.a, '라.txt'); true`); await over('b', 'dir02', 'name'); await drop('b', 'dir02', 'name');
       check('서버의 폴더 안에 올라감', await untilFs(() => fs.existsSync(path.join(root, 'dir02', '라.txt'))));
       await js(`DT.ext(); true`); await over('b', 'dir02', 'side');
       check('탐색기에서 끌 때 받지 않는 내 PC 쪽에는 놓기 칸이 없음', await js(`T.a.dropBar.offsetParent === null && T.b.dropBar.offsetParent !== null`));
       await js(`DT.cancel(); true`);
+
+      /* ---------- 4. 보는 탭을 따라가는 서버 목록, 내 PC 탭 다듬기 ---------- */
+      await js(`(async () => { const p = await api.call('profiles:save', { name: '둘째', protocol: 'ssh', host: '127.0.0.1', port: 2265, username: 'test', password: '테스트pw', encoding: 'utf8' }); await Profiles.reload(); window.T1 = App.active; window.T2 = App.openFiles(Profiles.byId(p.id)); return true; })()`);
+      const picked = () => js(`document.querySelector('#profileList .profile.selected .pname')?.textContent`);
+      check('새 서버 탭을 열면 목록도 그 서버', await picked() === '둘째', await picked());
+      await js(`App.activate(T1); true`); check('탭을 바꾸면 목록 선택도 따라감', await picked() === '시험', await picked());
+      await js(`Profiles.select(T2.profile.id); App.activate(T1); true`); check('다른 서버를 눌러 봤다가 보던 탭을 눌러도 돌아옴', await picked() === '시험', await picked());
+
+      await js(`localStorage.removeItem('pcTipDone'); App.openLocal(); window.T = App.active; T.whenReady`);
+      await until(`T.a.view.length && T.b.view.length`);
+      check('첫 안내는 한 줄', await js(`T.tip.offsetHeight > 0 && T.tip.offsetHeight <= 40`), await js(`T.tip.offsetHeight`));
+      const off = () => js(`[T.copyBtn, T.moveBtn].map(b => b.disabled).join()`);
+      const sel = (n) => js(`(() => { T.a.sel.clear(); const e = T.a.view.find(x => x.name === ${J(n)}); if (e) T.a.sel.add(e.path); T.a.paintSel(); return true; })()`);
+      check('고르기 전에는 복사·이동이 꺼짐', await off() === 'true,true', await off());
+      await sel('나.txt'); check('고르면 켜짐', await off() === 'false,false', await off());
+      await js(`T.activePane = T.b; true`); check('고른 것이 없는 패널로 옮기면 꺼짐', await off() === 'true,true', await off()); await js(`T.activePane = T.a; true`);
+      const menuOf = async (n) => { await js(`(() => { const r = ${n ? `DT.row(T.a, ${J(n)})` : 'T.a.listEl'}, b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 5 })); })()`); return js(`[...document.querySelectorAll('#ctxMenu > .ctx-item > span:first-child')].map(x => x.textContent)`); };
+      let its = await menuOf('나.txt'); check('파일 우클릭은 자주 쓰는 것만', its.length <= 10 && ['미리보기', '오른쪽 패널로 복사', '이름 바꾸기', '휴지통으로 이동', '더보기'].every((w) => its.some((x) => x.includes(w))), its); await shot('07-menu');
+      await js(`[...document.querySelectorAll('#ctxMenu > .ctx-item')].find(x => x.textContent.includes('더보기')).click(); true`);
+      its = await js(`[...document.querySelectorAll('.ctx-sub .ctx-item > span:first-child')].map(x => x.textContent)`); check('나머지는 더보기에', ['열기 프로그램 선택', '탐색기에서 보기', '즐겨찾기 폴더로'].every((w) => its.some((x) => x.includes(w))), its); await js(`hideMenu(); true`);
+      its = await menuOf(null); check('빈 곳 우클릭은 폴더에 할 일', ['이름으로 찾기', '새 폴더', '이 폴더에서 터미널', '새로고침'].every((w) => its.some((x) => x.includes(w))) && !its.some((x) => /휴지통|이름 바꾸기/.test(x)), its); await js(`hideMenu(); true`);
+      await sel('나.txt'); await js(`T.a.remove(); true`); await until(`document.querySelector('.modal-back')`);
+      check('휴지통 창의 버튼 이름', await js(`[...document.querySelectorAll('.modal-btns button')].map(b => b.textContent).join()`) === '취소,휴지통으로 이동'); await btn('취소');
+
+      win.setSize(1000, 650); await sleep(400); await shot('08-small');
+      const g = await js(`(() => { const h = (e) => e.getBoundingClientRect(); return { bar: h(T.el.querySelector('.toolbar')).height, titles: [T.a, T.b].map(p => h(p.head.querySelector('.pane-title')).height), side: T.side.offsetParent !== null, btn: T.sideBtn.offsetParent !== null, name: h(T.a.listEl.querySelector('.fname').parentElement).width, path: h(T.a.complete.box).width }; })()`);
+      check('좁은 창: 툴바 한 줄, 패널 이름 한 줄, 즐겨찾기 칸은 접힘', g.bar < 45 && g.titles.every((x) => x < 24) && !g.side && g.btn && g.name > 120 && g.path > 100, g);
+      await js(`T.sideBtn.click(); true`); check('⭐ 버튼으로 열림', await js(`T.side.offsetParent !== null`)); await shot('09-small-side');
+      await js(`T.b.listEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); true`); check('다른 곳을 누르면 닫힘', await js(`T.side.offsetParent === null`));
+      await js(`DT.start(T.a, '나.txt'); T.sideBtn.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: DT.dt })); true`); check('파일을 끌고 버튼 위에 오면 열림', await js(`T.side.offsetParent !== null`));
+      await js(`DT.cancel(); true`); check('끌기를 그만두면 닫힘', await js(`T.side.offsetParent === null`));
+      win.setSize(1366, 800); await sleep(400); check('넓히면 원래대로', await js(`T.side.offsetParent !== null && T.sideBtn.offsetParent === null`));
       check('스크립트 오류 없음', (await js('__errors')).length === 0, await js('__errors'));
     } catch (e) { failed++; log.push('중단: ' + (e.stack || e)); await shot('99-fail'); }
     console.log(log.join('\n') + `\n${failed ? '실패 ' + failed : '모두 통과'}`);

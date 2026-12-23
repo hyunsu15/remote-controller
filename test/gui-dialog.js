@@ -155,7 +155,7 @@ app.on('browser-window-created', (_e, win) => {
       check('설정: 화면 탭', (await vis()).join() === '테마,화면 글자 크기,터미널 글자 크기,터미널 글꼴', await vis()); await shot('05-settings-view');
       const fl = await tab('파일'); check('설정: 파일 탭', fl.includes('다운로드 위치') && fl.includes('기본 편집 프로그램') && !fl.includes('테마'), fl); await shot('06-settings-files');
       const tl = await tab('연결 · 터미널'); check('설정: 연결 · 터미널 탭', tl.includes('서버를 열 때') && tl.includes('터미널 단축키'), tl); await shot('07-settings-term');
-      check('설정: 보안 탭', (await tab('보안')).join() === '호스트 키'); await tab('화면');
+      check('설정: 보안 탭', (await tab('보안')).join() === '서버 확인 정보'); await tab('화면');
       const fonts = await js(`[...document.querySelectorAll('.set-page select')][0] ? [...[...document.querySelectorAll('.set-page select')][0].options].map(o => o.textContent) : []`);
       check('글꼴 목록: 자동 · 설치된 글꼴 · 직접 입력', fonts[0] === '자동 (권장)' && fonts.includes('Consolas') && fonts[fonts.length - 1] === '직접 입력…', fonts);
       await key('Escape'); check('바꾼 것이 없으면 바로 닫힘', !(await modals()), await title());

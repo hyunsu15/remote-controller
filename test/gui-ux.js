@@ -80,14 +80,14 @@ app.on('browser-window-created', (_e, win) => {
       check('툴바에 기호만 있는 버튼 없음(⟳ 제외)', !bars.some((b) => /^[^\w가-힣]+$/.test(b.replace(/\s/g, '')) && b !== '⟳'), bars);
       check('파일 툴바 버튼 5개 이하, 터미널 5개 이하', await js(`[App.active.dock.files.el, App.active.dock.term.el].every(e => { const t = [...e.querySelectorAll('.toolbar')].find(x => x.offsetParent && x.querySelector('.more-btn')); return [...t.querySelectorAll('button')].filter(b => b.offsetParent && !b.closest('.view-toggles')).length <= 5; })`), bars);
       const mt = await menu('.dock-wrap');
-      check('파일 더보기 메뉴', ['내용에서 찾기', '인코딩 변환', '새 탭으로', '위로', '파일 연결 끊기'].every((k) => mt.some((x) => x.includes(k))), mt);
+      check('파일 더보기 메뉴', ['내용으로 찾기', '인코딩 변환', '새 탭으로', '위로', '파일 연결 끊기'].every((k) => mt.some((x) => x.includes(k))), mt);
       await shot('03-more-files');
       const mh = await menu('> .toolbar');
-      check('터미널 더보기 메뉴', ['하나 더', '나란히', '동시 입력', '따라가기', '글자 크게'].every((k) => mh.some((x) => x.includes(k))) && !mh.some((x) => x.includes('연결 끊기')), mh);
-      await pick('따라가기'); await sleep(100);
-      check('따라가기 고르는 메뉴가 열림', await js(`!document.querySelector('#ctxMenu').classList.contains('hidden') && /파일 → 터미널/.test(document.querySelector('#ctxMenu').textContent)`));
+      check('터미널 더보기 메뉴', ['하나 더', '나란히', '동시 입력', '자동으로 맞추기', '글자 크게'].every((k) => mh.some((x) => x.includes(k))) && !mh.some((x) => x.includes('연결 끊기')), mh);
+      await pick('자동으로 맞추기'); await sleep(100);
+      check('자동으로 맞추기 고르는 메뉴가 열림', await js(`!document.querySelector('#ctxMenu').classList.contains('hidden') && /파일 → 터미널/.test(document.querySelector('#ctxMenu').textContent)`));
       await pick('파일 → 터미널'); await sleep(100);
-      check('켜면 툴바에 따라가기 표시', (await seen('.toolbar button')).some((b) => /따라가기/.test(b)), await seen('.toolbar button'));
+      check('켜면 툴바에 자동 맞춤 표시', (await seen('.toolbar button')).some((b) => /자동 맞춤/.test(b)), await seen('.toolbar button'));
       await js(`DockPrefs.follow = 'off'; for (const d of Dock.all) d.drawFollow(); true`);
       await menu('.dock-wrap'); await pick('인코딩 변환'); await sleep(100);
       check('내용 변환 메뉴가 열림', await js(`!document.querySelector('#ctxMenu').classList.contains('hidden')`));
@@ -218,6 +218,44 @@ app.on('browser-window-created', (_e, win) => {
       await js(`Settings.set('autoReconnect', true); true`);
       // 주소를 고친 서버: 옛 주소의 탭으로 가지 않음
       check('주소를 고치면 옛 탭으로 가지 않음', await js(`App.tabsOf({ ...Profiles.byId('main'), host: '10.1.1.1' }).length === 0 && App.tabsOf(Profiles.byId('main')).length === 1`));
+      await closeAll();
+
+      // 같은 이름 충돌 창과 빈 목록
+      const J = JSON.stringify;
+      for (const n of ['겹침1.txt', '겹침2.txt', '겹침3.txt']) { fs.writeFileSync(path.join(local, n), 'NEW ' + n); fs.writeFileSync(path.join(root, n), '옛것'); }
+      fs.writeFileSync(path.join(local, '설정.txt'), 'NEW-1\nNEW-2\n'); fs.writeFileSync(path.join(root, '설정.txt'), 'old\n');
+      fs.writeFileSync(path.join(local, '끊김.txt'), '0123456789'); fs.writeFileSync(path.join(root, '끊김.txt'), '0123');
+      fs.mkdirSync(path.join(root, '빈폴더')); fs.mkdirSync(path.join(root, '숨김만')); fs.writeFileSync(path.join(root, '숨김만', '.env'), 'x');
+      fs.mkdirSync(path.join(root, '안쪽')); fs.writeFileSync(path.join(root, '안쪽', '깊은파일.txt'), 'x');
+      await js(`api.call('xfer:policy', 'ask')`); await dbl('main'); await until(both); await js(`App.active.dock.files.local.refresh()`); await until(`App.active.dock.files.local.view.length >= 5`);
+      const F = `App.active.dock.files`, top = `document.querySelector('.modal-back')`;
+      const up = (...ns) => js(`(() => { const p = ${F}.local; p.sel = new Set(p.view.filter(x => ${J(ns)}.includes(x.name)).map(x => x.path)); p.paintSel(); p.xferBtn.click(); })()`);
+      const has = (t) => js(`${top}.innerText.includes(${J(t)})`);
+      await up('설정.txt'); await until(top);
+      check('다른 파일이면 이어서 올리기가 없음', !(await has('이어서 올리기')) && !(await has('나머지')), await js(`${top}.innerText`));
+      check('어느 쪽 파일인지 이름으로', await has('내 PC 파일') && await has('서버 파일')); await shot('07a-conflict'); await btn('건너뛰기'); await until(`!${top}`);
+      check('건너뛰면 서버 파일 그대로', fs.readFileSync(path.join(root, '설정.txt'), 'utf8') === 'old\n');
+      await up('끊김.txt'); await until(top); check('끊긴 파일이면 이어서 올리기', await has('이어서 올리기') && await has('4 B 뒤부터 올립니다'), await js(`${top}.innerText`)); await shot('07b-resume');
+      await btn('⏩ 이어서 올리기'); await until(`!${top}`);
+      for (let i = 0; i < 40 && fs.readFileSync(path.join(root, '끊김.txt'), 'utf8') !== '0123456789'; i++) await sleep(50);
+      check('이어서 올린 결과', fs.readFileSync(path.join(root, '끊김.txt'), 'utf8') === '0123456789');
+      await up('겹침1.txt', '겹침2.txt', '겹침3.txt'); await until(top); check('여러 개: 나머지에도 적용', await has('함께 고른 나머지(2개)에도'), await js(`${top}.innerText`)); await shot('07c-many');
+      await js(`${top}.querySelector('input[type=checkbox]').click(); true`); await btn('덮어쓰기');
+      const done3 = () => [1, 2, 3].every((i) => fs.readFileSync(path.join(root, `겹침${i}.txt`), 'utf8') === `NEW 겹침${i}.txt`);
+      for (let i = 0; i < 60 && !done3(); i++) await sleep(50);
+      check('한 번 답하면 세 개 모두, 다시 묻지 않음', done3() && await js(`!${top}`));
+      const note = () => js(`${F}.remote.listEl.querySelector('.list-empty')?.innerText || ''`);
+      const go = (d) => js(`${F}.remote.go(${J(d)})`), filter = (v) => js(`(() => { const p = ${F}.remote; p.filterInput.value = ${J(v)}; p.renderList(); })()`);
+      check('파일이 있으면 안내 없음', await note() === '');
+      await go('/빈폴더'); check('빈 폴더 안내', await note() === '빈 폴더입니다.', await note());
+      await js(`(() => { const p = ${F}.remote; if (p.showHidden) p.toggleHidden(); })()`);
+      await go('/숨김만'); check('숨김 파일만 있을 때', /숨김 파일만 1개/.test(await note()), await note());
+      await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent === '숨김 파일 보기').click(); true`); check('버튼으로 숨김 파일 보기', await js(`${F}.remote.view.length === 1`)); await js(`${F}.remote.toggleHidden(); true`);
+      await go('/'); await filter('깊은'); check('찾는 이름이 없을 때', /"깊은"/.test(await note()), await note()); await shot('07d-none');
+      await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent.includes('하위 폴더까지')).click(); true`);
+      check('하위 폴더까지 이어서 찾음', await until(`document.querySelector('.qo-item')?.textContent.includes('깊은파일.txt')`) && await js(`document.querySelector('.qo-input').value === '깊은'`)); await shot('07e-quick');
+      check('개발자 말 없음', !/SSH find|수집/.test(await js(`${top}.innerText`)), await js(`${top}.innerText`)); await btn('닫기'); await until(`!${top}`);
+      await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent === '찾기 지우기').click(); true`); check('찾기 지우기', await note() === '' && await js(`${F}.remote.filterInput.value === ''`));
       await closeAll();
 
       // 가져오기

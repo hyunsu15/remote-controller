@@ -284,7 +284,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 @media (max-height: 700px) {
   .has-dock > .dock-wrap.grow { min-height: min(25rem, calc(100% - 10rem)); }
   .has-dock > .files-body, .has-dock > .pc-body { min-height: min(22rem, calc(100% - 13rem)); }
-  .pc-tip.srv-tip { display: none; }
+  .pc-tip.srv-tip, .pc-tip.one-line { display: none; }
 }
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .files-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -327,7 +327,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pane { display: flex; flex-direction: column; min-width: 0; flex: 1 1 50%; position: relative; }
 .pane.local { flex-grow: 0; flex-shrink: 0; }
 .pane-head { display: flex; align-items: center; gap: 2px; padding: 5px 6px; background: var(--bg2); }
-.pane-title { font-weight: 700; font-size: .92rem; padding: 0 6px; color: var(--strong); }
+.pane-title { flex: none; white-space: nowrap; font-weight: 700; font-size: .92rem; padding: 0 6px; color: var(--strong); }
 .pane.remote .pane-title { color: var(--remote-title); }
 .path-box { flex: 1; min-width: 60px; position: relative; display: flex; overflow: hidden; border-radius: 4px; }
 .path-input { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .22rem .55rem; outline: none; font-family: var(--mono); font-size: .92rem; user-select: text; }
@@ -355,6 +355,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .frow { display: flex; align-items: center; height: 1.85rem; padding: 0 4px; border-bottom: 1px solid transparent; white-space: nowrap; cursor: default; }
 .frow:hover { background: var(--row-hover); }
 .frow.sel { background: var(--sel); }
+.list-empty { padding: 28px 16px; text-align: center; color: var(--fg2); overflow-wrap: anywhere; }
+.list-empty-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
 .flist:focus .frow.sel { background: var(--sel-focus); }
 .frow.bad .fname { color: var(--warn); }
 .frow.drop-hover, .ftable.drop-hover { outline: 2px dashed var(--accent); outline-offset: -2px; background: rgba(91, 141, 239, .15); }
@@ -381,19 +383,23 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
   .c-name { min-width: 80px; }
   .c-size { width: 5.2rem; }
 }
+@container (max-width: 23rem) { .c-mtime { display: none; } }
 .ficon { width: 18px; text-align: center; flex: none; }
 .link-mark { color: var(--fg2); }
 .frow.dir .fname { color: var(--dir); }
 .frow.parent { color: var(--fg2); }
 .pane-status { padding: 3px 8px; font-size: .88rem; color: var(--fg2); background: var(--bg2); border-top: 1px solid var(--line); flex: none; display: flex; gap: 8px; }
-.pane-overlay { position: absolute; left: 0; right: 0; top: 4.6rem; bottom: 1.7rem; background: var(--overlay); display: flex; align-items: center; justify-content: center; color: var(--fg); padding: 20px; text-align: center; white-space: pre-wrap; }
+.pane-overlay { position: absolute; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; color: var(--fg); padding: 20px; text-align: center; white-space: pre-wrap; }
 /* 연결하지 못한 이유 + 다시 연결 / 서버 정보 고치기. 칸이 낮으면 스크롤 */
-.pane-overlay:has(.conn-fail) { display: block; overflow-y: auto; padding: 14px 16px; white-space: normal; }
+.pane-overlay:has(.conn-fail) { display: block; overflow-y: auto; padding: 14px 16px; white-space: normal; background: var(--bg); }
 .conn-fail { max-width: 34rem; margin: 0 auto; }
 .conn-fail-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 6px; }
 .conn-fail-msg { color: var(--err); overflow-wrap: anywhere; user-select: text; }
 .conn-fail-hint { margin-top: 4px; white-space: pre-wrap; user-select: text; }
 .conn-fail-btns { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+.conn-fail-raw { margin-top: 8px; font-size: .85rem; color: var(--fg2); }
+.conn-fail-raw summary { cursor: pointer; }
+.conn-fail-raw code { user-select: text; overflow-wrap: anywhere; }
 .drag-ghost { position: fixed; top: -100px; left: 0; background: var(--accent2); color: #fff; padding: 3px 10px; border-radius: 4px; font-size: .92rem; }
 
 /* ---------- 전송 패널 ---------- */
@@ -459,7 +465,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .chip-list label { display: flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; background: var(--input); }
 .chmod-grid { display: grid; grid-template-columns: 70px repeat(3, 60px); gap: 6px 4px; align-items: center; text-align: center; margin-bottom: 10px; }
 .cmp { margin: 10px 0; }
-.cmp-row { display: grid; grid-template-columns: 90px 110px 1fr; padding: 3px 0; }
+.cmp-row { display: grid; grid-template-columns: 120px 110px 1fr; padding: 3px 0; }
 .kh-list, .vault-list { max-height: 50vh; overflow-y: auto; }
 .kh-row, .vault-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .vault-row .vname { flex: 1; min-width: 0; }
@@ -722,7 +728,14 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .tab-dot.local { background: var(--pc); border-radius: 2px; }
 .pc-view > .toolbar { border-top: 2px solid var(--pc); }
 .pc-badge { font-weight: 700; color: var(--pc); padding: 1px 8px; border: 1px solid var(--pc); border-radius: 10px; font-size: .85rem; margin-right: 4px; }
-.pc-body { flex: 1; display: flex; min-height: 0; }
+.pc-body { flex: 1; display: flex; min-height: 0; position: relative; }
+/* 좁은 창: 툴바는 한 줄로 짧게, 즐겨찾기 칸은 접고 ⭐ 버튼으로 목록 위에 겹쳐 연다 */
+.pc-side-btn { display: none; }
+.pc-side-btn.on { border-color: var(--pc); background: var(--pc-soft); }
+.pc-compact .pc-wide, .pc-compact .pc-badge, .pc-compact .pc-undo:disabled { display: none; }
+.pc-narrow .pc-side-btn { display: inline-block; }
+.pc-narrow .pc-side-split, .pc-narrow .pc-body:not(.side-open) > .pc-side { display: none; }
+.pc-narrow .side-open > .pc-side { position: absolute; left: 0; top: 0; bottom: 0; z-index: 20; box-shadow: 4px 0 16px var(--shadow); }
 .pc-body > .files-body { flex: 1; min-width: 0; }
 .pc-view .pane.local { flex-grow: 0; flex-shrink: 0; }
 .pc-view .pane-title { color: var(--pc); }
@@ -744,13 +757,10 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .pc-fav-drop { margin: 4px 6px 2px; padding: 8px; border: 1px dashed var(--line); border-radius: 6px; color: var(--fg2); font-size: .82rem; text-align: center; white-space: pre-line; }
 .pc-fav-drop.drop-hover { border-color: var(--pc); color: var(--strong); background: var(--pc-soft); }
 .pc-tip { flex: none; background: var(--pc-soft); border-bottom: 1px solid var(--pc); padding: 8px 14px 10px; font-size: .9rem; }
-.pc-tip-title { font-weight: 700; margin-bottom: 4px; }
 /* 서버 화면의 첫 안내: 접속된 뒤 한 줄로 */
-.srv-tip { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
+.srv-tip, .pc-tip.one-line:not(.hidden) { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
 .srv-tip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.srv-tip .btn { flex: none; }
-.pc-tip ol { margin: 0 0 8px; padding-left: 20px; }
-.pc-tip li { margin: 2px 0; }
+.srv-tip .btn, .one-line .btn { flex: none; }
 .drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--accent); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
 .drag-hint.move { border-color: var(--warn); }
 .pc-pick { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; margin-bottom: 8px; }

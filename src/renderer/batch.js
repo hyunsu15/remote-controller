@@ -40,7 +40,7 @@ class BatchTab {
             this.runBtn,
             el('label.muted', '제한(초) ', this.timeout),
             this.histSel)),
-        el('div.hint', '⚠ 명령은 선택한 모든 서버에서 즉시 실행됩니다. 위험한 명령은 주의하세요. 각 서버의 인코딩 설정으로 명령/결과가 변환됩니다.'),
+        el('div.hint', '⚠ 고른 모든 서버에서 바로 실행됩니다. 지우거나 끄는 명령은 조심하세요. 저장해 두고 되풀이할 명령은 왼쪽 아래 📜 스크립트에 만드세요.'),
         this.results));
     this.renderHosts();
     this.renderHist();

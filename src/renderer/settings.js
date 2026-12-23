@@ -181,8 +181,8 @@ const Settings = {
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
       security: ['보안', el('div.set-page',
-      row('호스트 키', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 호스트 키 관리…'),
-        '서버마다 다른 고유 키입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
+      row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
+        '접속한 곳이 전과 같은 서버인지 확인하는 서버마다 다른 고유 키(호스트 키)입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {

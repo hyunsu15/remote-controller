@@ -92,7 +92,7 @@ class Pane {
     });
     this.complete = new PathComplete(this, this.pathInput);
     this.crumbs = new PathCrumbs(this, this.complete);
-    this.filterInput = el('input.filter-input', { placeholder: '필터', oninput: () => this.renderList() });
+    this.filterInput = el('input.filter-input', { placeholder: '이 폴더에서 찾기', title: `지금 보이는 목록에서 이름으로 골라 봅니다 (${Keys.label('files.filter')}).\n하위 폴더까지 찾으려면 🔍 이름으로 찾기 (${Keys.label('files.quickOpen')})`, oninput: () => this.renderList() });
     const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
     this.encSel = this.isRemote ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
     this.head = el('div.pane-head',
@@ -125,7 +125,8 @@ class Pane {
     this.status = el('span.ps-text');
     const foot = el('div.pane-status', this.status, this.encSel ? labeledEnc(this.encSel) : null);
     this.overlay = el('div.pane-overlay.hidden');
-    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, this.tableEl, foot, this.overlay);
+    this.tableEl.append(this.overlay); // 목록 자리만 덮는다 (위의 버튼 줄과 겹치지 않게)
+    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, this.tableEl, foot);
     if (!this.isRemote && !this.tab.dropLocal) this.el.classList.add('no-ext'); // 서버 화면의 내 PC 쪽은 탐색기에서 끌어온 것을 받지 않는다
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
@@ -352,9 +353,24 @@ class Pane {
       frag.append(parentRow);
     }
     for (const e of this.view) frag.append(this.renderRow(e));
+    if (!this.view.length && this.cwd) frag.append(this.emptyNote());
     this.listEl.innerHTML = '';
     this.listEl.append(frag);
     this.paintSel();
+  }
+
+  /** 보일 것이 없을 때: 왜 비었는지와 다음에 할 수 있는 일 */
+  emptyNote() {
+    const q = this.filterInput.value.trim();
+    const hidden = this.showHidden ? 0 : this.entries.filter((e) => e.name.startsWith('.') && (!q || e.name.toLowerCase().includes(q.toLowerCase()))).length;
+    const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: fn }, label);
+    return el('div.list-empty',
+      el('div', q ? `이 폴더에 "${q}" 이(가) 들어간 이름이 없습니다.` : hidden ? `숨김 파일만 ${hidden}개 있습니다.` : '빈 폴더입니다.'),
+      q && hidden ? el('div.hint', `숨김 파일 중에는 ${hidden}개 있습니다.`) : null,
+      q || hidden ? el('div.list-empty-btns',
+        q && this.cwd !== '::drives' ? B('🔍 하위 폴더까지 찾기', () => QuickOpen.open(this, q)) : null,
+        q ? B('찾기 지우기', () => { this.filterInput.value = ''; this.renderList(); this.listEl.focus(); }) : null,
+        hidden ? B('숨김 파일 보기', () => this.toggleHidden()) : null) : null);
   }
 
   icon(e) {
@@ -432,10 +448,11 @@ class Pane {
       this.xferBtn.title = !selected.length ? `먼저 ${this.isRemote ? '다운로드' : '업로드'}할 파일을 고르세요. 끌어다 놓아도 됩니다`
         : this.isRemote ? '선택 항목 다운로드 (F6) — 받는 위치는 ⚙ 설정에서 변경' : '선택 항목을 서버의 지금 폴더로 (F6)';
     }
+    if (this.tab.onSel) this.tab.onSel(this);
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
     this.status.textContent = selected.length
       ? `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`
-      : `${total}개 항목` + (this.entries.length !== total ? ` (숨김/필터 ${this.entries.length - total}개)` : '');
+      : `${total}개 항목` + (this.entries.length !== total ? ` (숨김·찾기로 안 보임 ${this.entries.length - total}개)` : '');
   }
 
   selected() { return this.view.filter((e) => this.sel.has(e.path)); }
@@ -530,12 +547,12 @@ class Pane {
         { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
         { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
         { label: '권한 변경 (chmod)', action: () => this.chmod() },
-        one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', action: () => ContentSearch.open(this, dir) },
+        one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, dir) },
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
     ] : [
-      { label: '🔍 파일 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
-      this.tab.isSSH && { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
+      { label: '🔍 이름으로 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
+      this.tab.isSSH && { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
@@ -545,23 +562,35 @@ class Pane {
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
-    ]) : [
+    ]) : s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
-      one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
-      ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [s.length && { label: '서버로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
+      ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [{ label: '서버로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
+      '-',
+      one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
+      { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
+      '-',
+      { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
+      { label: '더보기', sub: [
+        one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
+        { label: '탐색기에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
+        ...(this.tab.paneMenuMore ? this.tab.paneMenuMore(s) : []),
+        one && one.isDir && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, one.path) },
+      ] },
+    ] : [
+      { label: '🔍 이름으로 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
+      { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
+      '-',
+      ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : []),
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
-      one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
-      s.length && { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
-      { label: '경로 복사', action: () => api.call('clip:write', s.length ? s.map((x) => x.path).join('\n') : this.cwd) },
-      { label: '탐색기에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
-      { label: '🔎 이 폴더에서 내용 검색', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, one && one.isDir ? one.path : this.cwd) },
+      { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
+      { label: '탐색기에서 보기', action: () => api.call('local:reveal', this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ];
-    showMenu(ev.clientX, ev.clientY, items.filter((x, i, a) => x && !(x === '-' && (i === 0 || a[i - 1] === '-'))));
+    showMenu(ev.clientX, ev.clientY, tidyMenu(items));
   }
 
   mkdir() { return this.create('dir'); }
@@ -656,7 +685,7 @@ class Pane {
     const msg = this.isRemote || net
       ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '서버에서 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : '삭제', danger: true }))) return;
+    if (!(await confirmBox(this.isRemote ? '서버에서 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : this.isRemote ? '삭제' : '휴지통으로 이동', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
       if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
@@ -887,7 +916,7 @@ class FilesTab {
         this.reBtn, this.retry.cancelBtn,
         el('span.spacer'),
         this.convBtn = el('button.btn.small', { onclick: (e) => this.convMenu(e.currentTarget) }),
-        el('button.btn.small', { title: `하위 폴더 전체에서 이름으로 찾기 (${Keys.label('files.quickOpen')})`, onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
+        el('button.btn.small', { title: `하위 폴더까지 파일 이름으로 찾기 (${Keys.label('files.quickOpen')})`, onclick: () => QuickOpen.open(this.activePane) }, '🔍 이름으로 찾기'),
         moreBtn('파일', (btn) => this.moreItems(btn))),
       this.tipEl = this.buildTip(),
       this.body, ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
@@ -917,7 +946,7 @@ class FilesTab {
     const L = this.link;
     const items = L ? L.menuItems('files') : [];
     return [
-      { label: '🔎 파일 내용에서 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',
@@ -1051,7 +1080,8 @@ class FilesTab {
 
   /** 서버 칸에 연결하지 못한 이유와 다음에 할 일을 보여 준다. msg 가 없으면 사용자가 취소한 것 */
   showFail(msg, note) {
-    const [head, ...hint] = String(msg || '').split('\n');
+    const [first, ...hint] = String(msg || '').split('\n');
+    const [head, raw] = splitErr(first);
     const p = this.profile;
     this.remote.overlay.replaceChildren(el('div.conn-fail', { role: 'alert' },
       el('div.conn-fail-title', msg ? '서버에 연결하지 못했습니다' : '연결을 취소했습니다'),
@@ -1061,7 +1091,8 @@ class FilesTab {
         el('button.btn.primary', { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결'),
         // 바로 연결(저장 안 한 주소)은 고칠 정보가 없다
         p.temp ? null : el('button.btn', { type: 'button', title: '주소·포트·사용자·비밀번호를 고칩니다. 저장하면 바로 다시 연결합니다', onclick: () => this.fixServer() }, '✎ 서버 정보 고치기')),
-      note ? el('div.muted.small', note) : null));
+      note ? el('div.muted.small', note) : null,
+      raw ? el('details.conn-fail-raw', el('summary', '자세히'), el('code', raw)) : null));
     this.remote.overlay.classList.remove('hidden');
   }
 

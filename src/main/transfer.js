@@ -21,6 +21,25 @@ const { Transform, pipeline } = require('stream');
 
 let seq = 0;
 
+// 이어받기 전에 견주는 양: 맨 앞, 그리고 끊긴 곳 바로 앞 (빠른 전송은 1MB 안에서 순서 없이 쓰므로 그만큼은 본다)
+const HEAD = 64 * 1024;
+const TAIL = 1024 * 1024;
+
+/** 내 PC 파일의 start 부터 len 바이트 */
+async function readLocalRange(p, start, len) {
+  const h = await fs.promises.open(p, 'r');
+  try {
+    const buf = Buffer.alloc(len);
+    let n = 0;
+    while (n < len) {
+      const { bytesRead } = await h.read(buf, n, len - n, start + n);
+      if (!bytesRead) break;
+      n += bytesRead;
+    }
+    return buf.subarray(0, n);
+  } finally { await h.close(); }
+}
+
 class TransferManager {
   constructor(send) {
     this.send = send;
@@ -35,7 +54,7 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, ...rest } = job;
+    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, ...rest } = job;
     rest.canUndo = !!(undo && (undo.created.length || undo.moved.length)) && !job.undone;
     return rest;
   }
@@ -63,6 +82,7 @@ class TransferManager {
    */
   enqueue(fsys, opts) {
     const ids = [];
+    const group = { sticky: null, jobs: [] }; // 한 번에 고른 것들: "나머지에도 적용"이 여기까지 미친다
     for (const it of opts.items) {
       const id = 'x' + (++seq);
       const job = {
@@ -84,7 +104,9 @@ class TransferManager {
         srcFs: opts.srcFs || null, srcSessId: opts.srcSessId || null, srcLabel: opts.srcLabel || '',
         item: it,
         fsys, cancelled: false, sticky: opts.resume && !it.plan ? 'resume' : null,
+        group,
       };
+      group.jobs.push(job);
       this.jobs.set(id, job);
       if (!this.queues.has(opts.sessId)) this.queues.set(opts.sessId, []);
       this.queues.get(opts.sessId).push(id);
@@ -172,6 +194,32 @@ class TransferManager {
     a.resolve(resp);
   }
 
+  /**
+   * 받는 쪽의 더 작은 파일이 정말 보내는 파일의 앞부분인지 (중간에 끊긴 것인지).
+   * 이름만 같은 다른 파일에 이어 붙이면 두 파일이 섞이므로, 읽어 볼 수 없을 때도 아니라고 본다.
+   */
+  async isPartial(job, src, dst, size) {
+    const reader = (local, f) => (local ? readLocalRange : (p, a, n) => f.readRange(p, a, n));
+    const readSrc = reader(job.direction === 'up', job.srcFs || job.fsys);
+    const readDst = reader(job.direction === 'down', job.fsys);
+    const parts = size <= HEAD + TAIL ? [[0, size]] : [[0, HEAD], [size - TAIL, TAIL]];
+    job.current = '이어받을 수 있는지 확인: ' + src.src;
+    this.emit(job, true);
+    try {
+      for (const [start, len] of parts) {
+        const a = await readSrc(src.src, start, len);
+        if (job.cancelled) break;
+        const b = await readDst(dst, start, len);
+        if (a.length !== len || !a.equals(b)) return false;
+      }
+    } catch (e) {
+      if (!job.cancelled && job.fsys.closed) throw e;
+      if (!job.cancelled) return false;
+    }
+    if (job.cancelled) throw new Error('cancelled');
+    return true;
+  }
+
   /** 같은 이름 충돌 처리. return 'overwrite' | 'skip' | {rename: newPath} */
   async resolveConflict(job, src, dst, existing) {
     if (job.item.plan) {
@@ -180,7 +228,11 @@ class TransferManager {
       job.changed++;
       return 'skip';
     }
-    let pol = job.sticky || this.policy;
+    let pol = job.sticky || job.group.sticky || this.policy;
+    const smaller = !job.local && (existing.size || 0) > 0 && existing.size < src.size;
+    // 끊긴 파일인지: 필요할 때 한 번만 확인. 내용을 변환해 보내는 파일은 원본과 견줄 수 없고 어차피 처음부터 다시 보낸다
+    const converts = !!job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts));
+    let partial = converts ? false : null;
     if (pol === 'newer') {
       const differs = existing.size !== src.size || (src.mtime && existing.mtime && Math.abs(existing.mtime - src.mtime) > 2000 && src.mtime > existing.mtime);
       return differs ? 'overwrite' : 'skip';
@@ -188,26 +240,36 @@ class TransferManager {
     if (pol === 'resume' && job.local) return existing.size === src.size && Math.abs((existing.mtime || 0) - (src.mtime || 0)) < 2000 ? 'skip' : 'overwrite';
     if (pol === 'resume') {
       // 받다 만(더 작은) 파일은 이어받기, 크기가 같으면 이미 끝난 것으로 보고 건너뜀, 더 크면 덮어쓰기
-      if ((existing.size || 0) < (src.size || 0)) return 'resume';
-      return existing.size === src.size ? 'skip' : 'overwrite';
+      if (existing.size === src.size) return 'skip';
+      if (!smaller || converts) return 'overwrite';
+      partial = await this.isPartial(job, src, dst, existing.size);
+      if (partial) return 'resume';
+      pol = this.policy === 'resume' ? 'ask' : this.policy; // 이름만 같은 다른 파일
+      if (pol === 'newer') return 'overwrite'; // 크기가 다르다
     }
     if (pol === 'overwrite' || pol === 'skip') return pol;
     if (pol === 'rename') return 'rename';
     // ask
+    if (partial === null) partial = smaller && await this.isPartial(job, src, dst, existing.size);
+    const waiting = job.group.jobs.filter((j) => j.status === 'queued').length; // 같이 고른 것 중 아직 시작하지 않은 것
     const askId = 'a' + (++this.askSeq);
     const resp = await new Promise((resolve) => {
       this.asks.set(askId, { jobId: job.id, resolve });
       this.send('xfer:ask', {
         askId, jobId: job.id, direction: job.direction, dst,
         src: { size: src.size, mtime: src.mtime }, existing: { size: existing.size, mtime: existing.mtime },
-        many: job.isDir, // 폴더: 이 작업에 다른 파일도 있음
-        canResume: !job.local && (existing.size || 0) > 0 && existing.size < src.size,
+        many: job.isDir || waiting > 0, waiting, // 폴더이거나 여러 개를 골랐으면 물어볼 파일이 더 있을 수 있음
+        canResume: partial,
       });
     });
-    if (resp.action === 'cancel') { job.cancelled = true; throw new Error('cancelled'); }
-    if (resp.applyAll) job.sticky = resp.action;
-    if (resp.action === 'newer' || (resp.action === 'resume' && resp.applyAll)) { job.sticky = resp.action; return this.resolveConflict(job, src, dst, existing); }
-    if (resp.action === 'resume') return existing.size < src.size ? 'resume' : 'overwrite';
+    if (resp.action === 'cancel') {
+      job.cancelled = true;
+      if (resp.applyAll) for (const j of job.group.jobs) if (j.status === 'queued') this.cancel(j.id);
+      throw new Error('cancelled');
+    }
+    if (resp.applyAll) { job.sticky = resp.action; job.group.sticky = resp.action; }
+    if (resp.action === 'newer') { job.sticky = 'newer'; return this.resolveConflict(job, src, dst, existing); }
+    if (resp.action === 'resume') return partial ? 'resume' : 'overwrite';
     return resp.action;
   }
 

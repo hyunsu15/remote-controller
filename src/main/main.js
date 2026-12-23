@@ -119,7 +119,7 @@ function handle(channel, fn) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
-    title: 'RemoteManager - 원격 종합 관리',
+    title: 'RemoteManager',
     backgroundColor: '#1e1f24',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),

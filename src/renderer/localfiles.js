@@ -33,7 +33,7 @@ class LocalFilesTab {
 
     this.copyBtn = el('button.btn.small.accent', { onclick: () => this.sendSelected(false) });
     this.moveBtn = el('button.btn.small', { onclick: () => this.sendSelected(true) });
-    this.undoBtn = el('button.btn.small', { onclick: () => this.undo() }, '↶ 되돌리기');
+    this.undoBtn = el('button.btn.small.pc-undo', { onclick: () => this.undo() }, '↶ 되돌리기');
     const split = el('div.splitter-v.inner');
     this.body = el('div.files-body', this.a.el, split, this.b.el);
     makeSplitter(split, {
@@ -48,7 +48,7 @@ class LocalFilesTab {
     this.a.el.style.flexBasis = parseFloat(localStorage.getItem('pcSplit') || '0.5') * 100 + '%';
 
     this.side = el('div.pc-side');
-    const sideSplit = el('div.splitter-v.inner');
+    const sideSplit = el('div.splitter-v.inner.pc-side-split');
     this.side.style.width = (parseInt(localStorage.getItem('pcSideW'), 10) || 210) + 'px';
     makeSplitter(sideSplit, {
       cursor: 'col-resize',
@@ -56,50 +56,67 @@ class LocalFilesTab {
         const w = Math.max(140, Math.min(420, ev.clientX - this.side.getBoundingClientRect().left));
         this.side.style.width = w + 'px';
         localStorage.setItem('pcSideW', String(Math.round(w)));
+        this.fit();
       },
     });
+    // 좁은 창: 즐겨찾기 칸을 접고 이 버튼으로 연다. 파일을 끌고 버튼 위에 오면 열려서 그대로 놓을 수 있다
+    this.sideBtn = el('button.btn.small.pc-side-btn', { title: '즐겨찾기 · 빠른 위치 · 네트워크 공유 열기 / 닫기', onclick: () => this.peekSide(!this.sideOpen) }, '⭐ 즐겨찾기');
+    this.sideBtn.addEventListener('dragenter', (e) => { if (FileDrag.isFiles(e)) this.peekSide(true); });
 
     this.tip = this.buildTip();
     this.dock = new LocalDock(this);
     this.el = el('div.tabview.files-view.pc-view',
       el('div.toolbar',
         el('span.pc-badge', { title: '이 탭은 서버에 연결하지 않습니다. 이 PC 의 폴더와 셸만 씁니다.' }, '💻 내 PC 전용'),
-        this.copyBtn, this.moveBtn,
-        el('button.btn.small', { title: '복사(Ctrl+C) / 잘라내기(Ctrl+X) 한 것을 지금 패널의 폴더에 붙여넣기 (Ctrl+V)', onclick: () => this.paste(this.activePane) }, '📥 붙여넣기'),
+        this.sideBtn, this.copyBtn, this.moveBtn,
+        el('button.btn.small.pc-wide', { title: '복사(Ctrl+C) / 잘라내기(Ctrl+X) 한 것을 지금 패널의 폴더에 붙여넣기 (Ctrl+V)', onclick: () => this.paste(this.activePane) }, '📥 붙여넣기'),
         this.undoBtn,
         el('span.spacer'),
-        el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
+        el('button.btn.small', { title: '하위 폴더까지 파일 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 이름으로 찾기'),
         moreBtn('파일', () => this.moreItems())),
       this.tip,
-      el('div.pc-body', this.side, sideSplit, this.body),
+      this.pcBody = el('div.pc-body', this.side, sideSplit, this.body),
       this.dock.split, this.dock.wrap);
     this.dock.attach();
+    this.el.addEventListener('mousedown', (e) => { if (!this.side.contains(e.target) && !this.sideBtn.contains(e.target)) this.peekSide(false); });
+    this.el.addEventListener('drop', () => setTimeout(() => this.peekSide(false), 0), true);
+    this.el.addEventListener('dragend', () => this.peekSide(false));
+    new ResizeObserver(() => this.fit()).observe(this.el);
     this.renderSide();
     this.drawButtons();
   }
 
+  /** 창 너비에 맞추기: 툴바는 한 줄로 줄이고, 파일 목록 둘이 너무 좁아지면 즐겨찾기 칸을 접는다 */
+  fit() {
+    const w = this.el.clientWidth;
+    if (!w) return; // 안 보이는 탭
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 13;
+    this.el.classList.toggle('pc-compact', w < 76 * rem);
+    this.el.classList.toggle('pc-narrow', (w - parseFloat(this.side.style.width)) / 2 < 27 * rem);
+  }
+  get sideOpen() { return this.pcBody.classList.contains('side-open'); }
+  peekSide(v) { this.pcBody.classList.toggle('side-open', v); this.sideBtn.classList.toggle('on', v); }
+
   /** 툴바 [⋯ 파일 더보기] */
   moreItems() {
     return [
-      { label: '🔎 파일 내용에서 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      this.el.classList.contains('pc-compact') && { label: '📥 붙여넣기', key: Keys.label('local.paste'), action: () => this.paste(this.activePane) },
+      { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       '-',
       { label: '⇄ 왼쪽·오른쪽 폴더 맞바꾸기', action: () => this.swap() },
       { label: '⇉ 반대쪽도 지금 폴더로 열기', action: () => this.otherPane(this.activePane).go(this.activePane.cwd) },
       '-',
-      { label: '💡 사용법 다시 보기', action: () => { this.tip.classList.remove('hidden'); localStorage.removeItem('pcTipDone'); } },
+      { label: '💡 사용법 보기', action: () => Help.open('guide', 3) },
     ];
   }
 
+  /** 처음 한 번만 보이는 한 줄 안내. 자세한 것은 ⋯ 파일 더보기 → 사용법 보기 */
   buildTip() {
-    const tip = el('div.pc-tip' + (localStorage.getItem('pcTipDone') ? '.hidden' : ''),
-      el('div.pc-tip-title', '💡 처음이세요? 이렇게 씁니다'),
-      el('ol',
-        el('li', el('b', '왼쪽'), '과 ', el('b', '오른쪽'), '에 각각 폴더를 엽니다. 위쪽 경로 칸의 폴더 이름을 누르거나, 왼쪽 ', el('b', '⭐ 즐겨찾기 / 📍 빠른 위치'), '를 누르세요.'),
-        el('li', '파일을 반대쪽으로 ', el('b', '끌어다 놓으면 복사'), ', ', el('kbd', 'Shift'), ' 를 누른 채 놓으면 ', el('b', '이동'), '입니다. 위 버튼이나 ', el('kbd', 'F6'), ' (이동은 ', el('kbd', 'Shift+F6'), ') 도 됩니다.'),
-        el('li', '자주 쓰는 폴더는 왼쪽 ', el('b', '⭐ 즐겨찾기'), '로 끌어다 놓아 두세요. 그다음부터는 폴더를 열 필요 없이 ', el('b', '즐겨찾기 이름 위로 파일을 바로 끌어다 놓으면'), ' 그 폴더로 들어갑니다.'),
-        el('li', el('kbd', 'Ctrl+C'), ' / ', el('kbd', 'Ctrl+X'), ' → 넣을 폴더에서 ', el('kbd', 'Ctrl+V'), ' 도 탐색기처럼 됩니다. 실수했으면 ', el('b', '↶ 되돌리기'), ' (', el('kbd', 'Ctrl+Z'), ').'),
-        el('li', '명령을 치려면 위의 ', el('b', '⌨ 터미널'), '을 켜거나 폴더 우클릭 → ', el('b', '이 폴더에서 터미널'), '.')),
-      el('button.btn.small.primary', { onclick: () => { tip.classList.add('hidden'); localStorage.setItem('pcTipDone', '1'); } }, '알겠어요'));
+    const B = (t) => el('b', t);
+    const text = el('span.srv-tip-text', '💡 반대쪽으로 ', B('끌어다 놓으면 복사'), ', ', el('kbd', 'Shift'), ' 를 누르면 ', B('이동'), ' · 잘못했으면 ', B('↶ 되돌리기'), ' · 자주 쓰는 폴더는 ', B('⭐ 즐겨찾기'), '로 · 자세한 사용법은 ', B('⋯ 파일 더보기'));
+    text.title = text.textContent;
+    const tip = el('div.pc-tip.one-line' + (localStorage.getItem('pcTipDone') ? '.hidden' : ''), text,
+      el('button.btn.small.primary', { type: 'button', onclick: () => { tip.classList.add('hidden'); localStorage.setItem('pcTipDone', '1'); } }, '알겠어요'));
     return tip;
   }
 
@@ -116,11 +133,13 @@ class LocalFilesTab {
   drawButtons() {
     const toRight = this._active === this.a;
     const arrowL = toRight ? '' : '◀ ', arrowR = toRight ? ' ▶' : '';
+    const none = !this._active.selected().length;
     const where = toRight ? '오른쪽' : '왼쪽';
-    this.copyBtn.textContent = `${arrowL}${where}으로 복사${arrowR}`;
-    this.copyBtn.title = `${toRight ? '왼쪽' : '오른쪽'} 패널에서 고른 파일을 ${where} 패널의 폴더로 복사 (${Keys.label('files.transfer')})`;
-    this.moveBtn.textContent = `${arrowL}${where}으로 이동${arrowR}`;
-    this.moveBtn.title = `고른 파일을 ${where} 패널의 폴더로 옮기기 (${Keys.label('local.move')}). 원래 자리에서는 없어집니다.`;
+    this.copyBtn.disabled = this.moveBtn.disabled = none;
+    this.copyBtn.replaceChildren(arrowL, el('span.pc-wide', `${where}으로 `), `복사${arrowR}`);
+    this.copyBtn.title = none ? '먼저 복사할 파일을 고르세요. 반대쪽으로 끌어다 놓아도 됩니다' : `${toRight ? '왼쪽' : '오른쪽'} 패널에서 고른 파일을 ${where} 패널의 폴더로 복사 (${Keys.label('files.transfer')})`;
+    this.moveBtn.replaceChildren(arrowL, el('span.pc-wide', `${where}으로 `), `이동${arrowR}`);
+    this.moveBtn.title = none ? '먼저 옮길 파일을 고르세요. Shift 를 누른 채 반대쪽으로 끌어다 놓아도 됩니다' : `고른 파일을 ${where} 패널의 폴더로 옮기기 (${Keys.label('local.move')}). 원래 자리에서는 없어집니다.`;
     this.a.el.classList.toggle('pc-active', this._active === this.a);
     this.b.el.classList.toggle('pc-active', this._active === this.b);
     if (this.side) { this.side.classList.toggle('to-a', this._active === this.a); this.side.classList.toggle('to-b', this._active === this.b); }
@@ -129,7 +148,11 @@ class LocalFilesTab {
     this.undoBtn.title = op ? `되돌리기: ${op.text} (${Keys.label('local.undo')})` : '되돌릴 작업이 없습니다';
   }
 
+  /** 패널에서 고른 것이 바뀜 */
+  onSel(pane) { if (pane === this._active) this.drawButtons(); }
+
   onLocalCwd(pane, p) {
+    this.peekSide(false);
     localStorage.setItem('pcLast_' + pane.pid, p);
     if (pane === this.activePane && this.dock.filesDir()) this.dock.onFilesCwd(p);
     if (this.side) this.side.querySelectorAll('.pc-item').forEach((r) => this.markRow(r));
@@ -541,17 +564,22 @@ class LocalFilesTab {
   paneMenu(pane, s, one) {
     const other = this.otherPane(pane);
     const where = other === this.b ? '오른쪽' : '왼쪽';
-    const favs = this.favs();
     return [
       s.length && { label: `${where} 패널로 복사`, key: Keys.label('files.transfer'), action: () => this.run(s, other.cwd, false) },
       s.length && { label: `${where} 패널로 이동`, key: Keys.label('local.move'), action: () => this.run(s, other.cwd, true) },
-      s.length && { label: '⭐ 즐겨찾기 폴더로 복사/이동…', action: () => this.sendToPicker(s) },
       s.length && { label: '복사', key: Keys.label('local.copy'), action: () => this.clip(pane, false) },
       s.length && { label: '잘라내기', key: Keys.label('local.cut'), action: () => this.clip(pane, true) },
       LocalClip.items && { label: `붙여넣기 (${LocalClip.items.length}개)`, key: Keys.label('local.paste'), action: () => this.paste(pane) },
-      s.length === 1 && s[0].isDir && !favs.some((b) => b.path === s[0].path) && { label: '⭐ 이 폴더를 즐겨찾기에 추가', action: () => this.addFavs([s[0].path]) },
       !s.length && pane.cwd !== '::drives' && { label: '⭐ 지금 폴더를 즐겨찾기에 추가', action: () => this.addFavs([pane.cwd]) },
       (one ? one.isDir : !s.length && pane.cwd !== '::drives') && { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.termCd(one ? one.path : pane.cwd) },
+    ];
+  }
+
+  /** 우클릭 → 더보기 ▸ 에 넣을 것 */
+  paneMenuMore(s) {
+    return [
+      { label: '⭐ 즐겨찾기 폴더로 복사/이동…', action: () => this.sendToPicker(s) },
+      s.length === 1 && s[0].isDir && !this.favs().some((b) => b.path === s[0].path) && { label: '⭐ 이 폴더를 즐겨찾기에 추가', action: () => this.addFavs([s[0].path]) },
     ];
   }
 

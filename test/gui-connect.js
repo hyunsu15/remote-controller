@@ -91,6 +91,8 @@ app.on('browser-window-created', (_e, win) => {
       check('꺼진 서버는 비밀번호를 묻지 않음', !(await title()), await title());
       let f = await fail(); check('서버 칸에 이유 · 해결 방법 · 버튼 둘', /연결하지 못했습니다/.test(f) && /연결 거부됨/.test(f) && /→/.test(f) && /다시 연결/.test(f) && /서버 정보 고치기/.test(f), f);
       check('실패한 화면에는 첫 안내가 없음', !(await js(`[...document.querySelectorAll('.srv-tip')].some(x => x.offsetParent)`))); await shot('02-fail');
+      check('영어 오류 원문은 자세히 안에', await js(`(() => { const o = App.active.dock.files.remote.overlay, d = o.querySelector('details'); return /ECONNREFUSED/.test(d.textContent) && !d.open && !/ECONNREFUSED/.test(o.querySelector('.conn-fail-msg').textContent); })()`));
+      check('실패 안내가 위의 버튼 줄과 겹치지 않음', await js(`(() => { const r = App.active.dock.files.remote; return r.overlay.getBoundingClientRect().top >= r.tools.getBoundingClientRect().bottom - 1 && getComputedStyle(r.overlay).backgroundColor.startsWith('rgb('); })()`));
       win.setSize(900, 600); await sleep(400);
       check('작은 창에서도 버튼에 닿을 수 있음', await js(`(() => { const o = App.active.dock.files.remote.overlay, b = o.querySelector('.conn-fail-btns'); b.scrollIntoView({ block: 'end' }); const r = b.getBoundingClientRect(), q = o.getBoundingClientRect(); return r.top >= q.top - 1 && r.bottom <= q.bottom + 1 && o.scrollWidth <= o.clientWidth; })()`)); await shot('03-fail-small'); win.setSize(1280, 800); await sleep(300);
       await js(`App.active.dock.files.remote.overlay.querySelectorAll('button')[1].click(); true`); await until(`document.querySelector('.modal-back')`); check('서버 정보 고치기 창', await title() === '서버 편집', await title());
@@ -121,6 +123,7 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('#btnXferClear').click(); true`); await sleep(200); await clear();
       await pickAll('local', ['하나.txt']); await until(`document.querySelector('.toast')`); await sleep(200); let ts = await toasts();
       check('업로드 하나: 이름과 받는 폴더', ts.length === 1 && ts[0] === 'ok:✔ 하나.txt 업로드 완료\n→ /', ts); check('아래 줄은 짧게', await sum() === '✔ 하나.txt', await sum()); await shot('05b-toast');
+      check('알림이 아래 전송 줄을 가리지 않음', await js(`document.querySelector('#toasts').getBoundingClientRect().bottom <= document.querySelector('#xferPanel').getBoundingClientRect().top`));
       check('파일 선택은 건드리지 않음', await js(`App.active.dock.files.remote.sel.size`) === 0);
       await clear(); await pickAll('local', ['둘.txt', '셋.txt']); await until(`document.querySelector('.toast')`); await sleep(400); ts = await toasts();
       check('여러 개는 토스트 하나로', ts.length === 1 && /^ok:✔ 2개 업로드 완료/.test(ts[0]), ts); check('아래 줄: 끝난 개수만', /3개 완료$/.test(await sum()) && !/진행|대기/.test(await sum()), await sum());

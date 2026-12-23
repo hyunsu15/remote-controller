@@ -89,7 +89,7 @@ app.on('browser-window-created', (_e, win) => {
 
       // 버튼 배치
       const top = await js(`[...[...document.querySelectorAll('.tabview.active .toolbar.has-view')].find(t => t.offsetParent).querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
-      check('맨 위 줄은 그대로', top.join() === '🗂 파일,⌨ 터미널,⟳,🔍 파일 찾기,⋯ 파일 더보기', top);
+      check('맨 위 줄은 그대로', top.join() === '🗂 파일,⌨ 터미널,⟳,🔍 이름으로 찾기,⋯ 파일 더보기', top);
       const termBar = await js(`[...[...App.active.dock.term.el.querySelectorAll('.toolbar')].find(t => t.offsetParent && !t.classList.contains('has-view')).querySelectorAll('button, select')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
       check('터미널 줄은 [터미널을 이 폴더로][터미널 더보기]만', termBar.join() === '📂 터미널을 이 폴더로,⋯ 터미널 더보기', termBar);
       const tools = (p) => js(`(() => { const e = App.active.dock.files.${p}; return [e.head, e.tools].map(x => [...x.querySelectorAll('button')].filter(b => b.offsetParent && getComputedStyle(b).visibility === 'visible' && !b.closest('.path-box')).map(b => b.textContent).join(' ')).join(' | '); })()`);
@@ -128,9 +128,9 @@ app.on('browser-window-created', (_e, win) => {
       check('더보기 ▸ 5개 (마우스를 올리면 펼침)', m.length === 5 && ['열기 프로그램', '다른 위치로', '다른 서버로', '권한 변경', '터미널 새 탭'].every((w, i) => m[i].includes(w)), m);
       check('하위 메뉴가 화면 안', await js(`(() => { const r = document.querySelector('.ctx-sub').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`));
       await shot('05-file-menu'); await pick('권한 변경'); check('하위 메뉴 항목이 실행됨', await until(`document.querySelector('.modal-back')`, 2000) && !(await open())); await btn('취소');
-      await ctx('remote', 'src'); await pick('더보기'); m = await items(true); check('폴더 우클릭 더보기에 내용 검색', m.some((x) => /내용 검색/.test(x)), m); await js(`hideMenu(); true`);
+      await ctx('remote', 'src'); await pick('더보기'); m = await items(true); check('폴더 우클릭 더보기에 내용으로 찾기', m.some((x) => /내용으로 찾기/.test(x)), m); await js(`hideMenu(); true`);
       await ctx('remote', null); m = await items();
-      check('빈 곳 우클릭: 폴더에 할 일', ['파일 찾기', '내용 검색', '즐겨찾기', '새 파일', '새 폴더', '새로고침'].every((w) => m.some((x) => x.includes(w))) && !m.some((x) => /삭제|다운로드/.test(x)), m);
+      check('빈 곳 우클릭: 폴더에 할 일', ['이름으로 찾기', '내용으로 찾기', '즐겨찾기', '새 파일', '새 폴더', '새로고침'].every((w) => m.some((x) => x.includes(w))) && !m.some((x) => /삭제|다운로드/.test(x)), m);
       await js(`hideMenu(); true`);
 
       // 폴더 비교 / 동기화

@@ -102,6 +102,14 @@ const Profiles = {
     for (const r of document.querySelectorAll('#profileList .profile[data-id]')) r.classList.toggle('selected', r.dataset.id === id);
   },
 
+  /** 보고 있는 탭의 서버를 목록에서도 고른다. 목록에 없는 바로 연결은 그대로 둔다 */
+  follow(id) {
+    if (!this.byId(id)) return;
+    this.select(id);
+    const row = document.querySelector('#profileList .profile.selected');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  },
+
   /** 이름 옆·아래에 붙는 주소. 이름에 이미 나온 부분은 빼고 보여 준다 */
   addrOf(p) {
     const name = p.name || p.host, user = p.username ? p.username + '@' : '';
@@ -536,13 +544,16 @@ const Profiles = {
       testBtn.disabled = true;
       testOut.className = 'small conn-test-out';
       testOut.textContent = '접속하는 중…';
+      testOut.title = '';
       try {
         const r = await api.call('conn:test', { ...d, ...plain, id: p.id || null });
         testOut.className = 'small conn-test-out ok';
         testOut.textContent = `✔ 연결 성공 (${(r.ms / 1000).toFixed(1)}초) · 홈 ${r.home}` + (r.encoding && r.encoding !== 'utf8' ? ` · 한글 ${encLabel(r.encoding)} 감지` : '');
       } catch (e) {
         testOut.className = 'small conn-test-out err';
-        testOut.textContent = '✘ ' + e.message.replaceAll('서버 편집 → 고급 설정', '아래 고급 설정'); // 이미 그 창 안이다
+        const [first, ...hint] = e.message.split('\n'), [head, raw] = splitErr(first);
+        testOut.title = raw;
+        testOut.textContent = '✘ ' + [head, ...hint].join('\n').replaceAll('서버 편집 → 고급 설정', '아래 고급 설정'); // 이미 그 창 안이다
       }
       testing = false;
       testBtn.disabled = false;
@@ -858,13 +869,13 @@ const Profiles = {
     const draw = (m) => {
       body.innerHTML = '';
       const keys = Object.keys(m);
-      if (!keys.length) body.append(el('div.muted', '저장된 호스트 키가 없습니다.'));
+      if (!keys.length) body.append(el('div.muted', '기억한 서버가 아직 없습니다. 처음 접속할 때 자동으로 기억합니다.'));
       for (const k of keys) {
         body.append(el('div.kh-row', el('div', el('b', k), el('div.mono.small', m[k])),
           el('button.btn.small.danger', { onclick: async () => { await api.call('knownhosts:remove', k); delete m[k]; draw(m); } }, '삭제')));
       }
     };
     draw(map);
-    await modal({ title: '기억한 호스트 키', width: 620, body, buttons: [{ label: '닫기', value: true, primary: true }] });
+    await modal({ title: '기억한 서버 확인 정보 (호스트 키)', width: 620, body, buttons: [{ label: '닫기', value: true, primary: true }] });
   },
 };

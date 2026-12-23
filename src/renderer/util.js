@@ -51,11 +51,17 @@ function fmtDuration(sec) {
   return Math.floor(sec / 3600) + '시간 ' + Math.floor((sec % 3600) / 60) + '분';
 }
 
+/** 접속 오류를 [우리말, 영어 원문] 으로 나눈다: "연결 거부됨 (…): connect ECONNREFUSED …". 원문이 없으면 두 번째는 '' */
+function splitErr(line) {
+  const m = /^(.*[가-힣].*?): ([\x20-\x7e]*(?:\bE[A-Z_]{4,}\b|timed? ?out|getaddrinfo)[\x20-\x7e]*)$/i.exec(line);
+  return m ? [m[1], m[2]] : [line, ''];
+}
+
 /* ---------------- 토스트 ---------------- */
 function toast(text, type = 'info', ms = 3500) {
   const t = el('div.toast.' + type, text), xfer = $('#xferPanel');
-  // 전송 목록이 펼쳐져 있으면 그 위에: 오류 줄의 ⟳ 버튼을 가리지 않게
-  document.body.style.setProperty('--toast-bottom', xfer.classList.contains('collapsed') ? '' : xfer.offsetHeight + 10 + 'px');
+  // 늘 전송 줄 위에: "같은 이름이 있으면" 이나 오류 줄의 ⟳ 버튼을 가리지 않게
+  document.body.style.setProperty('--toast-bottom', xfer.offsetHeight + 10 + 'px');
   $('#toasts').append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);
