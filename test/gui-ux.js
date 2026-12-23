@@ -105,8 +105,8 @@ app.on('browser-window-created', (_e, win) => {
       const words = await js(`[...document.querySelectorAll('#app *')].flatMap(e => [e.title, e.placeholder, ...[...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data)]).filter(t => t && /로컬|프로파일|원격(?! 종합 관리)/.test(t))`);
       check('화면에 로컬/원격이라는 말이 남지 않음', !words.length, words);
 
-      // 2. 전송: 접힌 채 한 줄로 보이고, 전송 중에 펼치면 끝난 뒤 접고, 쉬는 동안 펼치면 유지
-      await js(`Transfers.FOLD_MS = 400; Transfers.collapse = ((f) => function (c) { if (!c) window.__opened = true; return f.call(this, c); })(Transfers.collapse); true`);
+      // 2. 전송: 접힌 채 한 줄로 보이고, 직접 누를 때만 펼치고 접는다
+      await js(`Transfers.collapse = ((f) => function (c) { if (!c) window.__opened = true; return f.call(this, c); })(Transfers.collapse); true`);
       const send = () => js(`(async () => { const f = App.active.dock.files; await f.local.refresh(); f.local.sel.clear(); f.local.sel.add(f.local.view.find(x => x.name === '보낼파일.txt').path); await api.call('xfer:policy', 'overwrite'); return JSON.stringify([...f.local.sel]); })()`);
       await send();
       await js(`App.active.dock.files.local.transferSelected(); true`);
@@ -116,15 +116,15 @@ app.on('browser-window-created', (_e, win) => {
       check('끝나면 한 줄에 결과', await until(`/✔ 보낼파일\\.txt/.test(document.querySelector('#xferSummary').textContent)`, 3000), await js(`document.querySelector('#xferSummary').textContent`));
       await js(`Transfers.update({ id: 'r1', name: 'r', src: 'x', destDir: 'y', label: '', direction: 'up', status: 'running', doneBytes: 0, totalBytes: 1, files: 1, filesDone: 0 }); Transfers.toggle(); true`); const mid = await folded();
       await js(`Transfers.update({ ...Transfers.jobs.get('r1'), status: 'cancelled' }); Transfers.jobs.delete('r1'); true`);
-      check('전송 중에 펼치면 끝난 뒤 접힘', !mid && await until(`document.querySelector('#xferPanel').classList.contains('collapsed')`, 4000));
+      await sleep(600); check('전송 중에 펼친 목록은 끝나도 그대로', !mid && !(await folded())); await js(`document.querySelector('#btnXferToggle').click(); true`); check('다시 누르면 한 줄로', await folded());
       await js(`document.querySelector('#btnXferToggle').click(); true`);
       await js(`App.active.dock.files.local.transferSelected(); true`); await until(`[...Transfers.jobs.values()].filter(j => j.status === 'done').length === 2`); await sleep(900);
       check('직접 펼친 뒤에는 접지 않음', !(await folded()));
       await js(`document.querySelector('#btnXferToggle').click(); true`);
       await js(`Transfers.update({ id: 'e1', name: 'x', src: 'x', destDir: 'y', label: '', direction: 'up', status: 'running', doneBytes: 0, totalBytes: 1, files: 1, filesDone: 0 }); Transfers.update({ ...Transfers.jobs.get('e1'), status: 'error', error: '시험 오류' }); true`); await sleep(900);
-      check('오류가 나면 저절로 펼치고 그대로 둠', !(await folded()));
+      check('오류가 나도 펼치지 않고 한 줄에 알림', await folded() && /✘ 실패.*시험 오류/.test(await js(`document.querySelector('#xferSummary').textContent`)), await js(`document.querySelector('#xferSummary').textContent`));
       await shot('05-xfer-error');
-      await js(`document.querySelector('#btnXferClear').click(); document.querySelector('#btnXferToggle').click(); true`);
+      await js(`document.querySelector('#btnXferClear').click(); true`);
 
       // 1·4. 끊기면 점이 바뀌고, 하나의 버튼으로 둘 다 연결
       for (const c of W.main.clients) c.end();

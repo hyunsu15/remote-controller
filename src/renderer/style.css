@@ -403,40 +403,59 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .drag-ghost { position: fixed; top: -100px; left: 0; background: var(--accent2); color: #fff; padding: 3px 10px; border-radius: 4px; font-size: .92rem; }
 
 /* ---------- 전송 패널 ---------- */
-#xferPanel { height: 170px; display: flex; flex-direction: column; background: var(--bg2); flex: 0 1 auto; min-height: 2.4rem; }
-#xferPanel.collapsed { height: 2.4rem !important; flex: none; }
-#xferPanel.collapsed #xferList { display: none; }
-.xfer-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line); flex: none; min-height: 2.3rem; }
-.xfer-head { white-space: nowrap; }
+/* 전송 칸: 한 줄(.collapsed) 아니면 펼친 목록. 제목과 한 항목만 보이는 어중간한 높이는 만들지 않는다 */
+#xferPanel { height: 240px; display: flex; flex-direction: column; background: var(--bg2); flex: 0 1 auto; min-height: 9rem; container-type: inline-size; position: relative; z-index: 1; } /* 끄는 동안 아직 줄지 않은 터미널이 위로 비치지 않게 */
+#xferPanel.collapsed { height: 2.4rem !important; min-height: 0; flex: none; }
+#xferPanel.collapsed #xferList, #xferPanel.collapsed #xferPolicyBox { display: none; }
+#splitter-xfer { height: 12px; margin: -4px 0; position: relative; z-index: 5; background: var(--line); background-clip: content-box; border: solid transparent; border-width: 4px 0; box-sizing: border-box; }
+#splitter-xfer::after { content: ''; position: absolute; left: 50%; top: 0; width: 44px; height: 4px; margin-left: -22px; border-radius: 2px; background: var(--fg2); }
+#splitter-xfer:hover, body.dragging #splitter-xfer:active { background-color: var(--accent2); }
+#splitter-xfer:hover::after { background: #fff; }
+.xfer-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line); flex: none; min-height: 2.3rem; white-space: nowrap; cursor: pointer; }
+.xfer-head > button { flex: none; }
 .xfer-head .title { font-weight: 700; }
 .xfer-head #xferSummary { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-#xferSummary { flex: 0 1 auto; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+#xferSummary { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; }
+#xferSummary > * { pointer-events: none; } /* 진행률을 다시 그리는 사이에도 눌린다 */
 #xferSummary .xn-name { overflow: hidden; text-overflow: ellipsis; min-width: 3rem; flex: 0 1 auto; color: var(--fg); }
+#xferSummary .xn-why { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--fg); }
+#xferSummary b.err { flex: none; }
 #xferSummary .bar { flex: 0 10 auto; width: 140px; min-width: 40px; }
 #xferSummary .bar .fill { display: block; }
 #xferSummary .xn-num { flex: none; font-variant-numeric: tabular-nums; }
-#btnXferCancel { flex: none; }
-#xferPanel.collapsed #btnXferClear { display: none; }
+#xferPanel.failed .xfer-head { background: color-mix(in srgb, var(--err) 16%, var(--bg2)); box-shadow: inset 3px 0 0 var(--err); }
 .xfer-head select { width: auto; max-width: 14rem; min-width: 0; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
-#xferList { flex: 1; overflow-y: auto; }
-.xrow { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--line2); }
+#xferList { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
+.xrow { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--line2); flex: none; }
+/* 실패한 것이 맨 위, 다음이 보내는 중인 것 */
+.xrow.error { order: -2; }
+.xrow.running { order: -1; }
+.xrow.error .xsub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.xmain { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.xact { width: 5.6rem; flex: none; text-align: right; }
+.xfer-head .narrow { display: none; }
+@container (max-width: 760px) {
+  .xfer-head .wide { display: none; }
+  .xfer-head .narrow { display: inline; }
+  .xfer-head select { max-width: 7rem; }
+}
 .xdir { width: 16px; text-align: center; color: var(--accent); }
-.xname { flex: 1; min-width: 0; }
+.xname { flex: 1 1 260px; min-width: 9rem; }
 .xname > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xsub { font-size: .85rem; }
-.xprog { width: 240px; flex: none; }
+.xprog { flex: 0 4 240px; min-width: 90px; }
+.xnums { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar { height: 6px; background: var(--input); border-radius: 3px; overflow: hidden; border: 1px solid var(--line2); }
 .fill { height: 100%; background: var(--accent); transition: width .2s; }
 .xrow.done .fill { background: var(--ok); }
 .xrow.error .fill { background: var(--err); }
 .xrow.cancelled .fill, .xrow.skipped .fill { background: #888; }
 .xnums { font-size: .85rem; margin-top: 2px; }
-.xspeed { width: 140px; font-size: .88rem; flex: none; text-align: right; }
+.xspeed { flex: 0 4 140px; min-width: 0; font-size: .88rem; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xstatus { width: 56px; flex: none; font-size: .92rem; text-align: center; }
 .xrow.done .xstatus { color: var(--ok); }
 .xrow.error .xstatus { color: var(--err); }
 .xrow.running .xstatus { color: var(--warn); }
-.xbtn-ph { width: 22px; }
 
 /* ---------- 모달 ---------- */
 .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; z-index: 100; }

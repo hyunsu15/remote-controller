@@ -1053,6 +1053,7 @@ class FilesTab {
     this.statusEl.textContent = text;
     if (this.reBtn) this.reBtn.setState(state);
     this.syncTip();
+    Transfers.summary(); // 실패 줄의 "다시 시도" ↔ "연결 후 다시 시도"
     if (this.embedded) { if (this.onStateCb) this.onStateCb(state); } else App.updateTab(this);
   }
 

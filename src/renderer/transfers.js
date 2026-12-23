@@ -1,11 +1,17 @@
 'use strict';
 /* 전송 대기열 패널 */
 
+const LIVE = ['queued', 'running'];
+
+const RETRY_TIP = '받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다. 서버 연결이 끊겼으면 먼저 다시 연결합니다';
+
 const Transfers = {
   jobs: new Map(),
   rows: new Map(),
   speed: new Map(), // id → {t, bytes, bps}
   batches: new Map(), // 한 번에 보낸 묶음: 탭·방향·받는 폴더 → Map(id → job). 다 끝나면 토스트 하나로 알린다
+
+  seen: new Set(), // ✕ 로 닫은 실패: 목록에는 남지만 한 줄에는 더 알리지 않는다
 
   init() {
     const pol = localStorage.getItem('xferPolicy') || 'ask';
@@ -14,77 +20,93 @@ const Transfers = {
     $('#xferPolicy').addEventListener('change', (e) => {
       localStorage.setItem('xferPolicy', e.target.value);
       api.call('xfer:policy', e.target.value);
+      this.summary();
     });
     $('#btnXferClear').addEventListener('click', async () => {
       await api.call('xfer:clear');
-      for (const [id, j] of this.jobs) if (!['queued', 'running'].includes(j.status)) { this.jobs.delete(id); this.rows.get(id)?.remove(); this.rows.delete(id); }
+      for (const [id, j] of this.jobs) if (!LIVE.includes(j.status)) this.drop(id);
       this.summary();
     });
+    // 줄의 빈 곳 어디를 눌러도 펼치고 접는다
+    $('#xferPanel .xfer-head').addEventListener('click', (e) => { if (!e.target.closest('button, select, label')) this.toggle(); });
     $('#btnXferToggle').addEventListener('click', () => this.toggle());
-    $('#xferSummary').addEventListener('click', () => this.toggle());
+    $('#xferPolicyNow').addEventListener('click', () => { this.byUser(true); $('#xferPolicy').focus(); });
     $('#btnXferCancel').addEventListener('click', () => { const a = this.activeJobs; if (a.length === 1) api.call('xfer:cancel', a[0].id); });
-    const h = parseInt(localStorage.getItem('xferHeight') || '170', 10);
-    $('#xferPanel').style.height = h + 'px';
-    // 평소에도 전송 중에도 접어 두고 진행률은 한 줄로 보인다 (파일 목록이 밀리지 않게). 오류가 나면 펼친다.
-    // 할 일이 없을 때 직접 펼치면 계속 펼쳐 둔다
-    this.pinned = localStorage.getItem('xferPinned') === 'yes';
-    this.collapse(!this.pinned);
-    makeSplitter($('#splitter-xfer'), {
+    $('#btnXferRetry').addEventListener('click', () => this.retry(this.failed));
+    $('#btnXferDismiss').addEventListener('click', () => { for (const j of this.failed) this.seen.add(j.id); this.summary(); });
+    // 한 줄 아니면 펼친 목록, 둘 중 하나. 사용자가 누를 때만 바뀐다 (전송이나 오류 때문에 화면이 밀리지 않게)
+    this.setHeight();
+    this.collapse(localStorage.getItem('xferPinned') !== 'yes');
+    const bar = $('#splitter-xfer');
+    let before = null; // 끌기 전 높이
+    bar.addEventListener('mousedown', () => { before = localStorage.getItem('xferHeight'); });
+    makeSplitter(bar, {
       cursor: 'row-resize',
-      onMove: (_dx, _dy, ev) => {
-        const main = $('#main').getBoundingClientRect();
-        const nh = Math.max(60, Math.min(main.height - 200, main.bottom - ev.clientY));
-        $('#xferPanel').style.height = nh + 'px';
-        localStorage.setItem('xferHeight', String(nh));
+      onMove: (_dx, dy, ev) => {
+        if (this.collapsed && Math.abs(dy) < 4) return; // 더블클릭하다 조금 움직인 것
+        const h = $('#main').getBoundingClientRect().bottom - ev.clientY;
+        // 제목과 한 줄만 남는 어중간한 높이는 없다: 작게 끌면 한 줄로 접는다
+        if (h < this.MIN_H * 0.6) {
+          if (this.collapsed) return;
+          if (before) localStorage.setItem('xferHeight', before); else localStorage.removeItem('xferHeight'); // 다시 펼치면 끌기 전 높이로
+          this.setHeight();
+          return this.byUser(false);
+        }
+        this.big = false;
+        localStorage.setItem('xferHeight', String(Math.round(Math.max(this.MIN_H, h))));
+        this.setHeight();
         if (this.collapsed) this.byUser(true);
       },
+    });
+    bar.addEventListener('dblclick', () => {
+      if (this.collapsed) return this.byUser(true);
+      this.big = !this.big;
+      this.setHeight();
+      window.dispatchEvent(new Event('resize'));
     });
     api.on('xfer:update', (j) => this.update(j));
     api.on('xfer:ask', (q) => this.ask(q));
     this.summary();
   },
+  MIN_H: 170, // 펼친 목록의 최소 높이 (제목 + 세 항목쯤)
 
   get collapsed() { return $('#xferPanel').classList.contains('collapsed'); },
-  get activeJobs() { return [...this.jobs.values()].filter((j) => ['queued', 'running'].includes(j.status)); },
-  get active() { return this.activeJobs.length > 0; },
+  get activeJobs() { return [...this.jobs.values()].filter((j) => LIVE.includes(j.status)); },
+  /** 아직 다시 시도하지도 닫지도 않은 실패 (먼저 실패한 것부터) */
+  get failed() { return [...this.jobs.values()].filter((j) => j.status === 'error' && !this.seen.has(j.id)); },
   toggle() { this.byUser(this.collapsed); },
 
-  /** 사용자가 직접 펼치거나 접음 */
+  /** 사용자가 직접 펼치거나 접음: 다음에 켤 때도 그대로 */
   byUser(open) {
-    clearTimeout(this.foldTimer);
-    if (!open || !this.active) { this.pinned = open; localStorage.setItem('xferPinned', open ? 'yes' : 'no'); }
+    localStorage.setItem('xferPinned', open ? 'yes' : 'no');
     this.collapse(!open);
   },
 
+  /** 직접 정한 높이가 없으면 창 높이에 맞춘다 (작은 창에서 파일 목록이 안 보이게 되지 않게) */
+  setHeight() {
+    const h = parseInt(localStorage.getItem('xferHeight') || '0', 10);
+    $('#xferPanel').style.height = this.big ? '60%' : h ? Math.max(this.MIN_H, h) + 'px' : `clamp(${this.MIN_H}px, 23%, 260px)`;
+  },
+
   collapse(c) {
+    const b = $('#btnXferToggle');
     $('#xferPanel').classList.toggle('collapsed', c);
-    $('#btnXferToggle').textContent = c ? '▴' : '▾';
-    $('#btnXferToggle').title = c ? '전송 목록 펼치기' : '전송 목록 접기';
+    b.textContent = c ? '목록 ▴' : '접기 ▾';
+    b.title = c ? '전송 목록 펼치기' : '전송 목록을 한 줄로 접기';
+    b.setAttribute('aria-expanded', String(!c));
+    $('#splitter-xfer').title = c ? '끌거나 더블클릭하면 전송 목록을 펼칩니다' : '끌어서 높이 조절 · 더블클릭하면 크게/원래 크기로';
     this.summary();
     window.dispatchEvent(new Event('resize'));
   },
 
-  /** 오류가 났을 때: 이유와 다시 시도 버튼이 보이게 */
-  expand() { clearTimeout(this.foldTimer); if (this.collapsed) this.collapse(false); },
-
-  /** 모두 끝나면 잠시 뒤 접는다. 오류가 있거나 마우스를 올려 보는 중이면 그대로 둔다 */
-  foldLater() {
-    clearTimeout(this.foldTimer);
-    if (this.pinned || this.collapsed) return;
-    this.foldTimer = setTimeout(() => {
-      if (this.pinned || this.active || [...this.jobs.values()].some((j) => j.status === 'error')) return;
-      if ($('#xferPanel').matches(':hover')) return this.foldLater();
-      this.collapse(true);
-    }, this.FOLD_MS);
+  /** 목록에서 뺀다 */
+  drop(id) {
+    this.rows.get(id)?.remove();
+    for (const m of [this.rows, this.jobs, this.speed, this.seen]) m.delete(id);
   },
-  FOLD_MS: 5000,
 
   update(j) {
-    const was = this.active, before = this.jobs.get(j.id);
     this.jobs.set(j.id, j);
-    if (!was && this.active) clearTimeout(this.foldTimer);
-    else if (was && !this.active) this.foldLater();
-    if (j.status === 'error' && (!before || before.status !== 'error')) this.expand();
     // 속도 계산 (이동 평균)
     const now = Date.now();
     const sp = this.speed.get(j.id);
@@ -98,14 +120,15 @@ const Transfers = {
     }
     let row = this.rows.get(j.id);
     if (!row) {
-      row = el('div.xrow');
+      // 버튼은 상태가 바뀔 때만 새로 그린다 (진행률을 고칠 때마다 바뀌면 누르는 순간 사라져 안 눌린다)
+      row = el('div.xrow', el('div.xmain'), el('div.xact'));
       this.rows.set(j.id, row);
       $('#xferList').prepend(row);
     }
     const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : (j.status === 'done' ? 100 : 0);
-    const local = j.direction === 'copy' || j.direction === 'move';
+    const local = isLocalJob(j);
     const statusText = j.undone ? '되돌림' : {
-      queued: '대기', running: local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '오류', cancelled: '취소됨', skipped: '건너뜀',
+      queued: '대기', running: local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '실패', cancelled: '취소됨', skipped: '건너뜀',
     }[j.status];
     const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], relay: ['⇄', '서버 간 전송 (내 PC 를 거치지 않음)'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
     const s = this.speed.get(j.id);
@@ -114,12 +137,11 @@ const Transfers = {
     const elapsed = j.endedAt && j.startedAt ? (j.endedAt - j.startedAt) / 1000 : 0;
     const avg = elapsed > 0 ? j.doneBytes / elapsed : 0;
     row.className = 'xrow ' + j.status + (j.undone ? ' undone' : '');
-    row.innerHTML = '';
-    row.append(
+    row.firstChild.replaceChildren(
       el('span.xdir' + (local ? '.local' : ''), { title: DIR[1] }, DIR[0]),
       el('div.xname', { title: `${j.src}\n→ ${j.destDir}` },
         el('div', (j.isDir ? '📁 ' : '') + j.name, el('span.muted', `  ${j.label}`)),
-        el('div.xsub.muted', j.status === 'error' ? el('span.err', j.error) :
+        el('div.xsub.muted', j.status === 'error' ? el('span.err', { title: j.error }, j.error) :
           j.status === 'running' && j.current ? j.current : `→ ${j.destDir}`)),
       el('div.xprog', el('div.bar', el('div.fill', { style: { width: pct.toFixed(1) + '%' } })),
         el('div.xnums.muted', `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}` +
@@ -131,12 +153,13 @@ const Transfers = {
           (j.resumed ? `  ·  이어받기 ${j.resumed}` : '') +
           (j.convert ? `  (${j.convert.remote.toUpperCase()}⇄${j.convert.local.toUpperCase()})` : ''))),
       el('div.xspeed.muted', j.status === 'running' ? `${fmtSize(bps)}/s ${eta ? '· ' + eta : ''}` : (j.status === 'done' && avg ? `평균 ${fmtSize(avg)}/s` : '')),
-      el('div.xstatus', statusText),
-      ['queued', 'running'].includes(j.status)
-        ? el('button.icon-btn.tiny', { title: '취소', onclick: () => api.call('xfer:cancel', j.id) }, '✕')
-        : ['error', 'cancelled'].includes(j.status)
-          ? el('button.icon-btn.tiny', { title: '다시 시도 — 받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다', onclick: () => this.retry(j) }, '⟳')
-          : el('span.xbtn-ph'));
+      el('div.xstatus', statusText));
+    const act = LIVE.includes(j.status) ? 'cancel' : ['error', 'cancelled'].includes(j.status) ? 'retry' : '';
+    if (row.dataset.act !== act) {
+      row.dataset.act = act;
+      row.lastChild.replaceChildren(...(act === 'cancel' ? [el('button.icon-btn.tiny', { type: 'button', title: '취소', onclick: () => api.call('xfer:cancel', j.id) }, '✕')]
+        : act === 'retry' ? [el('button.btn.small', { type: 'button', title: RETRY_TIP, onclick: () => this.retry([this.jobs.get(j.id)]) }, '다시 시도')] : []));
+    }
     if (j.status !== 'running') this.speed.delete(j.id);
     if (!local) this.tellDone(j);
     else if (j.status === 'error') toastOnce(j.id, `${j.direction === 'move' ? '이동' : '복사'} 실패: ${j.name} — ${j.error}`);
@@ -167,40 +190,78 @@ const Transfers = {
     if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
   },
 
-  async retry(j) {
-    if (j.direction === 'copy' || j.direction === 'move') {
-      try { await api.call('xfer:retry', j.id, null); this.rows.get(j.id)?.remove(); this.rows.delete(j.id); this.jobs.delete(j.id); this.summary(); } catch (e) { toast('다시 시도 실패: ' + e.message, 'error'); }
-      return;
+  /** 실패·취소한 것들을 다시. 서버 연결이 끊겼으면 연결부터 한다. 못 한 것은 그대로 남기고 이유를 한 번만 알린다 */
+  async retry(jobs) {
+    if (this.retrying || !jobs.length) return;
+    this.retrying = true;
+    this.summary();
+    const bad = [], byTab = new Map();
+    for (const j of jobs) {
+      const key = isLocalJob(j) ? '' : j.tabUid;
+      if (!byTab.has(key)) byTab.set(key, []);
+      byTab.get(key).push(j);
     }
-    const tab = FilesTabs.get(j.tabUid);
-    if (!tab) return toast('이 전송을 시작한 파일 탭이 닫혀 있어 다시 시도할 수 없습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).', 'error', 6000);
-    if (!tab.fsId) return toast('파일 탭이 연결되어 있지 않습니다. ⟳ 다시 연결한 뒤 다시 시도하세요.', 'error');
     try {
-      await api.call('xfer:retry', j.id, tab.fsId);
-      this.rows.get(j.id)?.remove(); this.rows.delete(j.id); this.jobs.delete(j.id);
-      this.summary();
-    } catch (e) { toast('다시 시도 실패: ' + e.message, 'error'); }
+      await Promise.all([...byTab].map(async ([uid, list]) => {
+        let fsId = null;
+        try { if (uid !== '') fsId = await this.connected(uid); } catch (e) { bad.push(...list.map(() => e.message)); return; }
+        for (const j of list) {
+          try { await api.call('xfer:retry', j.id, fsId); this.drop(j.id); } catch (e) { bad.push(e.message); }
+        }
+      }));
+    } finally { this.retrying = false; this.summary(); }
+    if (bad.length) toast((jobs.length > 1 ? `${jobs.length}개 중 ${bad.length}개를 다시 시도하지 못했습니다.\n` : '다시 시도하지 못했습니다.\n') + bad[0], 'error', 7000);
+  },
+
+  /** 전송을 시작한 탭의 연결. 끊겨 있으면 다시 연결하고 기다린다 (비밀번호를 물을 수 있으니 시간 제한은 두지 않는다) */
+  async connected(uid) {
+    const find = () => {
+      const tab = FilesTabs.get(uid);
+      if (!tab) throw new Error('이 전송을 시작한 파일 탭이 닫혀 있습니다. 탭을 다시 열고 전송하세요(같은 이름이 있으면 "이어받기"를 고르면 됩니다).');
+      return tab;
+    };
+    let tab = find();
+    if (tab.fsId) return tab.fsId;
+    if (tab.state === 'closed') { if (tab.link) tab.link.reconnect(tab); else tab.reconnect(); }
+    do { await new Promise((r) => setTimeout(r, 200)); tab = find(); } while (!tab.fsId && tab.state !== 'closed');
+    if (!tab.fsId) throw new Error('서버에 다시 연결하지 못했습니다. 연결한 뒤 다시 시도하세요.');
+    return tab.fsId;
   },
 
   summary() {
-    const all = [...this.jobs.values()];
-    const run = all.filter((j) => j.status === 'running').length;
-    const q = all.filter((j) => j.status === 'queued').length;
-    const err = all.filter((j) => j.status === 'error').length;
-    $('#btnXferClear').classList.toggle('hidden', all.length === run + q);
-    const a = this.activeJobs, box = $('#xferSummary');
-    $('#btnXferCancel').classList.toggle('hidden', !this.collapsed || a.length !== 1);
-    if (this.collapsed && a.length) return box.replaceChildren(...this.oneLine(a));
-    const last = this.collapsed && all.filter((j) => j.endedAt).sort((x, y) => y.endedAt - x.endedAt)[0];
+    const all = [...this.jobs.values()], n = (s) => all.filter((j) => j.status === s).length;
+    const run = n('running'), q = n('queued'), err = n('error'), done = n('done');
+    const a = this.activeJobs, failed = this.failed, box = $('#xferSummary'), line = this.collapsed;
+    const alarm = failed.length > 0 && !a.length; // 보내는 중에는 진행률이 먼저. 실패 개수만 곁들인다
+    const show = (sel, on) => $(sel).classList.toggle('hidden', !on);
+    $('#xferPanel').classList.toggle('failed', alarm);
+    show('#btnXferClear', !line && all.length > a.length);
+    show('#btnXferCancel', line && a.length === 1);
+    show('#btnXferDismiss', line && alarm);
+    const re = $('#btnXferRetry'), off = failed.some((j) => { const t = !isLocalJob(j) && FilesTabs.get(j.tabUid); return t && !t.fsId; });
+    show('#btnXferRetry', alarm && (line || failed.length > 1));
+    re.disabled = !!this.retrying;
+    re.title = RETRY_TIP;
+    re.textContent = this.retrying ? (off ? '연결 중…' : '다시 시도 중…') : '⟳ ' + (off ? '연결 후 ' : '') + (failed.length > 1 ? '모두 ' : '') + '다시 시도';
+    const pol = $('#xferPolicy'), now = $('#xferPolicyNow');
+    show('#xferPolicyNow', line && !alarm && pol.value !== 'ask');
+    now.textContent = '같은 이름: ' + pol.selectedOptions[0].textContent.replace(/ \(.*/, '');
+    box.title = '';
+    if (line && a.length) return box.replaceChildren(...this.oneLine(a, failed.length));
+    if (line && alarm) {
+      const j = failed[failed.length - 1];
+      box.title = failed.map((x) => `${x.name}: ${x.error}`).slice(0, 10).join('\n');
+      return box.replaceChildren(el('b.err', failed.length > 1 ? `✘ ${failed.length}개 실패` : '✘ 실패'), el('span.xn-why', `${j.name}: ${j.error}`));
+    }
+    const last = line && all.filter((j) => j.endedAt).sort((x, y) => y.endedAt - x.endedAt)[0];
     const mark = last && { done: '✔', error: '✘', cancelled: '취소됨:', skipped: '건너뜀:' }[last.status];
-    const done = all.filter((j) => j.status === 'done').length;
     // 0 인 것은 빼고, 방금 끝난 하나뿐이면 그 이름만
-    const count = mark && all.length === 1 ? '' : [run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`, err && `오류 ${err}개`].filter(Boolean).join(' · ');
+    const count = mark && all.length === 1 ? '' : [err && `실패 ${err}개`, run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`].filter(Boolean).join(' · ');
     box.textContent = all.length ? [mark && `${mark} ${last.name}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
   },
 
   /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
-  oneLine(a) {
+  oneLine(a, failed) {
     const j = a.find((x) => x.status === 'running') || a[0];
     const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : 0;
     const bps = (this.speed.get(j.id) || {}).bps || 0;
@@ -209,6 +270,7 @@ const Transfers = {
       el('span.xn-name', j.name),
       el('span.bar', el('span.fill', { style: { width: pct.toFixed(1) + '%' } })),
       el('span.xn-num', `${Math.floor(pct)}%${bps ? `  ·  ${fmtSize(bps)}/s` : ''}${left ? `  ·  ${left}` : ''}${a.length > 1 ? `  ·  외 ${a.length - 1}개` : ''}`),
+      ...(failed ? [el('span.err.xn-num', `실패 ${failed}개`)] : []),
     ];
   },
 
@@ -248,6 +310,8 @@ const Transfers = {
     await api.call('xfer:answer', q.askId, r || { action: 'cancel' });
   },
 };
+
+const isLocalJob = (j) => j.direction === 'copy' || j.direction === 'move';
 
 const _toasted = new Set();
 function toastOnce(key, text) {

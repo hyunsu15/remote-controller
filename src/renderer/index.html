@@ -58,10 +58,13 @@
       <section id="xferPanel">
         <div class="xfer-head">
           <span class="title">전송</span>
-          <span id="xferSummary" class="muted" title="누르면 전송 목록을 펼치거나 접습니다"></span>
+          <span id="xferSummary" class="muted"></span>
           <button class="icon-btn tiny hidden" id="btnXferCancel" title="이 전송 취소">✕</button>
+          <button class="btn small hidden" id="btnXferRetry"></button>
+          <button class="icon-btn tiny hidden" id="btnXferDismiss" title="확인함 — 실패 표시를 닫습니다 (목록에는 남습니다)">✕</button>
           <span class="spacer"></span>
-          <label class="muted">같은 이름이 있으면
+          <button class="btn small hidden" id="xferPolicyNow" title="물어보지 않고 이렇게 처리합니다. 누르면 바꿀 수 있습니다"></button>
+          <label class="muted" id="xferPolicyBox"><span class="wide">같은 이름이 있으면</span><span class="narrow">같은 이름</span>
             <select id="xferPolicy">
               <option value="ask">물어보기</option>
               <option value="overwrite">덮어쓰기</option>
@@ -71,8 +74,8 @@
               <option value="resume">이어받기 (받다 만 파일은 이어서, 같으면 건너뜀)</option>
             </select>
           </label>
-          <button class="btn small" id="btnXferClear">완료 항목 지우기</button>
-          <button class="icon-btn" id="btnXferToggle" title="접기/펼치기">▾</button>
+          <button class="btn small" id="btnXferClear" title="완료·실패·취소된 항목을 목록에서 지웁니다">끝난 항목 지우기</button>
+          <button class="btn small" id="btnXferToggle">목록 ▴</button>
         </div>
         <div id="xferList"></div>
       </section>
