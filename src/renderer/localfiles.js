@@ -1,6 +1,6 @@
 'use strict';
 /* 💻 내 PC 파일·터미널: 서버와 상관없이 이 PC 안에서 파일·폴더를 복사/이동하고 셸을 쓰는 탭
- *   - [⌨ 터미널] 을 켜면 지금 패널의 폴더에서 PowerShell/cmd/Git Bash (localterm.js)
+ *   - [⌨ 터미널] 을 켜면 지금 패널의 폴더에서 PowerShell/cmd/Git Bash. 여러 개를 탭·나란히로 (localterm.js)
  *   - 왼쪽/오른쪽 두 패널 사이로 끌어다 놓기 = 복사, Shift 누른 채 놓기 = 이동
  *   - 즐겨찾기 폴더 위로 바로 끌어다 놓기 (그 폴더를 열지 않아도 됨)
  *   - Ctrl+C / Ctrl+X / Ctrl+V, F6(반대쪽으로 복사) / Shift+F6(이동), Ctrl+Z 되돌리기
@@ -400,7 +400,7 @@ class LocalFilesTab {
     showMenu(e.clientX, e.clientY, [
       { label: '왼쪽에서 열기', action: () => this.a.go(p.path) },
       { label: '오른쪽에서 열기', action: () => this.b.go(p.path) },
-      { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.termCd(p.path) },
+      { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.openHere(p.path) },
       { label: '탐색기에서 보기', action: () => api.call('local:reveal', p.path) },
       '-',
       this.activePane.selected().length && { label: `고른 ${this.activePane.selected().length}개를 여기로 복사`, action: () => this.run(this.activePane.selected(), p.path, false) },
@@ -571,7 +571,7 @@ class LocalFilesTab {
       s.length && { label: '잘라내기', key: Keys.label('local.cut'), action: () => this.clip(pane, true) },
       LocalClip.items && { label: `붙여넣기 (${LocalClip.items.length}개)`, key: Keys.label('local.paste'), action: () => this.paste(pane) },
       !s.length && pane.cwd !== '::drives' && { label: '⭐ 지금 폴더를 즐겨찾기에 추가', action: () => this.addFavs([pane.cwd]) },
-      (one ? one.isDir : !s.length && pane.cwd !== '::drives') && { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.termCd(one ? one.path : pane.cwd) },
+      (one ? one.isDir : !s.length && pane.cwd !== '::drives') && { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.openHere(one ? one.path : pane.cwd) },
     ];
   }
 

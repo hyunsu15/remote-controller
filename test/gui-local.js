@@ -143,22 +143,22 @@ app.on('browser-window-created', (_e, win) => {
       check('툴바는 한 줄', await js(`T.el.firstChild.offsetHeight < 60`), await js(`T.el.firstChild.offsetHeight`));
 
       /* ---------- 2. 터미널 ---------- */
-      const text = `(() => { const b = T.dock.panel.term.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) { const l = b.getLine(i); s += (l.isWrapped ? '' : '\\n') + l.translateToString(true); } return s; })()`;
-      const type = (s) => js(`T.dock.panel.term.input(${J(s)}); true`);
+      const text = `(() => { const b = T.dock.panel.active.term.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) { const l = b.getLine(i); s += (l.isWrapped ? '' : '\\n') + l.translateToString(true); } return s; })()`;
+      const type = (s) => js(`T.dock.panel.active.term.input(${J(s)}); true`);
       const cwdIs = (d, ms) => until(`T.dock.panel?.state === 'open' && samePcDir(T.dock.panel.cwd, ${J(d)})`, ms);
       const view = (k) => js(`T.dock.viewBtns.${k}.click(); true`);
       check('처음에는 파일만', await js(`T.dock.visible('files') && !T.dock.visible('term') && T.dock.viewBtns.term.offsetParent !== null`));
       await js(`T.activePane = T.a; true`);
       await view('term');
       check('PowerShell 이 지금 패널의 폴더에서 열림', await cwdIs(left, 15000), await js(`[T.dock.panel.state, T.dock.panel.cwd]`));
-      check('셸 이름', await js(`T.dock.panel.shellBtn.textContent`) === 'PowerShell ▾');
+      check('셸 이름', await js(`T.dock.panel.active.nameEl.textContent`) === 'PowerShell · ' + path.basename(left));
       await type("'한글' + '출력' + (6*7)\r");
       check('명령 실행과 한글', await until(`${text}.includes('\\n한글출력42')`));
       await shot('03-powershell');
       check('탭 점은 그대로 내 PC', await js(`T.dotEl.className`) === 'tab-dot local');
-      const boxH = await js(`[T.a.listEl.clientHeight, T.dock.panel.box.clientHeight]`);
+      const boxH = await js(`[T.a.listEl.clientHeight, T.dock.panel.active.box.clientHeight]`);
       check('파일 목록과 터미널이 모두 보임', boxH[0] > 100 && boxH[1] > 100, boxH);
-      check('명령이 끝나면 실행 중이 아님', await js(`T.dock.panel.busy()`) === false);
+      check('명령이 끝나면 실행 중이 아님', await js(`T.dock.panel.active.busy()`) === false);
       // 이상한 이름의 폴더로 옮기기 (셸마다)
       const oddTrip = async (name) => {
         for (const n of ODD) {
@@ -180,7 +180,7 @@ app.on('browser-window-created', (_e, win) => {
       await js(`DockPrefs.follow = 'off'; true`);
       // 실행 중: cd 를 넣지 않고, 끄기·닫기 전에 묻는다
       await type('Start-Sleep 60\r'); await sleep(400);
-      check('실행 중으로 앎', await js(`T.dock.panel.busy()`) === true);
+      check('실행 중으로 앎', await js(`T.dock.panel.active.busy()`) === true);
       await js(`T.activePane = T.a; T.dock.termCd(${J(left)})`);
       check('실행 중이면 cd 를 넣지 않고 알림', await js(`[...document.querySelectorAll('#toasts *, .toast')].some(x => x.textContent.includes('명령이 실행 중이라'))`));
       js(`App.closeTab(T); true`); await until(`document.querySelector('.modal-btns')`);
@@ -189,21 +189,21 @@ app.on('browser-window-created', (_e, win) => {
       win.close(); await sleep(200);
       check('창을 닫을 때도 실행 중인 명령을 알림', /실행 중인 내 PC 터미널 명령 1개가 있습니다/.test(quitAsked || ''), quitAsked);
       await type('\x03'); await until(`T.dock.panel.cwd`); await sleep(500);
-      check('Ctrl+C 뒤에는 실행 중이 아님', await js(`T.dock.panel.busy()`) === false);
+      check('Ctrl+C 뒤에는 실행 중이 아님', await js(`T.dock.panel.active.busy()`) === false);
       quitAsked = null;
       // 숨겨도 유지
       await view('files');
-      check('파일을 숨기면 터미널만 (패널·왼쪽 목록도 숨음)', await js(`T.a.el.offsetParent === null && T.side.offsetParent === null && T.dock.panel.box.clientHeight > 400`));
+      check('파일을 숨기면 터미널만 (패널·왼쪽 목록도 숨음)', await js(`T.a.el.offsetParent === null && T.side.offsetParent === null && T.dock.panel.active.box.clientHeight > 400`));
       await shot('04-term-only'); await view('files');
       // 셸 바꾸기
-      for (const [id, label, cmd] of [['cmd', '명령 프롬프트 (cmd) ▾', 'echo 한글%OS%'], ['bash', 'Git Bash ▾', 'echo 한글$OS']]) {
+      for (const [id, label, cmd] of [['cmd', '명령 프롬프트 (cmd)', 'echo 한글%OS%'], ['bash', 'Git Bash', 'echo 한글$OS']]) {
         if (!(await js(`LocalShells.list.some(s => s.id === '${id}')`))) { log.push(`(건너뜀: ${label} 없음)`); continue; }
-        await js(`T.dock.panel.pickShell('${id}')`);
-        check(`${label} 같은 폴더에서 열림`, await until(`T.dock.panel.state === 'open' && T.dock.panel.shellBtn.textContent === ${J(label)}`) && await cwdIs(right, 12000), await js(`[T.dock.panel.state, T.dock.panel.cwd]`));
+        await js(`T.dock.panel.active.pickShell('${id}')`);
+        check(`${label} 같은 폴더에서 열림`, await until(`T.dock.panel.state === 'open' && T.dock.panel.active.shell.label === ${J(label)}`) && await cwdIs(right, 12000), await js(`[T.dock.panel.state, T.dock.panel.cwd]`));
         await type(cmd + '\r');
         // 명령이 끝나 프롬프트가 다시 뜬 뒤에 옮긴다
         check(`${label} 명령과 한글`, await until(`${text}.includes('\\n한글Windows_NT')`), (await js(text)).slice(-300));
-        await js(`window.__b = true`); await until(`T.dock.panel.busy().then(b => { window.__b = b; }) && window.__b === false`);
+        await js(`window.__b = true`); await until(`T.dock.panel.active.busy().then(b => { window.__b = b; }) && window.__b === false`);
         await sleep(300); await oddTrip(label);
         await js(`T.dock.termCd(${J(right)})`); await cwdIs(right);
       }

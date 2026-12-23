@@ -810,6 +810,39 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 /* 인코딩이 섞인 폴더에서 적은 쪽 인코딩 이름 표시 */
 .enc-badge { flex: none; margin-left: 6px; font-size: .68rem; padding: 0 5px; border-radius: 7px; border: 1px solid var(--line); color: var(--fg2); line-height: 1.5; }
 
+/* 내 PC 터미널 여러 개: 툴바의 탭 + 두 개까지 나란히 */
+.lt-tabs { display: flex; flex: 0 1 auto; min-width: 5rem; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.lt-tabs::-webkit-scrollbar { display: none; }
+.lt-tab { display: flex; align-items: stretch; flex: 0 1 auto; min-width: min-content; max-width: 19rem; border: 1px solid transparent; border-bottom-width: 2px; border-radius: 5px 5px 0 0; color: var(--fg2); }
+.lt-tab:hover { background: var(--bg3); }
+.lt-tab.in-split { background: var(--bg2); }
+.lt-tab.active { background: var(--bg3); border-bottom-color: var(--pc); color: var(--strong); }
+.lt-tab button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 2px 4px; }
+.lt-pick { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.lt-tab .lt-pick { padding-left: 9px; }
+.lt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 5em; text-align: left; }
+.lt-bar.narrow .lt-shell, .lt-bar.narrow .pt-name { display: none; }
+.lt-bar > .panel-title { flex: none; white-space: nowrap; }
+.lt-tag { flex: none; white-space: nowrap; font-size: .8em; line-height: 1.4; padding: 0 6px; border-radius: 8px; background: var(--pc-soft); color: var(--strong); }
+.lt-tag.closed { background: transparent; border: 1px solid var(--line); color: var(--fg2); }
+.lt-tag.hidden { display: none; }
+.lt-tab .lt-x { flex: none; opacity: .55; border-radius: 3px; font-size: .85em; }
+.lt-tab .lt-x:hover { opacity: 1; background: var(--bg4); }
+.lt-new { display: inline-flex; flex: none; }
+.lt-new .lt-add { border-radius: 5px 0 0 5px; }
+.lt-new .lt-pickshell { border-radius: 0 5px 5px 0; margin-left: -1px; padding: 1px 6px; }
+.lt-re, .lt-bar > .btn, .lt-bar > .link-tools { flex: none; }
+.lt-bar.narrow > .link-tools > .btn:first-child { display: none; } /* 📂 는 ⋯ 더보기 로 */
+.lt-panes { flex: 1; display: flex; min-height: 0; }
+.lt-pane { display: none; min-width: 0; }
+.lt-pane.show { display: flex; }
+.lt-handle { order: 1; flex: none; cursor: col-resize; }
+.lt-handle.hidden { display: none; }
+/* 나란히: 입력이 들어가는 쪽에 색 줄, 다른 쪽은 살짝 흐리게 */
+.lt-panes.split > .lt-pane { border-top: 2px solid transparent; }
+.lt-panes.split > .lt-pane.active { border-top-color: var(--pc); }
+.lt-panes.split > .lt-pane:not(.active) .xterm { opacity: .65; }
+
 /* ---------- 비밀번호 변경 ---------- */
 .pw-chip { color: var(--warn); border-color: var(--warn); }
 .pw-server-text { margin: 6px 0; padding: 6px 8px; max-height: 9em; overflow: auto; white-space: pre-wrap; background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; font-family: var(--mono, Consolas, monospace); font-size: .82rem; }

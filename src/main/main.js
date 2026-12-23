@@ -305,7 +305,7 @@ function registerIpc() {
     return { id, ...t.encInfo() };
   });
   /* ---- 내 PC 터미널 ---- */
-  handle('localterm:shells', () => localShells().map(({ id, label }) => ({ id, label })));
+  handle('localterm:shells', () => localShells().map(({ id, label, short, desc }) => ({ id, label, short, desc })));
   handle('localterm:open', (shellId, cols, rows, cwd) => {
     const id = newId('t');
     const t = new LocalTerminal(id, send);
