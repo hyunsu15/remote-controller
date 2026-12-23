@@ -29,7 +29,8 @@
       "target": "portable"
     },
     "portable": {
-      "artifactName": "RemoteManager-${version}-portable.exe"
+      "artifactName": "RemoteManager-${version}-portable.exe",
+      "unpackDirName": true
     }
   },
   "license": "MIT",
