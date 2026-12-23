@@ -206,8 +206,10 @@ const App = {
     list = list.filter((t) => includePinned || !t.pinned);
     if (!list.length) { if (skipped) toast('고정된 탭은 일괄 닫기에서 제외됩니다.', 'info', 1800); return; }
     const live = list.filter((t) => t.kind === 'term' && t.state === 'open').length;
+    const pc = list.find((t) => t.kind === 'local' && t.dock.panel); // 실행 중인 내 PC 명령은 따로 확인
+    if (pc && !(await pc.dock.panel.okToKill('탭 닫기', '닫기'))) return;
     if (live && Settings.get('confirmCloseTerm')) {
-      const files = list.map((t) => (t instanceof FilesTab ? t : t.dock && t.dock.files)).filter(Boolean);
+      const files = list.map((t) => (t instanceof FilesTab ? t : t.kind === 'term' && t.dock && t.dock.files)).filter(Boolean);
       const note = await Edits.note(files, true);
       const ok = await confirmBox('탭 닫기', `탭 ${list.length}개를 닫습니다${live ? ` (연결된 터미널 ${live}개 포함)` : ''}. 계속할까요?${note ? '\n\n' + note : ''}`, { ok: '닫기' });
       if (!ok) { for (const f of files) f.editsTold = false; return; }
@@ -223,7 +225,7 @@ const App = {
       info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote : undefined, view: tab.lastView };
     } else if (tab.kind === 'tail' && tab.profile) {
       info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^📜 /, '') } };
-    } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title };
+    } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title, view: tab.lastView };
     if (!info) return;
     this.closedStack.push(info);
     if (this.closedStack.length > 20) this.closedStack.shift();
@@ -234,7 +236,12 @@ const App = {
     if (!info) return toast('다시 열 탭이 없습니다.', 'info', 1500);
     if (info.kind === 'scripts') return this.openScripts();
     if (info.kind === 'batch') return this.openBatch();
-    if (info.kind === 'local') return this.openLocal();
+    if (info.kind === 'local') {
+      if (this.tabs.some((t) => t.kind === 'local')) return this.openLocal();
+      const t = this.openLocal(), lv = info.view || {};
+      if (lv.term) t.whenReady.then(() => { t.dock.toggle(true); if (lv.hostHidden) t.dock.setHost(false); });
+      return t;
+    }
     const p = (info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id));
     if (!p) return toast('서버 목록에서 삭제되어 다시 열 수 없습니다.', 'error');
     if (info.kind === 'tail') return this.openTail({ ...info.src, profile: p });
@@ -422,7 +429,7 @@ const App = {
     return this.addTab(new FilesTab(profile, opts));
   },
 
-  /** 💻 내 PC 파일 (서버 연결 없음) — 하나만 열고 다시 누르면 그 탭으로 */
+  /** 💻 내 PC 파일·터미널 (서버 연결 없음) — 하나만 열고 다시 누르면 그 탭으로 */
   openLocal() {
     const ex = this.tabs.find((t) => t.kind === 'local');
     if (ex) return this.activate(ex);

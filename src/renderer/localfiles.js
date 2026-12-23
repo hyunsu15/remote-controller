@@ -1,5 +1,6 @@
 'use strict';
-/* 💻 내 PC 파일: 서버와 상관없이 이 PC 안에서 파일·폴더를 복사/이동하는 탭
+/* 💻 내 PC 파일·터미널: 서버와 상관없이 이 PC 안에서 파일·폴더를 복사/이동하고 셸을 쓰는 탭
+ *   - [⌨ 터미널] 을 켜면 지금 패널의 폴더에서 PowerShell/cmd/Git Bash (localterm.js)
  *   - 왼쪽/오른쪽 두 패널 사이로 끌어다 놓기 = 복사, Shift 누른 채 놓기 = 이동
  *   - 즐겨찾기 폴더 위로 바로 끌어다 놓기 (그 폴더를 열지 않아도 됨)
  *   - Ctrl+C / Ctrl+X / Ctrl+V, F6(반대쪽으로 복사) / Shift+F6(이동), Ctrl+Z 되돌리기
@@ -10,13 +11,14 @@ const LocalClip = { items: null, move: false, from: null }; // 앱 안 클립보
 class LocalFilesTab {
   constructor() {
     this.kind = 'local';
-    this.title = '💻 내 PC 파일';
+    this.title = '💻 내 PC';
     this.color = '#2bb3a3';
     this.state = 'local'; // 탭 점: 연결 표시(초록) 대신 내 PC 색
     this.uid = 'lt' + (++tabUidSeq);
     this.favKey = 'pcFavorites';
     // 처음: 예전 로컬 즐겨찾기를 가져와서 시작
     if (localStorage.getItem(this.favKey) == null) localStorage.setItem(this.favKey, localStorage.getItem('localBookmarks') || '[]');
+    this.whenReady = new Promise((r) => { this.setReady = r; }); // 두 패널의 첫 폴더가 열림
     this.lastOp = null; // { ids, text } 되돌리기용
     this.running = new Map(); // 작업 id → 상태
     this.build();
@@ -58,29 +60,34 @@ class LocalFilesTab {
     });
 
     this.tip = this.buildTip();
-    this.hint = el('div.pc-drag-hint.hidden');
+    this.dock = new LocalDock(this);
     this.el = el('div.tabview.files-view.pc-view',
       el('div.toolbar',
-        el('span.pc-badge', { title: '이 탭은 서버에 연결하지 않습니다. 이 PC 안의 폴더끼리만 복사/이동합니다.' }, '💻 내 PC 전용'),
+        el('span.pc-badge', { title: '이 탭은 서버에 연결하지 않습니다. 이 PC 의 폴더와 셸만 씁니다.' }, '💻 내 PC 전용'),
         this.copyBtn, this.moveBtn,
         el('button.btn.small', { title: '복사(Ctrl+C) / 잘라내기(Ctrl+X) 한 것을 지금 패널의 폴더에 붙여넣기 (Ctrl+V)', onclick: () => this.paste(this.activePane) }, '📥 붙여넣기'),
         this.undoBtn,
-        el('span.tb-sep'),
-        el('button.btn.small', { title: '왼쪽과 오른쪽 폴더 맞바꾸기', onclick: () => this.swap() }, '⇄ 맞바꾸기'),
-        el('button.btn.small', { title: '반대쪽 패널도 지금 폴더로 열기', onclick: () => this.otherPane(this.activePane).go(this.activePane.cwd) }, '⇉ 같은 폴더'),
         el('span.spacer'),
         el('button.btn.small', { title: '하위 폴더 전체에서 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 파일 찾기'),
-        el('button.btn.small', { title: '파일 내용에서 찾기 (Ctrl+Shift+F)', onclick: () => ContentSearch.open(this.activePane) }, '🔎 내용 검색'),
-        el('button.btn.small', { title: '사용법 다시 보기', onclick: () => { this.tip.classList.remove('hidden'); localStorage.removeItem('pcTipDone'); } }, '사용법')),
+        moreBtn('파일', () => this.moreItems())),
       this.tip,
       el('div.pc-body', this.side, sideSplit, this.body),
-      this.hint);
-    this.el.addEventListener('dragleave', (e) => { if (!this.el.contains(e.relatedTarget)) this.hideHint(); });
-    this.el.addEventListener('drop', () => this.hideHint(), true);
-    this.el.addEventListener('dragend', () => this.hideHint(), true);
-    document.addEventListener('keyup', (e) => { if (e.key === 'Shift' && this._hintTarget) this.drawHint(e.shiftKey); });
+      this.dock.split, this.dock.wrap);
+    this.dock.attach();
     this.renderSide();
     this.drawButtons();
+  }
+
+  /** 툴바 [⋯ 파일 더보기] */
+  moreItems() {
+    return [
+      { label: '🔎 파일 내용에서 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      '-',
+      { label: '⇄ 왼쪽·오른쪽 폴더 맞바꾸기', action: () => this.swap() },
+      { label: '⇉ 반대쪽도 지금 폴더로 열기', action: () => this.otherPane(this.activePane).go(this.activePane.cwd) },
+      '-',
+      { label: '💡 사용법 다시 보기', action: () => { this.tip.classList.remove('hidden'); localStorage.removeItem('pcTipDone'); } },
+    ];
   }
 
   buildTip() {
@@ -90,7 +97,8 @@ class LocalFilesTab {
         el('li', el('b', '왼쪽'), '과 ', el('b', '오른쪽'), '에 각각 폴더를 엽니다. 위쪽 경로 칸의 폴더 이름을 누르거나, 왼쪽 ', el('b', '⭐ 즐겨찾기 / 📍 빠른 위치'), '를 누르세요.'),
         el('li', '파일을 반대쪽으로 ', el('b', '끌어다 놓으면 복사'), ', ', el('kbd', 'Shift'), ' 를 누른 채 놓으면 ', el('b', '이동'), '입니다. 위 버튼이나 ', el('kbd', 'F6'), ' (이동은 ', el('kbd', 'Shift+F6'), ') 도 됩니다.'),
         el('li', '자주 쓰는 폴더는 왼쪽 ', el('b', '⭐ 즐겨찾기'), '로 끌어다 놓아 두세요. 그다음부터는 폴더를 열 필요 없이 ', el('b', '즐겨찾기 이름 위로 파일을 바로 끌어다 놓으면'), ' 그 폴더로 들어갑니다.'),
-        el('li', el('kbd', 'Ctrl+C'), ' / ', el('kbd', 'Ctrl+X'), ' → 넣을 폴더에서 ', el('kbd', 'Ctrl+V'), ' 도 탐색기처럼 됩니다. 실수했으면 ', el('b', '↶ 되돌리기'), ' (', el('kbd', 'Ctrl+Z'), ').')),
+        el('li', el('kbd', 'Ctrl+C'), ' / ', el('kbd', 'Ctrl+X'), ' → 넣을 폴더에서 ', el('kbd', 'Ctrl+V'), ' 도 탐색기처럼 됩니다. 실수했으면 ', el('b', '↶ 되돌리기'), ' (', el('kbd', 'Ctrl+Z'), ').'),
+        el('li', '명령을 치려면 위의 ', el('b', '⌨ 터미널'), '을 켜거나 폴더 우클릭 → ', el('b', '이 폴더에서 터미널'), '.')),
       el('button.btn.small.primary', { onclick: () => { tip.classList.add('hidden'); localStorage.setItem('pcTipDone', '1'); } }, '알겠어요'));
     return tip;
   }
@@ -123,6 +131,7 @@ class LocalFilesTab {
 
   onLocalCwd(pane, p) {
     localStorage.setItem('pcLast_' + pane.pid, p);
+    if (pane === this.activePane && this.dock.filesDir()) this.dock.onFilesCwd(p);
     if (this.side) this.side.querySelectorAll('.pc-item').forEach((r) => this.markRow(r));
     // 처음 연 공유 폴더는 "🌐 네트워크 공유" 최근 목록에 나오도록
     if (NetShare.isUnc(p) && !NetShare.recent().some((x) => x.toLowerCase() === (NetShare.root(p) || '').toLowerCase())) setTimeout(() => this.renderSide(), 50);
@@ -305,12 +314,12 @@ class LocalFilesTab {
       if (!t.includes(DND_TYPE) && !t.includes('Files')) return;
       e.preventDefault(); e.stopPropagation();
       e.dataTransfer.dropEffect = e.shiftKey ? 'move' : 'copy';
-      row.classList.add('drop-hover');
-      this.dragHint(e, p.label);
+      FileDrag.hover(row);
+      this.dragHint(e, `${p.label} 폴더 안에`);
     });
-    row.addEventListener('dragleave', (e) => { if (!row.contains(e.relatedTarget)) row.classList.remove('drop-hover', 'reorder'); });
+    row.addEventListener('dragleave', (e) => { if (row.contains(e.relatedTarget)) return; row.classList.remove('reorder'); if (FileDrag.hoverEl === row) FileDrag.leave(); });
     row.addEventListener('drop', (e) => {
-      row.classList.remove('drop-hover', 'reorder');
+      row.classList.remove('reorder');
       const t = e.dataTransfer.types;
       if (fav && t.includes('application/x-rm-fav')) {
         e.preventDefault();
@@ -322,7 +331,7 @@ class LocalFilesTab {
       }
       if (!t.includes(DND_TYPE) && !t.includes('Files')) return;
       e.preventDefault(); e.stopPropagation();
-      this.dropFromEvent(e, p.path);
+      this.dropData(this.dropDataOf(e), p.path);
     });
     return row;
   }
@@ -368,6 +377,7 @@ class LocalFilesTab {
     showMenu(e.clientX, e.clientY, [
       { label: '왼쪽에서 열기', action: () => this.a.go(p.path) },
       { label: '오른쪽에서 열기', action: () => this.b.go(p.path) },
+      { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.termCd(p.path) },
       { label: '탐색기에서 보기', action: () => api.call('local:reveal', p.path) },
       '-',
       this.activePane.selected().length && { label: `고른 ${this.activePane.selected().length}개를 여기로 복사`, action: () => this.run(this.activePane.selected(), p.path, false) },
@@ -396,15 +406,14 @@ class LocalFilesTab {
       const t = e.dataTransfer.types;
       if (!t.includes(DND_TYPE) && !t.includes('Files')) return;
       e.preventDefault(); e.stopPropagation();
-      e.dataTransfer.dropEffect = 'link';
-      zone.classList.add('drop-hover');
+      e.dataTransfer.dropEffect = 'copy';
+      FileDrag.hover(zone);
       this.dragHint(e, null, '⭐ 즐겨찾기에 추가 (복사하지 않음)');
     });
-    zone.addEventListener('dragleave', () => zone.classList.remove('drop-hover'));
+    zone.addEventListener('dragleave', () => { if (FileDrag.hoverEl === zone) FileDrag.leave(); });
     zone.addEventListener('drop', async (e) => {
-      zone.classList.remove('drop-hover');
       e.preventDefault(); e.stopPropagation();
-      const items = await this.itemsFromEvent(e);
+      const items = await this.itemsFrom(this.dropDataOf(e));
       if (!items) return;
       const dirs = items.filter((x) => x.isDir).map((x) => x.path);
       if (!dirs.length) return toast('폴더만 즐겨찾기에 넣을 수 있습니다. 파일은 그 파일이 있는 폴더를 넣어 주세요.', 'info', 3500);
@@ -413,51 +422,33 @@ class LocalFilesTab {
   }
 
   /* ---------- 끌어 놓기 안내 ---------- */
-  dragHint(e, destName, fixed) {
-    this._hintTarget = { destName, fixed };
-    this._hintPos = [e.clientX, e.clientY];
-    this.drawHint(e.shiftKey);
+  dragHint(e, dest, fixed) {
+    const src = FileDrag.source(e);
+    if (src && src.isRemote && !fixed) return FileDrag.hint(e, `⬇ 다운로드 → ${dest}`);
+    FileDrag.hint(e, fixed || `${e.shiftKey ? '✂ 이동' : '📋 복사'} → ${dest}${e.shiftKey ? '' : '   (Shift: 이동)'}`, !fixed && e.shiftKey);
   }
-
-  drawHint(shift) {
-    const t = this._hintTarget;
-    if (!t) return;
-    this.hint.textContent = t.fixed || `${shift ? '✂ 이동' : '📋 복사'} → ${t.destName || ''}${shift ? '' : '   (Shift: 이동)'}`;
-    this.hint.classList.toggle('move', !t.fixed && shift);
-    this.hint.classList.remove('hidden');
-    const [x, y] = this._hintPos;
-    this.hint.style.left = x + 16 + 'px';
-    this.hint.style.top = y + 18 + 'px';
-  }
-
-  hideHint() { this._hintTarget = null; this.hint.classList.add('hidden'); }
 
   /* ---------- 끌어 놓기 / 복사 / 이동 ---------- */
-  async itemsFromEvent(ev) {
-    const raw = ev.dataTransfer.getData(DND_TYPE);
-    if (raw) {
-      const d = JSON.parse(raw);
-      return d.items; // 다른 탭의 내 PC 패널에서 끌어온 것도 내 PC 경로
-    }
+  dropDataOf(ev) { return { raw: ev.dataTransfer.getData(DND_TYPE), files: [...ev.dataTransfer.files], move: ev.shiftKey }; }
+
+  async itemsFrom({ raw, files }) {
+    if (raw) return JSON.parse(raw).items; // 다른 탭의 내 PC 패널에서 끌어온 것도 내 PC 경로
     // Windows 탐색기에서 끌어온 것
-    const paths = [...ev.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+    const paths = files.map((f) => api.pathForFile(f)).filter(Boolean);
     if (!paths.length) return null;
     return api.call('local:statMany', paths);
   }
 
-  /** Pane 의 setupDrop 에서 호출 */
-  async dropFromEvent(ev, destDir) {
-    const move = ev.shiftKey;
-    this.hideHint();
+  /** Pane 의 setupDrop 과 왼쪽 목록에서 호출. data: { raw, files, move } */
+  async dropData(data, destDir) {
     // 서버 파일 탭의 원격 패널에서 끌어옴 → 그 탭에서 여기로 다운로드
-    const raw = ev.dataTransfer.getData(DND_TYPE);
-    if (raw) {
-      const d = JSON.parse(raw);
+    if (data.raw) {
+      const d = JSON.parse(data.raw);
       const src = d.tabUid !== this.uid && d.side === 'remote' && FilesTabs.get(d.tabUid);
       if (src) return src.transfer('down', d.items, destDir);
     }
-    const items = await this.itemsFromEvent(ev);
-    if (items) this.run(items, destDir, move, { quietSame: true });
+    const items = await this.itemsFrom(data);
+    if (items) this.run(items, destDir, data.move, { quietSame: true });
   }
 
   dropLocal() { return true; } // Pane 에게 "내 PC 탭" 임을 알림
@@ -547,7 +538,7 @@ class LocalFilesTab {
     return false;
   }
 
-  paneMenu(pane, s) {
+  paneMenu(pane, s, one) {
     const other = this.otherPane(pane);
     const where = other === this.b ? '오른쪽' : '왼쪽';
     const favs = this.favs();
@@ -560,6 +551,7 @@ class LocalFilesTab {
       LocalClip.items && { label: `붙여넣기 (${LocalClip.items.length}개)`, key: Keys.label('local.paste'), action: () => this.paste(pane) },
       s.length === 1 && s[0].isDir && !favs.some((b) => b.path === s[0].path) && { label: '⭐ 이 폴더를 즐겨찾기에 추가', action: () => this.addFavs([s[0].path]) },
       !s.length && pane.cwd !== '::drives' && { label: '⭐ 지금 폴더를 즐겨찾기에 추가', action: () => this.addFavs([pane.cwd]) },
+      (one ? one.isDir : !s.length && pane.cwd !== '::drives') && { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.termCd(one ? one.path : pane.cwd) },
     ];
   }
 
@@ -603,14 +595,25 @@ class LocalFilesTab {
         await pane.go(d);
       };
       await Promise.all([start(this.a, find('바탕 화면')), start(this.b, find('다운로드'))]);
+      this.setReady();
       this.renderSide();
     }
-    setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
+    this.focusMain();
+    this.dock.onHostShow();
   }
 
-  applySettings() {}
+  focusMain() { setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0); }
+  /** Ctrl+Shift+R: 터미널을 다시 연다 (파일은 끊길 일이 없음) */
+  reconnect() { return this.dock.reconnect(); }
 
-  async onClose() { return true; }
+  applySettings() { if (this.dock.panel) this.dock.panel.applySettings(); }
+
+  async onClose(noConfirm) {
+    const t = this.dock.panel;
+    if (t && !noConfirm && !(await t.okToKill('탭 닫기', '닫기'))) return false;
+    await this.dock.dispose();
+    return true;
+  }
 }
 
 api.on('xfer:finished', ({ sessId }) => {

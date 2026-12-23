@@ -145,11 +145,17 @@ class TerminalTab {
       L && L.both && { label: `🔗 폴더 따라가기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
       ...(L ? L.menuItems('term').filter((x) => x === '-' || !x.danger) : []),
       '-',
+      ...this.zoomItems(),
+      '-',
+      ...(L ? L.menuItems('term').filter((x) => x.danger) : []),
+    ];
+  }
+
+  zoomItems() {
+    return [
       { label: `글자 크게 (지금 ${this.fontSize})`, key: Keys.label('term.zoomIn'), action: () => this.zoom(1) },
       { label: '글자 작게', key: Keys.label('term.zoomOut'), action: () => this.zoom(-1) },
       this.fontSize !== 14 && { label: '글자 기본 크기(14)로', action: () => Settings.set('termFontSize', 14) },
-      '-',
-      ...(L ? L.menuItems('term').filter((x) => x.danger) : []),
     ];
   }
 
@@ -258,7 +264,7 @@ class TerminalTab {
     const ok = await modal({
       title: `${lines.length}줄을 붙여넣을까요?`, width: 620,
       body: el('div',
-        el('div', `${this.profile.name || this.profile.host} 터미널에 붙여넣습니다. 서버에 따라 줄마다 바로 실행될 수 있습니다.`),
+        el('div', `${this.profile.name || this.profile.host} 터미널에 붙여넣습니다. ${this.isLocal ? '셸' : '서버'}에 따라 줄마다 바로 실행될 수 있습니다.`),
         n > 1 ? el('div.warn', `⚠ 동시 입력 중이라 터미널 ${n}개에 똑같이 들어갑니다.`) : null,
         el('div.paste-view.mono', lines.slice(0, SHOW).join('\n') + (lines.length > SHOW ? `\n… (${lines.length - SHOW}줄 더 있음)` : '')),
         el('label.check', never, ' 다음부터 묻지 않음 (⚙ 환경 설정 → 연결 · 터미널에서 다시 켜기)')),

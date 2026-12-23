@@ -6,6 +6,52 @@ const FilesTabs = new Map(); // uid → FilesTab (탭·터미널에 붙은 패�
 const DND_TYPE = 'application/x-remotemanager';
 let tabUidSeq = 0;
 
+/**
+ * 파일 끌어 놓기 공통: 끄는 중인 패널, 놓일 곳 강조(언제나 한 군데만), 커서 옆 목적지 안내.
+ * 끄는 동안 body.file-drag (탐색기에서 끌어오면 .file-drag-ext 도) 가 붙어 목록 위에 "현재 폴더에 놓기" 칸이 보인다.
+ */
+const FileDrag = {
+  src: null, // 앱 안에서 끌 때 그 패널
+  hoverEl: null,
+  hintEl: null,
+  isFiles: (ev) => ev.dataTransfer.types.includes(DND_TYPE) || ev.dataTransfer.types.includes('Files'),
+  source(ev) { return ev.dataTransfer.types.includes(DND_TYPE) ? this.src : null; },
+  begin(pane) { this.end(); this.src = pane; pane.el.classList.add('drag-src'); },
+  hover(node) {
+    if (this.hoverEl === node) return;
+    if (this.hoverEl) this.hoverEl.classList.remove('drop-hover');
+    this.hoverEl = node;
+    if (node) node.classList.add('drop-hover');
+  },
+  hint(ev, text, move) {
+    if (!this.hintEl) document.body.append(this.hintEl = el('div.drag-hint.hidden'));
+    const h = this.hintEl;
+    h.textContent = text;
+    h.classList.toggle('move', !!move);
+    h.classList.remove('hidden');
+    // 화면 오른쪽·아래 끝에서는 커서의 반대쪽에
+    h.style.left = Math.max(4, Math.min(ev.clientX + 16, innerWidth - h.offsetWidth - 6)) + 'px';
+    h.style.top = (ev.clientY + 18 + h.offsetHeight > innerHeight ? ev.clientY - h.offsetHeight - 10 : ev.clientY + 18) + 'px';
+  },
+  hideHint() { if (this.hintEl) this.hintEl.classList.add('hidden'); },
+  leave() { this.hover(null); this.hideHint(); },
+  end() {
+    this.leave();
+    if (this.src) this.src.el.classList.remove('drag-src');
+    this.src = null;
+    document.body.classList.remove('file-drag', 'file-drag-ext');
+  },
+};
+document.addEventListener('dragover', (ev) => {
+  if (!FileDrag.isFiles(ev)) return;
+  document.body.classList.add('file-drag');
+  document.body.classList.toggle('file-drag-ext', !ev.dataTransfer.types.includes(DND_TYPE));
+}, true);
+document.addEventListener('dragover', () => FileDrag.leave()); // 여기까지 올라온 것은 아무 데도 놓을 수 없는 자리
+document.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) { FileDrag.leave(); document.body.classList.remove('file-drag', 'file-drag-ext'); } });
+document.addEventListener('dragend', () => FileDrag.end(), true);
+document.addEventListener('drop', () => setTimeout(() => FileDrag.end(), 0), true); // 놓은 곳이 먼저 처리한 뒤에
+
 class Pane {
   /** opts (내 PC 탭): { id: 저장 키, title: 패널 이름, cls: CSS 클래스 } */
   constructor(tab, side, opts = {}) {
@@ -73,17 +119,21 @@ class Pane {
       onclick: () => { this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : 1 }; localStorage.setItem('sort_' + this.side, JSON.stringify(this.sort)); this.renderList(); },
     }, label, el('span.sort-ind'))));
     this.listEl = el('div.flist', { tabIndex: 0 });
+    this.dropBar = el('div.drop-here'); // 끄는 동안 열 제목 자리에 보이는 "현재 폴더에 놓기"
+    this.tableEl = el('div.ftable', this.thead, this.listEl, this.dropBar);
     // 아래 상태줄: 항목 수 + (서버) 한글 인코딩
     this.status = el('span.ps-text');
     const foot = el('div.pane-status', this.status, this.encSel ? labeledEnc(this.encSel) : null);
     this.overlay = el('div.pane-overlay.hidden');
-    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, el('div.ftable', this.thead, this.listEl), foot, this.overlay);
+    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, this.tableEl, foot, this.overlay);
+    if (!this.isRemote && !this.tab.dropLocal) this.el.classList.add('no-ext'); // 서버 화면의 내 PC 쪽은 탐색기에서 끌어온 것을 받지 않는다
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
     // 파일 줄은 자기 메뉴를 띄우므로 여기는 빈 곳과 맨 위 ".." 줄 → 지금 폴더 메뉴
     this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); this.sel.clear(); this.paintSel(); this.menu(e); });
     this.setupDrop(this.listEl, null);
+    this.setupDrop(this.dropBar, null);
   }
 
   /** 이 패널에 할 일. 서버 화면은 [⋯ 파일 더보기] 안에, 내 PC 파일 정리는 경로 줄의 [⋯] 에 */
@@ -106,6 +156,9 @@ class Pane {
     localStorage.setItem('hidden_' + this.side, this.showHidden ? 'yes' : 'no');
     this.renderList();
   }
+
+  /** 현재 폴더 이름만 (맨 위 폴더면 경로 그대로) */
+  dirName() { return this.cwd.split(/[\\/]/).filter(Boolean).pop() || this.cwd; }
 
   displayPath() { return this.cwd === '::drives' ? '내 PC' : this.cwd; }
 
@@ -138,6 +191,7 @@ class Pane {
       this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
       this.pathInput.value = this.displayPath();
       this.crumbs.render();
+      this.dropBar.textContent = p === '::drives' ? '' : `📂 현재 폴더(${this.dirName()})에 놓기`;
       this.renderList();
       if (this.isRemote) {
         if (this.tab.lastRemote !== p) this.tab.onRemoteCwd(p);
@@ -663,6 +717,8 @@ class Pane {
     const items = this.selected().map((x) => ({ path: x.path, name: x.name, isDir: x.isDir, isLink: x.isLink, size: x.size, mtime: x.mtime }));
     this._dragging = true;
     setTimeout(() => (this._dragging = false), 0);
+    FileDrag.begin(this);
+    this.dragPaths = new Set(items.map((x) => x.path));
     ev.dataTransfer.effectAllowed = 'copyMove';
     ev.dataTransfer.setData(DND_TYPE, JSON.stringify({ tabUid: this.tab.uid, side: this.side, pid: this.pid, items }));
     ev.dataTransfer.setData('text/plain', items.map((x) => x.path).join('\n'));
@@ -672,34 +728,74 @@ class Pane {
     setTimeout(() => ghost.remove(), 0);
   }
 
-  /** target: null(현재 폴더) | '..'(상위) | 폴더 entry */
+  /** 폴더 줄에서 아이콘·이름 위인지. 그 옆의 빈 곳과 크기·날짜 칸은 "현재 폴더" 로 본다 (이름이 짧아도 잡기 쉽게 최소 폭을 둠) */
+  overName(row, ev) {
+    const n = row.querySelector('.fname');
+    return ev.clientX <= Math.max(n.getBoundingClientRect().right + 6, row.getBoundingClientRect().left + 90);
+  }
+
+  /** 끌어 놓으면 할 일 (커서 옆 안내) */
+  dropVerb(ev) {
+    const src = FileDrag.source(ev);
+    const fromServer = !!src && src.isRemote;
+    if (this.tab.dropLocal && !fromServer) return ev.shiftKey ? '✂ 이동' : '📋 복사';
+    if (src === this) return '✂ 이동';
+    if (this.isRemote) return fromServer ? '⇄ 서버로 전송' : '⬆ 업로드';
+    return fromServer ? '⬇ 다운로드' : '📋 복사';
+  }
+
+  /** target: null(현재 폴더) | '..'(상위) | 폴더 entry (경로 칸은 {path, name}) */
   setupDrop(node, target) {
+    const isRow = node.classList.contains('dir');
+    const here = !target;
     const accept = (ev) => {
       const t = ev.dataTransfer.types;
       return t.includes(DND_TYPE) || (t.includes('Files') && (this.isRemote || !!this.tab.dropLocal));
     };
+    // 폴더 줄이라도 이름이 아닌 곳이면 목록(현재 폴더)에 넘긴다. 같은 패널 안에서는 현재 폴더에 놓을 일이 없어 줄 전체가 폴더
+    const pass = (ev) => isRow && FileDrag.source(ev) !== this && !this.overName(node, ev);
+    // 놓아도 바뀌는 것이 없거나 놓을 수 없는 곳
+    const useless = (ev) => {
+      if (here && (!this.cwd || this.cwd === '::drives')) return true;
+      if (FileDrag.source(ev) !== this) return false;
+      return here || target.path === this.cwd || (isRow && this.dragPaths.has(target.path));
+    };
+    const label = () => {
+      if (here) return `현재 폴더 ${this.dirName()} 에`;
+      if (target === '..') return '상위 폴더에';
+      return `${target.compact ? target.compact.label : target.name || target.path} 폴더 안에`;
+    };
     node.addEventListener('dragover', (ev) => {
-      if (!accept(ev)) return;
+      if (!accept(ev) || pass(ev)) return;
       ev.preventDefault();
       ev.stopPropagation();
-      ev.dataTransfer.dropEffect = this.tab.dropLocal && ev.shiftKey ? 'move' : 'copy';
-      if (this.tab.dragHint) this.tab.dragHint(ev, target === '..' ? '상위 폴더' : target ? target.name || target.path : this.cwd);
-      node.classList.add('drop-hover');
+      if (useless(ev)) { ev.dataTransfer.dropEffect = 'none'; return FileDrag.leave(); }
+      const verb = this.dropVerb(ev), move = verb.endsWith('이동');
+      ev.dataTransfer.dropEffect = move ? 'move' : 'copy';
+      FileDrag.hint(ev, `${verb} → ${label()}${verb.endsWith('복사') && this.tab.dropLocal ? '   (Shift: 이동)' : ''}`, move);
+      FileDrag.hover(here ? this.tableEl : node);
     });
-    node.addEventListener('dragleave', (ev) => { if (!node.contains(ev.relatedTarget)) node.classList.remove('drop-hover'); });
+    node.addEventListener('dragleave', (ev) => {
+      const own = here ? this.tableEl : node;
+      if (FileDrag.hoverEl === own && !own.contains(ev.relatedTarget)) FileDrag.leave();
+    });
     node.addEventListener('drop', async (ev) => {
-      node.classList.remove('drop-hover');
-      if (!accept(ev)) return;
+      if (!accept(ev) || pass(ev)) return;
       ev.preventDefault();
       ev.stopPropagation();
+      if (useless(ev)) return;
       let destDir = this.cwd;
       if (target === '..') {
-        destDir = this.isRemote ? (this.cwd.split('/').slice(0, -1).join('/') || '/') : await api.call('local:parent', this.cwd);
+        destDir = this.isRemote ? (this.cwd.split('/').slice(0, -1).join('/') || '/') : null;
       } else if (target) destDir = target.compact ? target.compact.path : target.path;
+      // 끌어온 내용(dataTransfer)은 기다리는 동안 사라지므로 먼저 읽는다
+      const raw = ev.dataTransfer.getData(DND_TYPE);
+      const files = [...ev.dataTransfer.files];
+      const move = ev.shiftKey;
+      if (!destDir) destDir = await api.call('local:parent', this.cwd);
       if (destDir === '::drives') return toast('드라이브 목록에는 놓을 수 없습니다.', 'error');
 
-      if (this.tab.dropLocal) return this.tab.dropFromEvent(ev, destDir);
-      const raw = ev.dataTransfer.getData(DND_TYPE);
+      if (this.tab.dropLocal) return this.tab.dropData({ raw, files, move }, destDir);
       if (raw) {
         const d = JSON.parse(raw);
         if (d.tabUid !== this.tab.uid) return this.tab.dropFromOtherTab(d, this, destDir);
@@ -707,7 +803,7 @@ class Pane {
         return this.tab.transfer(this.isRemote ? 'up' : 'down', d.items, destDir);
       }
       // Windows 탐색기에서 끌어온 파일/폴더 → 업로드
-      const paths = [...ev.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+      const paths = files.map((f) => api.pathForFile(f)).filter(Boolean);
       if (!paths.length) return;
       const items = await api.call('local:statMany', paths);
       this.tab.transfer('up', items, destDir);

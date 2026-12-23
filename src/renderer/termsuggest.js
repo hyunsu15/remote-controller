@@ -53,7 +53,8 @@ class TermSuggest {
     this.term.onResize(() => this.reset());
   }
 
-  get enabled() { return Settings.get('termSuggest') !== false; }
+  // 내 PC 셸은 자기 기록 제안(PSReadLine 등)이 있어 겹치지 않게 끈다
+  get enabled() { return !this.tab.isLocal && Settings.get('termSuggest') !== false; }
   get buf() { return this.term.buffer.active; }
 
   /** 셸로 보내는 사용자 입력마다 (보내기 전에) 호출 */

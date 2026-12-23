@@ -272,7 +272,7 @@ class PathCrumbs {
         onclick: () => { if (!last) this.pane.go(p.path); else this.edit(); },
         oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); this.subMenu(e, p, ps[i + 1], last); },
       }, p.label);
-      if (p.path !== '::drives') this.pane.setupDrop(c, { path: p.path });
+      if (p.path !== '::drives') this.pane.setupDrop(c, { path: p.path, name: p.label });
       const sep = el('span.crumb-sep', { title: `${p.label} 안의 폴더 목록`, onclick: (e) => this.subMenu(e, p, ps[i + 1], last) }, '›');
       this.el.append(el('span.crumb-seg', c, sep));
     });

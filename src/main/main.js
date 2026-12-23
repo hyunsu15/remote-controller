@@ -12,6 +12,7 @@ const pwc = require('./pwchange');
 const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
 const localfs = require('./localfs');
+const { LocalTerminal, shells: localShells } = require('./localterm');
 const { TransferManager } = require('./transfer');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
@@ -24,7 +25,7 @@ const { RemoteEdits } = require('./editor');
 let win = null;
 let store, knownHosts, transfers, scriptStore, scheduler;
 const localRuns = new Map(); // runId → LocalRun
-const terms = new Map();   // id → TerminalSession
+const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
 const editAsks = new Map(); // 덮어쓸지 묻는 중 id → resolve
 const tails = new Map();   // id → TailSession
@@ -140,11 +141,14 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
   win.on('close', (e) => {
-    const active = terms.size + fsSess.size;
+    const local = [...terms.values()].filter((t) => t.local);
+    const active = terms.size - local.length + fsSess.size;
+    const running = local.filter((t) => t.busy).length; // 그냥 떠 있는 내 PC 터미널은 묻지 않는다
     const busy = transfers.list().filter((j) => j.status === 'running' || j.status === 'queued').length;
     const ed = edits.summary();
-    if (active === 0 && busy === 0 && !ed.unsent.length) return;
-    const head = active || busy ? `열린 연결 ${active}개${busy ? `, 진행 중인 전송 ${busy}건` : ''}이 있습니다. ` : '';
+    if (active === 0 && busy === 0 && !running && !ed.unsent.length) return;
+    const open = [active && `열린 연결 ${active}개`, busy && `진행 중인 전송 ${busy}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
+    const head = open.length ? `${open.join(', ')}${/건$/.test(open[open.length - 1]) ? '이' : '가'} 있습니다. ` : '';
     const detail = ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`
       : ed.open ? `편집하려고 연 서버 파일 ${ed.open}개는 종료한 뒤 저장하면 서버에 올라가지 않습니다.` : undefined;
     const r = dialog.showMessageBoxSync(win, {
@@ -300,6 +304,24 @@ function registerIpc() {
     terms.set(id, t);
     return { id, ...t.encInfo() };
   });
+  /* ---- 내 PC 터미널 ---- */
+  handle('localterm:shells', () => localShells().map(({ id, label }) => ({ id, label })));
+  handle('localterm:open', (shellId, cols, rows, cwd) => {
+    const id = newId('t');
+    const t = new LocalTerminal(id, send);
+    const r = t.open(shellId, cols, rows, cwd);
+    terms.set(id, t);
+    return { id, ...r };
+  });
+  handle('localterm:busy', (id) => { const t = terms.get(id); return !!(t && t.local && t.busy); });
+  /** 폴더 옮기기. 명령이 실행 중이면 그 프로그램에 입력되므로 보내지 않고 false */
+  handle('localterm:cd', (id, dir) => {
+    const t = terms.get(id);
+    if (!t || !t.local || t.busy) return false;
+    t.cd(dir);
+    return true;
+  });
+
   ipcMain.on('term:write', (_e, id, data) => { const t = terms.get(id); if (t) t.write(data); });
   ipcMain.on('term:resize', (_e, id, cols, rows) => { const t = terms.get(id); if (t) t.resize(cols, rows); });
   handle('term:setEncoding', (id, e) => { const t = terms.get(id); if (t) { t.setEncoding(e); return t.encInfo(); } });

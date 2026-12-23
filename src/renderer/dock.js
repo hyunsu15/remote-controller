@@ -59,7 +59,7 @@ class Dock {
     this.split.addEventListener('dblclick', () => this.snap());
     // 터미널 툴바에 들어가는 연결 버튼 (어느 쪽이 위든 터미널 쪽)
     this.cdBtn = el('button.btn.small', {
-      onclick: () => this.termCd(this.files && this.files.remote.cwd),
+      onclick: () => this.termCd(this.filesDir()),
       onmouseenter: (e) => { e.currentTarget.title = this.cdTitle(); },
       title: this.cdTitle(),
     }, '📂 터미널을 이 폴더로');
@@ -72,8 +72,12 @@ class Dock {
     Dock.all.add(this);
   }
 
+  /** 파일 쪽에 지금 열린 폴더 (터미널을 옮길 곳). 내 PC 는 LocalDock 이 바꿔 쓴다 */
+  filesDir() { return this.files && this.files.remote.cwd; }
+  makeTerm(opts) { return new TerminalTab(this.host.profile, opts); }
+
   cdTitle() {
-    const d = this.files && this.files.remote.cwd;
+    const d = this.filesDir();
     return `서버 파일 패널에 열린 폴더로 터미널을 옮깁니다${d ? `\ncd ${d}` : ' (cd)'}`;
   }
 
@@ -207,6 +211,7 @@ class Dock {
     if (Math.abs(cur - small) < 12 && this.prevH) { this.setTermH(this.prevH); this.prevH = null; }
     else { this.prevH = cur; this.setTermH(small); }
   }
+  get paneName() { return '서버 패널'; }
   get termHost() { return this.host.kind === 'term'; }
   get term() { return this.termHost ? this.host : this.panel; }
   get files() { return this.termHost ? this.panel : this.host; }
@@ -283,12 +288,12 @@ class Dock {
         waitTerm: h.state === 'connecting' || (h.state === 'open' && !h.ready),
       });
     } else {
-      this.panel = new TerminalTab(h.profile, {
+      this.panel = this.makeTerm({
         embedded: true, link: this, onState,
         onOpen: (t) => {
           if (t._dockOpened) return; // 처음 연결될 때만 (다시 연결되면 끊기기 전 폴더로 돌아간다)
           t._dockOpened = true;
-          const d = this.pendingCd || (this.files && this.files.remote.cwd);
+          const d = this.pendingCd || this.filesDir();
           this.pendingCd = null;
           if (d) setTimeout(() => this.termCd(d, true), 250);
           else this.cdOnFirstRemote = true; // 원격 패널이 아직 연결 중이면 첫 폴더가 열릴 때 이동
@@ -419,15 +424,15 @@ class Dock {
         DockPrefs.follow = v;
         for (const d of Dock.all) d.drawFollow();
         // 켜는 순간 한 번 맞춘다
-        if (v === 'f2t' || v === 'both') this.termCd(this.files && this.files.remote.cwd, true);
+        if (v === 'f2t' || v === 'both') this.termCd(this.filesDir(), true);
         else if (v === 't2f' && this.term) this.onTermCwd(this.term.cwd);
       },
     });
     showMenu(r.left, r.bottom + 2, [
       { label: '🔗 따라가기 — 한쪽에서 폴더를 옮기면 다른 쪽도', header: true },
       opt('off', '끔'),
-      opt('f2t', '파일 → 터미널   (서버 패널에서 폴더를 옮기면 터미널이 cd)'),
-      opt('t2f', '터미널 → 파일   (터미널에서 cd 하면 서버 패널이 따라옴)'),
+      opt('f2t', `파일 → 터미널   (${this.paneName}에서 폴더를 옮기면 터미널이 cd)`),
+      opt('t2f', `터미널 → 파일   (터미널에서 cd 하면 ${this.paneName}이 따라옴)`),
       opt('both', '양쪽 모두'),
     ]);
   }

@@ -279,11 +279,11 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .dock-wrap.grow { flex: 1 1 0; } /* 터미널 탭에 붙은 파일 패널: 터미널 높이를 뺀 나머지 */
 /* 창이 작으면 터미널부터 줄여 파일 목록이 몇 줄은 보이게 (너무 작으면 터미널도 두세 줄 남김) */
 .has-dock > .dock-wrap.grow { min-height: min(21rem, calc(100% - 8rem)); }
-.has-dock > .files-body { min-height: min(18rem, calc(100% - 11rem)); }
+.has-dock > .files-body, .has-dock > .pc-body { min-height: min(18rem, calc(100% - 11rem)); }
 .has-dock > .term-box { min-height: 3.2rem; }
 @media (max-height: 700px) {
   .has-dock > .dock-wrap.grow { min-height: min(25rem, calc(100% - 10rem)); }
-  .has-dock > .files-body { min-height: min(22rem, calc(100% - 13rem)); }
+  .has-dock > .files-body, .has-dock > .pc-body { min-height: min(22rem, calc(100% - 13rem)); }
   .pc-tip.srv-tip { display: none; }
 }
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -315,7 +315,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .toolbar.compact .status { white-space: nowrap; }
 .has-view .panel-title .pt-name { display: none; } /* 앞의 버튼과 같은 말 반복하지 않게 */
 /* 탭 본체를 끄고 붙은 패널만 보는 상태 */
-.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .dock-split { display: none; }
+.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .dock-split { display: none; }
 .host-hidden > .dock-wrap { flex: 1 1 0 !important; border: 0; }
 .has-dock > .toolbar, .toolbar.compact { cursor: grab; }
 .has-dock > .toolbar .btn, .toolbar.compact .btn, .toolbar select { cursor: pointer; }
@@ -350,15 +350,20 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
   .pane-tools .filter-input { flex: 1 1 44px; min-width: 44px; width: 44px; }
 }
 .filter-input { width: 110px; flex: 0 1 110px; min-width: 60px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
-.ftable { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.ftable { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .flist { flex: 1; overflow: auto; outline: none; }
 .frow { display: flex; align-items: center; height: 1.85rem; padding: 0 4px; border-bottom: 1px solid transparent; white-space: nowrap; cursor: default; }
 .frow:hover { background: var(--row-hover); }
 .frow.sel { background: var(--sel); }
 .flist:focus .frow.sel { background: var(--sel-focus); }
 .frow.bad .fname { color: var(--warn); }
-.frow.drop-hover, .flist.drop-hover { outline: 2px dashed var(--accent); outline-offset: -2px; background: rgba(91, 141, 239, .15); }
+.frow.drop-hover, .ftable.drop-hover { outline: 2px dashed var(--accent); outline-offset: -2px; background: rgba(91, 141, 239, .15); }
 .fhead { background: var(--bg3); color: var(--fg2); font-size: .92rem; border-bottom: 1px solid var(--line); flex: none; }
+/* 끄는 동안 열 제목 자리에 보이는 "현재 폴더에 놓기". 목록이 폴더로 꽉 차 있어도 놓을 자리가 늘 있게 */
+.drop-here { display: none; position: absolute; left: 0; right: 0; top: 0; height: 1.85rem; align-items: center; padding: 0 10px; box-sizing: border-box; background: var(--bg3); border: 1px dashed var(--accent); color: var(--strong); font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; }
+.file-drag .pane:not(.drag-src) .drop-here:not(:empty) { display: flex; }
+.file-drag-ext .pane.no-ext .drop-here { display: none !important; }
+.ftable.drop-hover .drop-here { background: var(--accent2); color: #fff; }
 .fhead .fc { cursor: pointer; }
 .fhead .fc:hover { color: var(--fg); }
 .fc { overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
@@ -711,7 +716,7 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .crumb:hover, .crumb-sep:hover, .crumb-more:hover, .crumb-sep.open { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--strong); }
 .crumb.drop-hover { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: 1px dashed var(--accent); }
 
-/* ---------- 💻 내 PC 파일 (서버 탭과 구별되는 청록색) ---------- */
+/* ---------- 💻 내 PC 파일·터미널 (서버 탭과 구별되는 청록색) ---------- */
 :root { --pc: #2bb3a3; --pc-soft: rgba(43, 179, 163, .16); }
 #btnWelcomeLocal { margin-left: 8px; border-color: var(--pc); background: var(--pc-soft); }
 .tab-dot.local { background: var(--pc); border-radius: 2px; }
@@ -746,8 +751,8 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .srv-tip .btn { flex: none; }
 .pc-tip ol { margin: 0 0 8px; padding-left: 20px; }
 .pc-tip li { margin: 2px 0; }
-.pc-drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--pc); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
-.pc-drag-hint.move { border-color: var(--warn); }
+.drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--accent); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
+.drag-hint.move { border-color: var(--warn); }
 .pc-pick { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; margin-bottom: 8px; }
 .pc-pick .pc-path { overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .xdir.local { color: var(--pc); }

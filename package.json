@@ -19,8 +19,12 @@
     },
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/node-pty/{deps,src,scripts,third_party,build,typings,binding.gyp}{,/**/*}",
+      "!node_modules/node-pty/prebuilds/{darwin-arm64,darwin-x64,win32-arm64}{,/**/*}",
+      "!node_modules/node-pty/**/*.pdb"
     ],
+    "npmRebuild": false,
     "win": {
       "target": "portable"
     },
@@ -35,6 +39,7 @@
     "@xterm/xterm": "^6.0.0",
     "basic-ftp": "^6.2.6",
     "iconv-lite": "^0.7.3",
+    "node-pty": "^1.1.0",
     "ssh2": "^1.17.0"
   },
   "devDependencies": {

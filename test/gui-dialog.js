@@ -119,7 +119,7 @@ app.on('browser-window-created', (_e, win) => {
       const names = await js(`[...document.querySelectorAll('.tabview.active .more-btn')].filter(b => b.offsetParent).map(b => b.textContent).sort()`);
       check('더보기 이름이 구별됨', names.join() === '⋯ 터미널 더보기,⋯ 파일 더보기', names);
       const side = await js(`[...document.querySelectorAll('.side-foot button')].map(b => b.textContent)`);
-      check('왼쪽 아래 버튼', side.join() === '⚡ 일괄 명령,📜 스크립트,💻 내 PC 파일 정리', side);
+      check('왼쪽 아래 버튼', side.join() === '⚡ 일괄 명령,📜 스크립트,💻 내 PC 파일·터미널', side);
       await js(`document.querySelector('#btnProfileMenu').click(); true`);
       check('가져오기/내보내기는 ⋯ 메뉴에', await js(`/다른 프로그램에서 가져오기[^]*내보낸 파일[^]*서버 목록 내보내기/.test(document.querySelector('#ctxMenu').textContent)`)); await js(`hideMenu(); true`);
       await closeAll();

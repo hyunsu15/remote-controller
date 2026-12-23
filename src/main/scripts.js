@@ -598,4 +598,4 @@ function splitArgs(s) {
   return out;
 }
 
-module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, INTERP, stripAnsi };
+module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, INTERP, stripAnsi, findBash };
