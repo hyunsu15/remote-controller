@@ -74,6 +74,25 @@ function runTransfers(fsys, opts) {
       await fsys.remove(dirName + '_변경', true);
       assert.ok(!fs.existsSync(path.join(root, dirName + '_변경')));
     });
+    await t('이름 바꾸기: 같은 이름이 있으면 덮어쓰지 않음, 고르면 덮어쓰기, 대소문자만 바꾸기', async () => {
+      const d = `/이름_${s.port}_${s.encoding}`, disk = (n) => path.join(root, d, n), read = (n) => fs.readFileSync(disk(n), 'utf8');
+      fs.rmSync(path.join(root, d), { recursive: true, force: true });
+      await fsys.mkdir(d);
+      try {
+        fs.writeFileSync(disk('가.txt'), 'A'); fs.writeFileSync(disk('나.txt'), 'BB'); fs.mkdirSync(disk('폴더'));
+        await assert.rejects(fsys.rename(`${d}/가.txt`, `${d}/나.txt`), /같은 이름의 파일이 이미/);
+        await assert.rejects(fsys.rename(`${d}/가.txt`, `${d}/폴더`), /같은 이름의 폴더가 이미/);
+        await assert.rejects(fsys.rename(`${d}/가.txt`, `${d}/폴더`, true), /같은 이름의 폴더가 이미/);
+        assert.deepStrictEqual([read('가.txt'), read('나.txt')], ['A', 'BB']);
+        await fsys.rename(`${d}/가.txt`, `${d}/나.txt`, true);
+        assert.deepStrictEqual([fs.readdirSync(path.join(root, d)).sort(), read('나.txt')], [['나.txt', '폴더'].sort(), 'A']);
+        await fsys.rename(`${d}/나.txt`, `${d}/나.TXT`);
+        assert.ok(fs.readdirSync(path.join(root, d)).includes('나.TXT'));
+        // 덮어쓰다 실패하면 옛 파일이 그대로
+        await assert.rejects(fsys.rename(`${d}/없는것.txt`, `${d}/나.TXT`, true));
+        assert.deepStrictEqual([fs.readdirSync(path.join(root, d)).sort(), read('나.TXT')], [['나.TXT', '폴더'].sort(), 'A']);
+      } finally { fs.rmSync(path.join(root, d), { recursive: true, force: true }); }
+    });
     const upDest = `/업_${s.port}_${s.encoding}`;
     await t('폴더 업로드 (재귀)', async () => {
       await fsys.mkdir(upDest);

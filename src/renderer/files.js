@@ -660,20 +660,35 @@ class Pane {
     const e = this.current();
     if (!e || this.cwd === '::drives') return;
     const input = el('input.input', { value: e.name });
-    const name = await modal({
+    let to = null, busy = false;
+    // 바꾸지 못하면 창을 닫지 않고 이유를 입력칸 아래에 보인다
+    const apply = async () => {
+      const name = input.value.trim();
+      if (!name) return fieldError(input, '이름을 입력하세요.');
+      if (name === e.name) return true;
+      const bad = (this.isRemote ? /[\\/]/ : /[\\/:*?"<>|]/).exec(name);
+      if (bad) return fieldError(input, `이름에 ${bad[0]} 를 쓸 수 없습니다.`);
+      if (busy) return false;
+      busy = true;
+      try {
+        const dst = this.join(this.cwd, name);
+        await this.renameTo(e.path, dst);
+        to = dst;
+        return true;
+      } catch (err) { return fieldError(input, err.message); } finally { busy = false; }
+    };
+    await modal({
       title: '이름 바꾸기', body: el('div', el('div.field-label', e.name + ' →'), input),
-      buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, value: () => input.value.trim() }],
+      buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, validate: apply, value: true }],
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
-    if (!name || name === e.name) return;
-    if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
-    const to = this.join(this.cwd, name);
-    try {
-      await (this.isRemote ? api.call('fs:rename', this.tab.fsId, e.path, to) : api.call('local:rename', e.path, to));
-      await this.refresh();
-      this.selectByPath(to);
-    } catch (err) { toast('이름 변경 실패: ' + err.message, 'error'); }
+    if (!to) return;
+    await this.refresh();
+    this.selectByPath(to);
   }
+
+  /** over: 같은 이름의 파일을 덮어쓴다 (없으면 오류) */
+  renameTo(from, to, over) { return this.isRemote ? api.call('fs:rename', this.tab.fsId, from, to, over) : api.call('local:rename', from, to, over); }
 
   async remove() {
     const s = this.selected();
@@ -846,12 +861,36 @@ class Pane {
     if (!moving.length) return;
     const ok = await confirmBox('이동', `${moving.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' });
     if (!ok) return;
-    for (const x of moving) {
-      const to = this.join(destDir, x.name);
-      try { await (this.isRemote ? api.call('fs:rename', this.tab.fsId, x.path, to) : api.call('local:rename', x.path, to)); }
+    const key = (n) => (this.isRemote ? n : n.toLowerCase());
+    let have;
+    try { have = new Map((await (this.isRemote ? api.call('fs:list', this.tab.fsId, destDir) : api.call('local:list', destDir))).map((x) => [key(x.name), x])); }
+    catch (e) { return toast('이동 실패: ' + e.message, 'error'); }
+    let all = null; // "나머지에도 같은 선택 적용"
+    for (const [i, x] of moving.entries()) {
+      let name = x.name, over = false;
+      const ex = have.get(key(name));
+      if (ex) {
+        const folder = !!(ex.isDir || x.isDir), waiting = moving.slice(i + 1).filter((y) => have.has(key(y.name))).length;
+        const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
+          : await Transfers.conflictBox({ direction: 'move', dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: this.freeName(name, x.isDir, (n) => have.has(key(n))) });
+        if (!r || r.action === 'cancel') break;
+        if (r.applyAll) all = r.action;
+        if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;
+        if (r.action === 'rename') name = this.freeName(name, x.isDir, (n) => have.has(key(n))); else over = true;
+      }
+      const to = this.join(destDir, name);
+      try { await this.renameTo(x.path, to, over); have.set(key(name), { ...x, name, path: to }); }
       catch (e) { toast(`이동 실패 (${x.name}): ${e.message}`, 'error'); }
     }
     this.refresh();
+  }
+
+  /** 겹치지 않는 이름: "보고서 (1).txt" */
+  freeName(name, isDir, taken) {
+    const dot = isDir ? -1 : name.lastIndexOf('.'), base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
+    let i = 1;
+    while (taken(`${base} (${i})${ext}`)) i++;
+    return `${base} (${i})${ext}`;
   }
 }
 

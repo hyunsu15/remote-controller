@@ -417,7 +417,7 @@ function registerIpc() {
   handle('fs:list', (id, p) => getFs(id).list(p));
   handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
   handle('fs:createFile', (id, p) => getFs(id).createFile(p));
-  handle('fs:rename', (id, a, b) => getFs(id).rename(a, b));
+  handle('fs:rename', (id, a, b, over) => getFs(id).rename(a, b, over));
   handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
   handle('fs:remove', async (id, items) => {
     const f = getFs(id);
@@ -487,7 +487,7 @@ function registerIpc() {
   handle('local:list', (p) => localfs.list(p));
   handle('local:parent', (p) => localfs.parent(p));
   handle('local:mkdir', (p) => fs.promises.mkdir(p));
-  handle('local:rename', (a, b) => fs.promises.rename(a, b));
+  handle('local:rename', (a, b, over) => localfs.rename(a, b, over));
   handle('local:trash', async (paths) => { for (const p of paths) await shell.trashItem(p); });
   handle('local:open', (p, how) => opener.openWith(p, how));
   handle('local:createFile', (p) => fs.promises.writeFile(p, '', { flag: 'wx' }));

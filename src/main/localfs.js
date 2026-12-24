@@ -48,6 +48,19 @@ function parent(p) {
   return isUnc(d) ? d.replace(/\\+$/, '') : d; // UNC 루트는 끝 \ 없이 (\\서버\공유)
 }
 
+/** 이름 바꾸기·옮기기. 같은 이름이 있으면 덮어쓰지 않고 오류 (over: 사용자가 덮어쓰기를 골랐을 때만) */
+async function rename(from, to, over) {
+  // 대소문자만 바꾸는 것은 자기 자신이라 괜찮다
+  if (!over && path.resolve(from).toLowerCase() !== path.resolve(to).toLowerCase()) {
+    let st = null;
+    try { st = await fs.promises.lstat(to); } catch (_) {}
+    if (st) throw nameTaken(st.isDirectory());
+  }
+  await fs.promises.rename(from, to);
+}
+
+const nameTaken = (isDir) => new Error(`같은 이름의 ${isDir ? '폴더가' : '파일이'} 이미 있습니다. 다른 이름을 쓰세요.`);
+
 /** Windows 파일명으로 쓸 수 없는 문자 치환 (원격 → 로컬 다운로드 시) */
 function safeLocalName(name) {
   if (process.platform !== 'win32') return name.replace(/\//g, '_');
@@ -212,6 +225,6 @@ async function removePermanent(paths) {
 }
 
 module.exports = {
-  DRIVES, list, parent, drives, safeLocalName, index, compact, home: () => os.homedir(),
+  DRIVES, list, rename, nameTaken, parent, drives, safeLocalName, index, compact, home: () => os.homedir(),
   isUnc, isUncServer, listShares, netUses, isNetwork, isNetworkFresh, connectShare, removePermanent,
 };
