@@ -270,7 +270,7 @@ class ScriptsTab {
 
     // 대상 프로파일
     const targets = new Set(sc.targets || []);
-    const profs = State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p));
+    const profs = Profiles.grouped(State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p))).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
     const tlist = el('div.target-list');
     if (sc.kind === 'local') {
       f.target = el('select.input', el('option', { value: '' }, '(없음 — 환경변수 RM_* 미제공)'),

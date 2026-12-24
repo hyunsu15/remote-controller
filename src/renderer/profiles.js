@@ -38,26 +38,22 @@ const Profiles = {
     const addr = Finder.address(raw);
     if (addr) list.append(this.renderQuick(raw, addr));
     if (q) for (const h of Finder.history(q).filter((h) => h.toLowerCase() !== q)) list.append(this.renderQuick(h, parseAddress(h), true));
-    const groups = new Map();
-    for (const p of items) {
-      const g = p.group || '';
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(p);
-    }
-    const names = [...groups.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'ko')));
-    for (const g of names) {
+    const groups = this.grouped(items);
+    for (const [g, ps] of groups) {
       const collapsed = this.collapsed.has(g) && !q;
-      if (g || names.length > 1) {
+      if (g || groups.length > 1) {
         list.append(el('div.group-head', {
           onclick: () => {
             if (this.collapsed.has(g)) this.collapsed.delete(g); else this.collapsed.add(g);
             localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
             this.render();
           },
-        }, el('span.caret', collapsed ? '▸' : '▾'), g || '(그룹 없음)', el('span.count', String(groups.get(g).length))));
+          oncontextmenu: (e) => { e.preventDefault(); if (g) this.groupMenu(g, e.clientX, e.clientY); },
+          title: g ? '우클릭: 그룹 이름 바꾸기' : '',
+        }, el('span.caret', collapsed ? '▸' : '▾'), g || '(그룹 없음)', el('span.count', String(ps.length))));
       }
       if (collapsed) continue;
-      for (const p of groups.get(g)) list.append(this.renderItem(p));
+      for (const p of ps) list.append(this.renderItem(p));
     }
     if (!State.profiles.length && !q) {
       list.append(el('div.empty', '등록된 서버가 없습니다.', el('br'),
@@ -79,6 +75,45 @@ const Profiles = {
     const n = State.profiles.length;
     for (const id of ['#btnWelcomeAdd', '#btnWelcomeImport', '#welcomeStepAdd']) $(id).style.display = n ? 'none' : '';
     this.renderHome();
+  },
+
+  /** 그룹별로 묶어 왼쪽 목록과 같은 순서로: [[그룹 이름, 서버들], …]. 그룹 없는 서버('')는 맨 뒤 */
+  grouped(items) {
+    const m = new Map();
+    for (const p of items) { const g = p.group || ''; if (!m.has(g)) m.set(g, []); m.get(g).push(p); }
+    return [...m].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'ko')));
+  },
+
+  inGroup(g) { return State.profiles.filter((p) => (p.group || '') === g); },
+
+  groupMenu(g, x, y) {
+    showMenu(x, y, [
+      { label: '그룹 이름 바꾸기…', action: () => this.renameGroup(g) },
+      { label: `📤 "${g}" 그룹 내보내기…`, action: () => this.exportAll(this.inGroup(g).map((p) => p.id)) },
+    ]);
+  },
+
+  async renameGroup(g) {
+    const to = ((await promptText('그룹 이름 바꾸기', `${g} →`, g)) || '').trim();
+    if (!to || to === g) return;
+    const n = this.inGroup(to).length;
+    if (n && !(await confirmBox('그룹 합치기', `"${to}" 그룹이 이미 있습니다 (서버 ${n}개). 두 그룹을 합칠까요?`, { ok: '합치기' }))) return;
+    try {
+      for (const p of this.inGroup(g)) await api.call('profiles:save', { id: p.id, group: to });
+      if (this.collapsed.delete(g) && !n) this.collapsed.add(to);
+      localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
+    } catch (e) { toast('그룹 이름을 바꾸지 못했습니다: ' + e.message, 'error', 5000); }
+    await this.reload();
+  },
+
+  /** 새 서버의 기본 색: 같은 그룹이면 그 그룹의 색, 새 그룹이면 아직 안 쓴 색 */
+  COLORS: ['#e5534b', '#3fb950', '#e3a008', '#a371f7', '#2bb3a3', '#e06fae', '#f0883e', '#8b98a9'],
+  groupColor(g) {
+    if (!g) return '#5b8def';
+    const same = this.inGroup(g).map((p) => p.color || '#5b8def');
+    if (same.length) return same.sort((a, b) => same.filter((c) => c === b).length - same.filter((c) => c === a).length)[0];
+    const used = new Set(State.profiles.map((p) => p.color));
+    return this.COLORS.find((c) => !used.has(c)) || this.COLORS[new Set(State.profiles.map((p) => p.group).filter(Boolean)).size % this.COLORS.length];
   },
 
   /** 열린 탭이 없을 때 가운데 화면: 최근에 쓴 서버 몇 개를 [연결] 버튼과 함께 */
@@ -161,7 +196,7 @@ const Profiles = {
     el('span.badge.' + (p.protocol || 'ssh'), this.protoLabel(p)),
     el('div.pactions',
       el('button.btn.small.primary.pact.go', { onclick: (e) => { e.stopPropagation(); this.connectDefault(p); } }, '연결'),
-      el('button.btn.small.pact.more', { onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, this.openItems(p)); } }, '▾')));
+      el('button.btn.small.pact.more', { onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, [...this.openItems(p), '-', ...this.editItems(p)]); } }, '▾')));
     // 버튼을 빠르게 두 번 눌러도 두 번 연결되지 않게
     item.lastChild.addEventListener('dblclick', (e) => e.stopPropagation());
     return item;
@@ -186,8 +221,7 @@ const Profiles = {
         const go = row.querySelector('.go'), more = row.querySelector('.more'), c = row.querySelector('.tab-count');
         go.textContent = n ? '탭 보기' : '연결';
         go.title = n ? '이 서버의 열린 탭 보기 (더블클릭과 같음)' : '이 서버에 연결 (더블클릭과 같음)';
-        more.title = n ? '새 탭으로 열기' : '터미널만 / 파일만 골라서 열기';
-        more.classList.toggle('hidden', !n && !this.isSSH(p)); // FTP 는 고를 것이 없음
+        more.title = `${n ? '새 탭으로 열기' : this.isSSH(p) ? '터미널만 / 파일만 골라서 열기' : '파일 열기'} · 편집 · 복제 · 삭제`;
         c.classList.toggle('hidden', n < 2);
         c.textContent = `탭 ${n}`;
         c.title = `이 서버로 탭 ${n}개가 열려 있습니다`;
@@ -244,12 +278,42 @@ const Profiles = {
       ] : []),
       '-',
       this.isSSH(p) && { label: '🔑 서버 비밀번호 변경…', action: () => PwChange.forProfile(p) },
-      { label: '편집', key: 'F2', action: () => this.edit(p) },
-      { label: '복제', action: () => this.duplicate(p) },
+      ...this.editItems(p).slice(0, 2),
+      { label: '그룹 옮기기', sub: this.groupItems(p) },
       { label: '📤 이 서버 정보 내보내기…', action: () => this.exportAll([p.id]) },
       p.group && { label: `📤 "${p.group}" 그룹 내보내기…`, action: () => this.exportAll(State.profiles.filter((x) => x.group === p.group).map((x) => x.id)) },
-      { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
+      this.editItems(p)[2],
     ]);
+  },
+
+  /** 그룹 옮기기: 있는 그룹 중에서 고르거나 새로 만든다 */
+  groupItems(p) {
+    const cur = p.group || '';
+    return [
+      ...this.grouped(State.profiles).filter(([g]) => g).map(([g]) => ({ label: (g === cur ? '● ' : '○ ') + g, action: () => this.moveToGroup(p, g) })),
+      { label: (cur ? '○ ' : '● ') + '그룹 없음', action: () => this.moveToGroup(p, '') },
+      '-',
+      { label: '＋ 새 그룹…', action: async () => { const g = ((await promptText('새 그룹으로 옮기기', '그룹 이름')) || '').trim(); if (g) this.moveToGroup(p, g); } },
+    ];
+  },
+
+  async moveToGroup(p, group) {
+    if (group === (p.group || '')) return;
+    try { await api.call('profiles:save', { id: p.id, group }); } catch (e) { return toast('그룹을 옮기지 못했습니다: ' + e.message, 'error', 5000); }
+    // 접어 둔 그룹으로 옮기면 서버가 사라진 것처럼 보이므로 펼친다
+    if (this.collapsed.delete(group)) localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
+    await this.reload();
+    const row = $(`#profileList .profile[data-id="${p.id}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    toast(group ? `"${group}" 그룹으로 옮겼습니다.` : '그룹에서 뺐습니다.', 'ok', 1800);
+  },
+
+  editItems(p) {
+    return [
+      { label: '편집', key: 'F2', action: () => this.edit(p) },
+      { label: '복제', action: () => this.duplicate(p) },
+      { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
+    ];
   },
 
   async duplicate(p) {
@@ -491,7 +555,11 @@ const Profiles = {
     // 서버 주소 칸에 user@host:port 를 붙여넣으면 자동 분리
     const splitHost = () => { const h = f.host.value.trim(); if (/[@:]/.test(h) && !/^[0-9a-f:]+$/i.test(h)) fillFromAddr(h); };
     f.host.addEventListener('change', splitHost);
-    f.color = el('input', { type: 'color', value: p.color || '#5b8def' });
+    f.color = el('input', { type: 'color', value: p.color || (isNew ? this.groupColor(p.group || '') : '#5b8def') });
+    // 새 서버: 색을 직접 고르기 전에는 그룹을 따라간다
+    let autoColor = isNew && !p.color;
+    f.color.addEventListener('input', () => { autoColor = false; });
+    f.group.addEventListener('input', () => { if (autoColor) f.color.value = this.groupColor(f.group.value.trim()); });
 
     const sshOnly = [], ftpsOnly = [];
     // 👁 로 꺼내 본 값은 기억해 두고, 바꾸지 않았으면 다시 저장하지 않음
@@ -684,15 +752,14 @@ const Profiles = {
     const sel = new Set(preselect && preselect.length ? preselect : State.profiles.map((p) => p.id));
     const list = el('div.target-list.pick-list');
     const count = el('span.muted.small');
-    const groups = new Map();
-    for (const p of State.profiles) { const g = p.group || '(그룹 없음)'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+    const groups = this.grouped(State.profiles);
     const draw = () => {
       list.innerHTML = '';
       for (const [g, ps] of groups) {
         const gcb = el('input', { type: 'checkbox', checked: ps.every((p) => sel.has(p.id)) });
         gcb.indeterminate = !gcb.checked && ps.some((p) => sel.has(p.id));
         gcb.addEventListener('change', () => { ps.forEach((p) => (gcb.checked ? sel.add(p.id) : sel.delete(p.id))); draw(); });
-        list.append(el('label.pick-group', gcb, el('b', g), el('span.muted.small', ` ${ps.length}개`)));
+        list.append(el('label.pick-group', gcb, el('b', g || '(그룹 없음)'), el('span.muted.small', ` ${ps.length}개`)));
         for (const p of ps) {
           const cb = el('input', { type: 'checkbox', checked: sel.has(p.id) });
           cb.addEventListener('change', () => { cb.checked ? sel.add(p.id) : sel.delete(p.id); draw(); });

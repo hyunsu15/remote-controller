@@ -177,7 +177,7 @@ app.on('browser-window-created', (_e, win) => {
 
       // 고르기 메뉴·설정·빠른 연결·FTP
       await js(`document.querySelectorAll('.profile[data-id="main"] .pact')[1].click(); true`); await sleep(150);
-      check('▾ 메뉴 3개', (await js(`[...document.querySelectorAll('#ctxMenu .ctx-item')].map(x=>x.textContent).join('|')`)).split('|').length === 3);
+      check('▾ 메뉴: 여는 방법 3개 + 편집·복제·삭제', (await js(`[...document.querySelectorAll('#ctxMenu .ctx-item')].map(x=>x.textContent).join('|')`)).split('|').length === 6);
       await js(`document.querySelector('.profile[data-id="main"]').focus(); true`); await shot('08-open-menu');
       await js(`[...document.querySelectorAll('#ctxMenu .ctx-item')][1].click(); true`); await until(`App.active?.dock.term.state==='open'`); s = await st();
       check('터미널만', s.seeTerm && !s.files, s);

@@ -589,14 +589,16 @@ async function init() {
   });
 
   // 사이드바 폭 조절
-  const sw = parseInt(localStorage.getItem('sideWidth') || '260', 10);
-  $('#sidebar').style.width = sw + 'px';
+  // 글자 크기에 맞춰 함께 늘어나게 rem 으로 기억한다 (예전에 px 로 저장한 폭은 지금 크기 그대로 옮김)
+  const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 13;
+  const oldPx = parseInt(localStorage.getItem('sideWidth'), 10);
+  $('#sidebar').style.width = (parseFloat(localStorage.getItem('sideWidthRem')) || (oldPx ? oldPx / rem() : 20)) + 'rem';
   makeSplitter($('#splitter-side'), {
     cursor: 'col-resize',
     onMove: (_dx, _dy, ev) => {
       const w = Math.max(180, Math.min(520, ev.clientX));
-      $('#sidebar').style.width = w + 'px';
-      localStorage.setItem('sideWidth', String(w));
+      $('#sidebar').style.width = w / rem() + 'rem';
+      localStorage.setItem('sideWidthRem', String(w / rem()));
     },
   });
 
