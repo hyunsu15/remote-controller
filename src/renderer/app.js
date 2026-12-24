@@ -18,7 +18,7 @@ const App = {
       oncontextmenu: (e) => { e.preventDefault(); this.tabMenu(tab, e); },
       title: tab.title,
     },
-    el('span.tab-color', { style: { background: tab.color || 'transparent' } }),
+    tab.colorEl = el('span.tab-color', { style: { background: tab.color || 'transparent' } }),
     tab.dotEl = el('span.tab-dot'),
     tab.titleEl = el('span.tab-title', tab.title),
     tab.pinEl = el('span.tab-pin', { title: '고정된 탭 (일괄 닫기에서 제외). 우클릭 → 고정 해제' }, '📌'),
@@ -186,6 +186,28 @@ const App = {
     const lastPinned = this.tabs.reduce((n, t, i) => (t.pinned ? i + 1 : n), 0);
     this.tabs.splice(lastPinned, 0, tab);
     this.syncTabOrder();
+  },
+
+  /** 서버 정보를 고치면 열린 탭의 이름·색·머리글도 따라간다. 직접 바꾼 탭 이름은 그대로 */
+  syncProfiles() {
+    for (const t of this.tabs) {
+      const old = t.profile, p = old && !old.temp && State.profiles.find((x) => x.id === old.id);
+      if (!p) continue;
+      const name = (x) => (t.kind === 'files' ? '🗂 ' : '') + (x.name || x.host);
+      if (t.kind === 'files' || t.kind === 'term') {
+        if (t.origTitle === name(old)) t.origTitle = name(p);
+        if (t.title === name(old)) { t.title = name(p); t.titleEl.textContent = t.btn.title = t.title; }
+        t.color = p.color;
+        t.colorEl.style.background = t.color || 'transparent';
+      }
+      // 주소는 다시 연결할 때 바뀐다 (지금 연결된 곳은 옛 주소). 접속하면서 물어본 사용자 이름만 채운다
+      for (const x of [t, t.dock && t.dock.panel]) {
+        if (!x || !x.profile || x.profile.id !== p.id) continue;
+        x.profile = { ...x.profile, name: p.name, color: p.color, group: p.group, username: x.profile.username || p.username };
+        const s = x.statusEl || x.status;
+        if (x.state === 'open' && x.openLabel) s.textContent = s.title = x.openLabel();
+      }
+    }
   },
 
   async renameTab(tab) {

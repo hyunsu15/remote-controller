@@ -444,10 +444,12 @@ class TerminalTab {
     this.term.write(`\r\n\x1b[36m${'─'.repeat(side)}${label}${'─'.repeat(rest)}\x1b[0m\r\n`);
   }
 
+  openLabel() { return '● ' + Profiles.who(this.profile, this.loginUser || this.profile.username); }
+
   setStatus(state, text) {
     this.state = state;
     this.status.className = 'status ' + state;
-    this.status.textContent = text;
+    this.status.textContent = this.status.title = text;
     this.reBtn.setState(state);
     if (state !== 'open') this.setPwWarn(null); // 다시 연결하면 서버가 새로 알려 준다
     if (this.embedded) { if (this.opts.onState) this.opts.onState(state); } else App.updateTab(this);
@@ -493,7 +495,8 @@ class TerminalTab {
       this.retry.reset();
       this.tail = '';
       if (this.encoding !== r.encoding) await api.call('term:setEncoding', r.id, this.encoding);
-      this.setStatus('open', `● ${p.username ? p.username + '@' : ''}${p.host}`);
+      this.loginUser = used.username;
+      this.setStatus('open', this.openLabel());
       this.armReady(used);
       registerTerm(r.id, this);
       this.term.focus();

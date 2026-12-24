@@ -130,6 +130,8 @@ class Pane {
     if (!this.isRemote && !this.tab.dropLocal) this.el.classList.add('no-ext'); // 서버 화면의 내 PC 쪽은 탐색기에서 끌어온 것을 받지 않는다
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
+    // 지금 쓰는 쪽 패널만 고른 줄을 파랗게, 반대쪽은 회색으로
+    this.el.addEventListener('focusin', () => this.markCur());
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
     // 파일 줄은 자기 메뉴를 띄우므로 여기는 빈 곳과 맨 위 ".." 줄 → 지금 폴더 메뉴
     this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); this.sel.clear(); this.paintSel(); this.menu(e); });
@@ -455,6 +457,13 @@ class Pane {
       : `${total}개 항목` + (this.entries.length !== total ? ` (숨김·찾기로 안 보임 ${this.entries.length - total}개)` : '');
   }
 
+  markCur() {
+    if (this.tab.dropLocal) return; // 내 PC 화면은 활성 패널을 따로 정한다 (drawButtons)
+    const o = this.tab.otherPane && this.tab.otherPane(this);
+    if (o && o.el) o.el.classList.remove('cur');
+    this.el.classList.add('cur');
+  }
+
   selected() { return this.view.filter((e) => this.sel.has(e.path)); }
 
   current() {
@@ -698,9 +707,9 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '서버에서 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : this.isRemote ? '삭제' : '휴지통으로 이동', danger: true }))) return;
+    if (!(await confirmBox(this.isRemote ? '서버에서 영구 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net || this.isRemote ? '영구 삭제' : '휴지통으로 이동', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
       if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
@@ -925,6 +934,7 @@ class FilesTab {
     this.local = new Pane(this, 'local');
     this.remote = new Pane(this, 'remote');
     this.activePane = this.remote;
+    this.remote.markCur();
     this.statusEl = el('span.status.connecting', '연결 중…');
     const split = el('div.splitter-v.inner');
     this.body = el('div.files-body', this.local.el, split, this.remote.el);
@@ -1086,10 +1096,12 @@ class FilesTab {
     if (this.dock) this.dock.onHostShow();
   }
 
+  openLabel() { return `● ${this.kindLabel}  ${Profiles.who(this.profile, this.loginUser || this.profile.username)}`; }
+
   setStatus(state, text) {
     this.state = state;
     this.statusEl.className = 'status ' + state;
-    this.statusEl.textContent = text;
+    this.statusEl.textContent = this.statusEl.title = text;
     if (this.reBtn) this.reBtn.setState(state);
     this.syncTip();
     Transfers.summary(); // 실패 줄의 "다시 시도" ↔ "연결 후 다시 시도"
@@ -1185,7 +1197,8 @@ class FilesTab {
       this.kindLabel = r.kind.toUpperCase();
       if (this.encoding !== r.encoding) await api.call('fs:setEncoding', r.id, this.encoding);
       else if (r.encoding === 'auto' && r.detected !== 'utf8') this.onAutoEncoding(r.detected);
-      this.setStatus('open', `● ${this.kindLabel}  ${p.username ? p.username + '@' : ''}${p.host}`);
+      this.loginUser = used.username;
+      this.setStatus('open', this.openLabel());
       this.retry.reset();
       this.remote.setBusy(null);
       let start = this.lastRemote || this.initialRemote;

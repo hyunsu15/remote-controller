@@ -89,13 +89,13 @@ app.on('browser-window-created', (_e, win) => {
       await until(both);
       const row = await js(`(() => { const r = [...App.active.dock.files.remote.el.querySelectorAll('[draggable=true]')].find(x => x.textContent.includes('logs')).getBoundingClientRect(); return { x: r.left + 60, y: r.top + 10 }; })()`);
       await click(row.x, row.y); await key('Delete');
-      check('삭제 창: 초점은 취소', await title() === '서버에서 삭제' && await focus() === '취소', [await title(), await focus()]);
+      check('삭제 창: 초점은 취소', await title() === '서버에서 영구 삭제' && await focus() === '취소', [await title(), await focus()]);
       await key('Return');
       check('Enter: 취소되고 뒤쪽 폴더도 그대로', !(await modals()) && fs.existsSync(path.join(root, 'logs')) && await js(`App.active.dock.files.remote.cwd`) === '/', await js(`App.active.dock.files.remote.cwd`));
       await key('Delete'); await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Return');
       check('뒤로 간 초점은 창으로 돌아옴 (폴더가 열리지 않음)', await js(`App.active.dock.files.remote.cwd`) === '/');
       while (await modals()) await btn('취소');
-      await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Delete'); await btn('삭제');
+      await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Delete'); await btn('영구 삭제');
       check('삭제를 누르면 지워짐', await until(`!App.active.dock.files.remote.view.some(x => x.name === 'logs')`) && !fs.existsSync(path.join(root, 'logs')));
 
       // 4. 작은 창

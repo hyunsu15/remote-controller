@@ -6,6 +6,7 @@ const Profiles = {
 
   async reload() {
     State.profiles = await api.call('profiles:list');
+    App.syncProfiles(); // 열린 탭의 이름·색
     this.render();
   },
 
@@ -15,6 +16,12 @@ const Profiles = {
 
   /** 비밀번호 여러 개(목록) 자동 시도 방식이고 목록이 있으면 true */
   usesList(p) { return p.pwMode === 'multi' && (p.pwList || []).length > 0; },
+
+  /** 어느 서버인지: "운영 웹서버 · test@10.0.0.5". 이름이 주소와 같으면 주소만 */
+  who(p, user = p.username) {
+    const addr = (user ? user + '@' : '') + p.host;
+    return !p.name || p.name === p.host || p.name === addr || p.name === `${addr}:${p.port}` ? addr : `${p.name} · ${addr}`;
+  },
 
   isSSH(p) { return !p.protocol || p.protocol === 'ssh'; },
 
