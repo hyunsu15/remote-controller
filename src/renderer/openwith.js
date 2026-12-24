@@ -43,7 +43,7 @@ const OpenWith = {
   fileLabel(pane, p) { return pane.isRemote ? `${pane.tab.profile.name || pane.tab.profile.host}: ${p}` : p; },
 
   name(o) {
-    if (!o || o.kind === 'system') return 'Windows 기본 프로그램';
+    if (!o || o.kind === 'system') return `${PC.os} 기본 프로그램`;
     if (o.kind === 'ask') return 'Windows 연결 프로그램 창';
     return o.name || String(o.program || '').split(/[\\/]/).pop().replace(/\.exe$/i, '');
   },
@@ -60,7 +60,7 @@ const OpenWith = {
   },
 
   sourceText(r) {
-    return { file: '이 파일만 지정', ext: `확장자 규칙 (${r.rule ? r.rule.exts : ''})`, default: '기본 편집 프로그램', system: 'Windows 기본 연결' }[r.source];
+    return { file: '이 파일만 지정', ext: `확장자 규칙 (${r.rule ? r.rule.exts : ''})`, default: '기본 편집 프로그램', system: `${PC.os} 기본 연결` }[r.source];
   },
 
   /** 등록된 프로그램 후보: 설치된 편집기 + 설정에 쓰인 프로그램 (중복 제거) */
@@ -86,7 +86,7 @@ const OpenWith = {
    * 프로그램 고르기 칸 (설정 창에서 사용). value: opener|null
    * 반환 요소의 .get() → opener|null
    */
-  picker(value, { allowSystem = true, systemLabel = 'Windows 기본 프로그램' } = {}) {
+  picker(value, { allowSystem = true, systemLabel = `${PC.os} 기본 프로그램` } = {}) {
     let cur = value && value.program ? { ...value } : null;
     const btn = el('button.btn.small.ow-pick', { type: 'button' });
     const args = el('input.input.ow-args.mono', { placeholder: '인수 (선택, %f = 파일)', title: '프로그램에 넘길 인수. %f 자리에 파일 경로가 들어가고, %f 가 없으면 맨 뒤에 붙습니다.', value: (cur && cur.args) || '' });
@@ -101,7 +101,7 @@ const OpenWith = {
       showMenu(r.left, r.bottom + 2, [
         ...cands.map((c) => ({ label: (cur && cur.program.toLowerCase() === c.program.toLowerCase() ? '✓ ' : '   ') + c.name, key: c.program.length > 48 ? '…' + c.program.slice(-46) : c.program, action: () => { cur = { program: c.program, name: c.name, args: args.value.trim() || c.args || '' }; args.value = cur.args; sync(); } })),
         cands.length && '-',
-        { label: '찾아보기… (exe 선택)', action: async () => { const p = await api.call('open:pickProgram'); if (p) { cur = { program: p, name: this.name({ program: p }), args: '' }; args.value = ''; sync(); } } },
+        { label: `찾아보기…${PC.win ? ' (exe 선택)' : ''}`, action: async () => { const p = await api.call('open:pickProgram'); if (p) { cur = { program: p, name: this.name({ program: p }), args: '' }; args.value = ''; sync(); } } },
         allowSystem && { label: (cur ? '   ' : '✓ ') + systemLabel, action: () => { cur = null; sync(); } },
       ].filter(Boolean));
     });
@@ -117,7 +117,7 @@ const OpenWith = {
     const cands = await this.candidates();
     const token = this.ruleToken(entry.name);
     const extLabel = this.ext(entry.name) ? `모든 .${token} 파일은 항상 이 프로그램으로` : `이름이 "${entry.name}" 인 파일은 항상 이 프로그램으로`;
-    let options = [...cands, { system: true, name: 'Windows 기본 프로그램' }];
+    let options = [...cands, { system: true, name: `${PC.os} 기본 프로그램` }];
     let sel = cur.opener && cur.opener.program
       ? options.findIndex((o) => o.program && o.program.toLowerCase() === cur.opener.program.toLowerCase())
       : (cur.source === 'system' ? -1 : options.length - 1);
@@ -143,7 +143,7 @@ const OpenWith = {
       args.value = options[sel].args || '';
       argsRow.style.display = options[sel].system ? 'none' : '';
       renderList();
-    } }, '찾아보기… (exe)');
+    } }, `찾아보기…${PC.win ? ' (exe)' : ''}`);
     const askBtn = el('button.btn.small', { type: 'button', title: 'Windows 의 "연결 프로그램" 창으로 이번만 열기' }, 'Windows 연결 프로그램 창…');
 
     const scopes = [['once', '이번만 이 프로그램으로 열기'], ['file', '이 파일은 항상 이 프로그램으로'], ['ext', extLabel], ['default', '모든 파일의 기본 편집 프로그램으로 (⚙ 설정)']];
@@ -160,11 +160,11 @@ const OpenWith = {
     const body = el('div',
       el('div.muted.small', { style: { marginBottom: '6px' } }, `지금: ${this.name(cur.opener)}  ·  ${this.sourceText(cur)}`),
       list,
-      el('div.inline', { style: { marginTop: '6px' } }, browse, askBtn),
+      el('div.inline', { style: { marginTop: '6px' } }, browse, PC.win ? askBtn : null),
       argsRow,
       el('div.form-sep', { style: { marginTop: '12px' } }, '적용 범위'),
       scopeBox,
-      cur.source === 'file' ? el('div.hint', '이 파일에 따로 지정된 프로그램이 있습니다. "Windows 기본 프로그램 + 이 파일은 항상"을 고르거나 ⚙ 설정에서 지정을 지울 수 있습니다.') : null);
+      cur.source === 'file' ? el('div.hint', '이 파일에 따로 지정된 프로그램이 있습니다. "' + PC.os + ' 기본 프로그램 + 이 파일은 항상"을 고르거나 ⚙ 설정에서 지정을 지울 수 있습니다.') : null);
 
     const res = await modal({
       title: '열기 프로그램 선택 — ' + entry.name, width: 600, body,
@@ -198,7 +198,7 @@ const OpenWith = {
       toast(`${this.ext(entry.name) ? '.' + tok + ' 파일' : '"' + entry.name + '"'}은(는) 앞으로 ${this.name(opener)}(으)로 엽니다.`, 'ok', 2500);
     } else if (scope === 'default') {
       Settings.set('openDefault', opener);
-      toast(opener ? `기본 편집 프로그램: ${this.name(opener)}` : '기본 편집 프로그램을 쓰지 않습니다 (Windows 기본).', 'ok', 2500);
+      toast(opener ? `기본 편집 프로그램: ${this.name(opener)}` : `기본 편집 프로그램을 쓰지 않습니다 (${PC.os} 기본).`, 'ok', 2500);
     }
   },
 
@@ -213,7 +213,7 @@ const OpenWith = {
 
   /* ---------- 설정 창 구역 ---------- */
   settingsSection(data) {
-    const defPick = this.picker(data.openDefault, { systemLabel: '지정 안 함 (Windows 기본)' });
+    const defPick = this.picker(data.openDefault, { systemLabel: `지정 안 함 (${PC.os} 기본)` });
     let scope = data.openScope || 'text';
     const scopeSeg = el('div.seg', [['text', '텍스트 파일만'], ['all', '모든 파일']].map(([v, label]) => {
       const b = el('button' + (scope === v ? '.on' : ''), { type: 'button' }, label);
@@ -263,9 +263,9 @@ const OpenWith = {
     const node = el('div',
       el('div.form-sep', '열기 프로그램'),
       row('기본 편집 프로그램', defPick, '파일을 열 때(서버 파일 편집 포함) 쓸 프로그램. Windows 에서 확장자가 브라우저 등에 연결되어 편집할 수 없을 때 지정하세요.'),
-      row('적용 대상', scopeSeg, '"텍스트 파일만"이면 그림·PDF·오피스·압축 파일 등은 그대로 Windows 기본 프로그램으로 엽니다.'),
+      row('적용 대상', scopeSeg, `"텍스트 파일만"이면 그림·PDF·오피스·압축 파일 등은 그대로 ${PC.os} 기본 프로그램으로 엽니다.`),
       row('확장자별', el('div', rulesBox, addRule), '여러 확장자는 띄어쓰기로 구분 (html htm). 확장자 없는 파일은 이름 그대로 (Makefile, .bashrc). 위에 있는 규칙이 먼저 적용됩니다.'),
-      row('파일별 지정', filesBox, '우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > Windows 기본.'));
+      row('파일별 지정', filesBox, `우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > ${PC.os} 기본.`));
 
     return {
       node,

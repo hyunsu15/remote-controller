@@ -155,7 +155,7 @@ const Settings = {
 
     const pages = {
       view: ['화면', el('div.set-page',
-      row('테마', seg('theme', [['dark', '어두운'], ['light', '밝은'], ['system', 'Windows 설정 따름']])),
+      row('테마', seg('theme', [['dark', '어두운'], ['light', '밝은'], ['system', PC.os + ' 설정 따름']])),
       row('화면 글자 크기', el('div.inline', num('uiFontSize', 10, 22), el('span.muted', 'px  (기본 13)'))),
       row('터미널 글자 크기', el('div.inline', num('termFontSize', 8, 32), el('span.muted', 'px  (터미널에서 Ctrl+= / Ctrl+- 로도 조절)'))),
       row('터미널 글꼴', termFont.el, '이 PC 에 설치된 글꼴만 나옵니다. 한글 고정폭 글꼴(D2Coding 등)을 설치하면 정렬이 더 깔끔합니다.'))],

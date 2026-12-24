@@ -73,12 +73,13 @@ class Pane {
   }
 
   get isRemote() { return this.side === 'remote'; }
-  get posixPaths() { return this.isRemote; }
+  /** 경로가 / 로 이어지는지 (서버이거나, 내 PC 가 맥·리눅스) */
+  get posix() { return this.isRemote || !PC.win; }
+  get sep() { return this.posix ? '/' : '\\'; }
 
   join(dir, name) {
-    if (this.isRemote) return (dir.endsWith('/') ? dir : dir + '/') + name;
     if (dir === '::drives') return name;
-    return dir.endsWith('\\') ? dir + name : dir + '\\' + name;
+    return dir.endsWith(this.sep) ? dir + name : dir + this.sep + name;
   }
 
   build() {
@@ -573,7 +574,7 @@ class Pane {
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       { label: '더보기', sub: [
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
-        { label: '탐색기에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
+        { label: PC.files + '에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
         ...(this.tab.paneMenuMore ? this.tab.paneMenuMore(s) : []),
         one && one.isDir && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, one.path) },
       ] },
@@ -587,7 +588,7 @@ class Pane {
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
-      { label: '탐색기에서 보기', action: () => api.call('local:reveal', this.cwd) },
+      { label: PC.files + '에서 보기', action: () => api.call('local:reveal', this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ];
     showMenu(ev.clientX, ev.clientY, tidyMenu(items));
@@ -637,7 +638,7 @@ class Pane {
     });
     if (!name) return;
     if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
-    if (!this.isRemote && /[<>:"|?*]/.test(name)) return toast('Windows 이름에 쓸 수 없는 문자가 있습니다: < > : " | ? *', 'error');
+    if (!this.posix && /[<>:"|?*]/.test(name)) return toast('Windows 이름에 쓸 수 없는 문자가 있습니다: < > : " | ? *', 'error');
     localStorage.setItem(kind === 'file' ? 'mkfileOpen' : 'mkdirEnter', after.checked ? 'yes' : 'no');
     const p = this.join(this.cwd, name);
     const what = kind === 'file' ? '파일' : '폴더';
@@ -842,7 +843,7 @@ class Pane {
   /** 같은 패널 안에서 폴더 위로 끌어 놓기 → 이동 */
   async moveInto(items, destDir) {
     if (destDir === this.cwd) return;
-    const moving = items.filter((x) => x.path !== destDir && !(destDir + (this.isRemote ? '/' : '\\')).startsWith(x.path + (this.isRemote ? '/' : '\\')));
+    const moving = items.filter((x) => x.path !== destDir && !(destDir + this.sep).startsWith(x.path + this.sep));
     if (!moving.length) return;
     const ok = await confirmBox('이동', `${moving.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' });
     if (!ok) return;

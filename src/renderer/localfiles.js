@@ -175,7 +175,7 @@ class LocalFilesTab {
   addFavs(paths) {
     const list = this.favs();
     let n = 0;
-    for (const p of paths) if (p && p !== '::drives' && !list.some((b) => b.path.toLowerCase() === p.toLowerCase())) { list.push({ path: p }); n++; }
+    for (const p of paths) if (p && p !== '::drives' && !list.some((b) => PC.key(b.path) === PC.key(p))) { list.push({ path: p }); n++; }
     if (!n) return toast('이미 즐겨찾기에 있습니다.', 'info', 1500);
     this.setFavs(list);
     toast(`즐겨찾기에 ${n}개 추가했습니다. 이제 그 이름 위로 파일을 끌어다 놓으면 바로 들어갑니다.`, 'ok', 3000);
@@ -232,7 +232,8 @@ class LocalFilesTab {
     side.append(this.foldHead('places', '📍 빠른 위치', placeItems));
     if (!this.folded('places')) side.append(this.placeList('places', placeItems));
 
-    // 🌐 네트워크 공유 폴더
+    // 🌐 네트워크 공유 폴더 (맥·리눅스는 PC 가 연결해 둔 폴더로 열린다)
+    if (!PC.win) return;
     const netItems = [];
     const seen = new Set();
     for (const u of uses.filter((x) => !x.drive)) {
@@ -361,7 +362,7 @@ class LocalFilesTab {
 
   /** 사이드바 줄: 왼쪽/오른쪽 패널이 지금 이 폴더인지 표시 */
   markRow(row) {
-    const norm = (c) => String(c || '').toLowerCase().replace(/\\+$/, '');
+    const norm = PC.key;
     const p = norm(row.dataset.path);
     const inA = !!this.a.cwd && norm(this.a.cwd) === p, inB = !!this.b.cwd && norm(this.b.cwd) === p;
     row.classList.toggle('cur', inA || inB);
@@ -489,8 +490,8 @@ class LocalFilesTab {
 
   async run(items, destDir, move, { quietSame } = {}) {
     if (!destDir || destDir === '::drives') return toast('대상 폴더를 먼저 여세요. (드라이브 목록에는 넣을 수 없습니다)', 'error');
-    const norm = (x) => x.replace(/[\\/]+$/, '').toLowerCase();
-    const parent = (x) => x.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
+    const norm = PC.key;
+    const parent = (x) => x.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '') || '/';
     items = items.filter((x) => x.name && x.name !== '..' && norm(x.path) !== norm(destDir));
     // 같은 폴더에 다시 놓은 것은 무시 (끌다가 제자리에 놓은 경우)
     const same = items.filter((x) => norm(parent(x.path)) === norm(destDir));
@@ -653,7 +654,7 @@ api.on('xfer:finished', ({ sessId }) => {
 
 /* ---------- 🌐 네트워크 공유 폴더 (\\서버\공유) ---------- */
 const NetShare = {
-  isUnc: (p) => /^\\\\[^\\]/.test(String(p || '')),
+  isUnc: (p) => PC.win && /^\\\\[^\\]/.test(String(p || '')),
   /** \\서버\공유\a\b → \\서버\공유 */
   root(p) { const m = /^(\\\\[^\\]+\\[^\\]+)/.exec(p || ''); return m ? m[1] : null; },
   server(p) { const m = /^\\\\([^\\]+)/.exec(p || ''); return m ? m[1] : ''; },

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 내 PC 터미널: PowerShell / 명령 프롬프트 / Git Bash 를 이 PC 에서 실행한다 (ConPTY, node-pty).
+ * 내 PC 터미널: PowerShell / 명령 프롬프트 / Git Bash (맥·리눅스는 zsh / bash / fish) 를 이 PC 에서 실행한다 (node-pty).
  * 서버 터미널(ssh.js TerminalSession)과 같은 메서드(write/resize/close …)를 가져 같은 IPC 로 쓴다.
  * 셸마다 프롬프트를 띄울 때 현재 폴더를 OSC 9;9 로 알려 주게 해서, 지금 폴더와 "명령이 실행 중인지"를 안다.
  */
@@ -8,6 +8,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { findBash } = require('./scripts');
+
+const WIN = process.platform === 'win32';
 
 // 사용자의 프로필($PROFILE)이 만든 프롬프트는 그대로 두고 앞에 폴더 알림만 붙인다
 const PS_PROMPT = '$global:__rmPrompt = $function:prompt; function global:prompt { $o = & $global:__rmPrompt; '
@@ -27,8 +29,46 @@ function findPwsh() {
   return c.find((p) => { try { fs.lstatSync(p); return true; } catch (_) { return false; } });
 }
 
+// 셸이 직접 읽는 파일이라 asar 밖에 있어야 한다 (package.json 의 asarUnpack)
+const SHELL_DIR = path.join(__dirname, 'shell').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+
+/** 맥·리눅스의 셸. 사용자의 기본 셸($SHELL)이 맨 앞. 사용자의 설정 파일은 그대로 읽고 폴더 알림만 붙인다 (shell/) */
+function posixShells() {
+  const mac = process.platform === 'darwin'; // 맥의 터미널 앱은 로그인 셸로 연다. 앱에는 PATH 가 짧게만 넘어와서 필요하다
+  const defs = {
+    zsh: { args: mac ? ['-l', '-i'] : ['-i'], env: { ZDOTDIR: path.join(SHELL_DIR, 'zsh'), RM_ZDOTDIR: process.env.ZDOTDIR || '' } },
+    bash: { args: ['--rcfile', path.join(SHELL_DIR, 'bashrc'), '-i'], env: mac ? { RM_LOGIN: '1' } : {} },
+    fish: { args: [...(mac ? ['-l'] : []), '-i', '-C', 'function __rm_cwd --on-event fish_prompt; printf "\\033]9;9;%s\\007" "$PWD"; end'] },
+  };
+  const user = path.basename(process.env.SHELL || '');
+  const ids = [user, mac ? 'zsh' : 'bash', ...Object.keys(defs)].filter((id, i, a) => defs[id] && a.indexOf(id) === i);
+  const dirs = ['/bin', '/usr/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+  return ids.map((id) => {
+    const file = [id === user && process.env.SHELL, ...dirs.map((d) => path.posix.join(d, id))].find((f) => f && fs.existsSync(f));
+    return file && { id, label: id, short: id, desc: id === user ? '이 PC 의 기본 셸' : '', file, ...defs[id] };
+  }).filter(Boolean);
+}
+
+/** 셸에 넘길 환경 변수. AppImage 가 자기 실행용으로 바꿔 둔 것은 되돌린다 (ARGV0 이 남으면 zsh 에서 명령 이름이 모두 바뀐다) */
+function shellEnv(extra) {
+  const env = { ...process.env, ...extra };
+  if (WIN) return env;
+  if (!env.LC_ALL && !env.LC_CTYPE && !env.LANG) env.LANG = process.platform !== 'darwin' ? 'C.UTF-8' : /^ko/.test(Intl.DateTimeFormat().resolvedOptions().locale) ? 'ko_KR.UTF-8' : 'en_US.UTF-8'; // 없으면 한글이 깨진다
+  const app = env.APPDIR;
+  if (app) {
+    for (const k of ['PATH', 'LD_LIBRARY_PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']) {
+      if (!env[k]) continue;
+      env[k] = env[k].split(':').filter((x) => x && !x.startsWith(app)).join(':');
+      if (!env[k]) delete env[k];
+    }
+    for (const k of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete env[k];
+  }
+  return env;
+}
+
 /** 이 PC 에 있는 셸 목록. 맨 앞이 기본값. short: 탭에 쓰는 짧은 이름, desc: 고르는 메뉴에 붙는 설명 */
 function shells() {
+  if (!WIN) return posixShells();
   const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
   const pwsh = findPwsh(), bash = findBash();
   return [
@@ -40,7 +80,8 @@ function shells() {
 }
 
 /** 셸에 칠 폴더 이동 명령. 폴더 이름에 든 글자가 명령으로 읽히지 않게 셸마다 맞게 감싼다 */
-function cdCommand(shellId, dir) {
+function cdCommand(shellId, dir, win = WIN) {
+  if (!win) return `cd '${shellId === 'fish' ? dir.replace(/[\\']/g, '\\$&') : dir.replace(/'/g, "'\\''")}'`;
   if (shellId === 'cmd') return isUnc(dir) ? `pushd "${dir}"` : `cd /d "${dir}"`; // cmd 는 공유 폴더로 cd 할 수 없다
   if (shellId === 'bash') return `cd '${dir.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`;
   // PowerShell 은 둥근 작은따옴표(‘ ’ ‚ ‛)도 따옴표로 읽는다
@@ -83,12 +124,13 @@ class LocalTerminal {
     try { pty = require('node-pty'); } catch (e) { throw new Error('이 PC 에서 터미널을 열 수 없습니다: ' + e.message.split('\n')[0]); }
     const list = shells();
     const sh = list.find((x) => x.id === shellId) || list[0];
+    if (!sh) throw new Error('이 PC 에서 쓸 셸(zsh, bash, fish)을 찾지 못했습니다.');
     let dir = os.homedir(), later = null;
     try { if (cwd && fs.statSync(cwd).isDirectory()) dir = cwd; } catch (_) {}
     if (sh.id === 'cmd' && isUnc(dir)) { later = dir; dir = os.homedir(); }
     try {
       this.pty = pty.spawn(sh.file, sh.args, {
-        name: 'xterm-256color', cols: cols || 120, rows: rows || 30, cwd: dir, env: { ...process.env, ...sh.env },
+        name: 'xterm-256color', cols: cols || 120, rows: rows || 30, cwd: dir, env: shellEnv(sh.env),
       });
     } catch (e) { throw new Error(`${sh.label} 을(를) 실행하지 못했습니다: ${e.message}`); }
     noLateKill(this.pty);
@@ -100,13 +142,13 @@ class LocalTerminal {
       tail = t.slice(-(PROMPT_MARK.length - 1));
       this.send('term:data', this.id, s);
     });
-    this.pty.onExit(({ exitCode }) => {
+    this.pty.onExit(({ exitCode, signal }) => { // signal: 맥·리눅스에서 밖에서 죽었을 때
       if (this.closed) return;
-      const ok = this.endedByUser(exitCode);
+      const ok = !signal && this.endedByUser(exitCode);
       this.closed = true;
       this.busy = false;
       if (exitCode === undefined) try { this.pty.kill(); } catch (_) {} // 셸은 살아 있는데 출력 통로만 끊김: 남겨 두지 않는다
-      this.send('term:exit', this.id, ok ? `${sh.label} 을(를) 끝냈습니다.` : this.exitNote(exitCode), ok ? 'exit' : 'crash');
+      this.send('term:exit', this.id, ok ? `${sh.label} 을(를) 끝냈습니다.` : this.exitNote(exitCode, signal), ok ? 'exit' : 'crash');
     });
     if (later) this.write(cdCommand(sh.id, later) + '\r');
     return { shell: sh.id, label: sh.label, build: +os.release().split('.')[2] || 0 };
@@ -123,9 +165,9 @@ class LocalTerminal {
   }
 
   /** 저절로 끝났을 때 남기는 말: 언제, 쉰 지 얼마 만에, 종료 코드 */
-  exitNote(code) {
+  exitNote(code, signal) {
     const min = this.inputAt ? Math.floor((Date.now() - this.inputAt) / 60000) : 0;
-    const c = code === undefined ? '코드 없음, 출력이 끊김' : `코드 ${code > 255 || code < 0 ? '0x' + (code >>> 0).toString(16) : code}`;
+    const c = signal ? `신호 ${signal}` : code === undefined ? '코드 없음, 출력이 끊김' : `코드 ${code > 255 || code < 0 ? '0x' + (code >>> 0).toString(16) : code}`;
     return `${this.shell.label} 이(가) 예기치 않게 끝났습니다 · ${new Date().toTimeString().slice(0, 8)}${min ? ` · 마지막 입력 ${min}분 뒤` : ''} · ${c}`;
   }
 

@@ -4,6 +4,17 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/** 이 앱이 도는 PC. 맥·리눅스에는 드라이브와 \\서버\공유 주소가 없고 경로가 / 로 이어진다 */
+const PC = (() => {
+  const ua = navigator.userAgent, win = /Windows/.test(ua), mac = /Mac OS/.test(ua);
+  return {
+    win, mac, os: win ? 'Windows' : mac ? 'macOS' : 'Linux', sep: win ? '\\' : '/',
+    files: win ? '탐색기' : mac ? 'Finder' : '파일 관리자',
+    /** 같은 폴더인지 견줄 때 쓰는 꼴: 끝의 구분자를 떼고, 대소문자를 가리지 않는 PC 면 소문자로 */
+    key(p) { const s = String(p || '').replace(win ? /[\\/]+$/ : /(?!^)\/+$/, ''); return win || mac ? s.toLowerCase() : s; },
+  };
+})();
+
 /** el('div.cls#id', {attrs/on*}, ...children) */
 function el(spec, props, ...kids) {
   const m = /^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i.exec(spec) || [];

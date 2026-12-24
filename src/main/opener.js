@@ -50,13 +50,21 @@ async function openWith(file, opener) {
   const prog = String(opener.program || '').trim();
   if (!prog) throw new Error('열 프로그램이 지정되지 않았습니다.');
   if (!path.isAbsolute(prog) || !fs.existsSync(prog)) throw new Error('프로그램을 찾을 수 없습니다: ' + prog);
-  try { await launch(prog, buildArgs(opener.args, file)); }
+  try {
+    if (process.platform === 'darwin' && prog.endsWith('.app')) await launch('open', ['-a', prog, file]); // 맥의 앱은 폴더라 open 으로 연다
+    else await launch(prog, buildArgs(opener.args, file));
+  }
   catch (e) { throw new Error(`${path.basename(prog)} 실행 실패: ${e.message}`); }
 }
 
 /** 이 PC 에 설치된 흔한 편집기 찾기 */
 function detectEditors() {
-  if (process.platform !== 'win32') return [];
+  if (process.platform !== 'win32') {
+    const cands = process.platform === 'darwin'
+      ? [['VS Code', 'Visual Studio Code'], ['Cursor', 'Cursor'], ['Sublime Text', 'Sublime Text'], ['BBEdit', 'BBEdit']].map(([n, a]) => [n, `/Applications/${a}.app`]).concat([['텍스트 편집기', '/System/Applications/TextEdit.app']])
+      : [['VS Code', 'code'], ['Sublime Text', 'subl'], ['텍스트 편집기', 'gnome-text-editor'], ['gedit', 'gedit'], ['Kate', 'kate']].flatMap(([n, b]) => ['/usr/bin', '/snap/bin'].map((d) => [n, `${d}/${b}`]));
+    return cands.filter(([n, p], i) => fs.existsSync(p) && !cands.slice(0, i).some((c) => c[0] === n && fs.existsSync(c[1]))).map(([name, program]) => ({ name, program }));
+  }
   const env = process.env;
   const PF = env.ProgramFiles || 'C:\\Program Files';
   const PF86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
@@ -80,4 +88,4 @@ function detectEditors() {
   return out;
 }
 
-module.exports = { openWith, detectEditors, splitArgs, buildArgs };
+module.exports = { openWith, launch, detectEditors, splitArgs, buildArgs };

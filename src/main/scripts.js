@@ -12,6 +12,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const enc = require('./encoding');
+const { tempDir } = require('./localfs');
+
+const WIN = process.platform === 'win32';
+const DEFAULT_INTERP = WIN ? 'cmd' : 'bash';
 
 /* ---------------- 저장소 ---------------- */
 class ScriptStore {
@@ -126,7 +130,7 @@ class ScriptStore {
     } else {
       const buf = fs.readFileSync(file);
       const kind = opts.kind || peek.items[0].kind;
-      const interp = peek.interp || 'cmd';
+      const interp = peek.interp || DEFAULT_INTERP;
       const content = decodeScriptFile(buf);
       const o = { name: uniq(path.basename(file)), kind, useDefault: true, responders: [], content };
       if (kind === 'local') Object.assign(o, { interp, outEnc: '' });
@@ -140,7 +144,7 @@ class ScriptStore {
   saveRaw(id, file) {
     const sc = this.items.find((x) => x.id === id);
     if (!sc) throw new Error('스크립트가 없습니다.');
-    const info = sc.kind === 'local' ? INTERP[sc.interp && sc.interp !== 'auto' ? sc.interp : 'cmd'] : null;
+    const info = sc.kind === 'local' ? INTERP[sc.interp && sc.interp !== 'auto' ? sc.interp : DEFAULT_INTERP] : null;
     let body = String(sc.content || '');
     let buf;
     if (!info) buf = Buffer.from(body.replace(/\r?\n/g, '\r\n'), 'utf8');
@@ -156,7 +160,7 @@ class ScriptStore {
   rawExt(id) {
     const sc = this.items.find((x) => x.id === id);
     if (!sc || sc.kind !== 'local') return '.txt';
-    return (INTERP[sc.interp && sc.interp !== 'auto' ? sc.interp : 'cmd'] || { ext: '.txt' }).ext;
+    return (INTERP[sc.interp && sc.interp !== 'auto' ? sc.interp : DEFAULT_INTERP] || { ext: '.txt' }).ext;
   }
 }
 
@@ -199,7 +203,16 @@ function defaultScripts() {
       ].join('\n'),
       responders: [],
     },
-    {
+    !WIN ? {
+      id: crypto.randomUUID(), name: '예제) 내 PC 의 bash 에서 비밀번호 받기', kind: 'local', useDefault: true, interp: 'bash',
+      content: [
+        '# RM_HOST / RM_PORT / RM_USER / RM_PASSWORD 환경변수를 쓸 수 있습니다.',
+        'echo "대상 서버: $RM_USER@$RM_HOST:$RM_PORT"',
+        'printf "Password: "; read -r PW',
+        'if [ "$PW" = "$RM_PASSWORD" ]; then echo "비밀번호 자동 입력 성공"; else echo "비밀번호 불일치"; fi',
+      ].join('\n'),
+      responders: [],
+    } : {
       id: crypto.randomUUID(), name: '예제) 내 PC 의 cmd 에서 비밀번호 받기', kind: 'local', useDefault: true,
       interp: 'cmd', outEnc: 'cp949',
       content: [
@@ -431,16 +444,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------------- 로컬 스크립트 ---------------- */
 const INTERP = {
-  cmd: { ext: '.cmd', fileEnc: 'cp949', outEnc: 'cp949', label: 'CMD (.cmd/.bat)' },
-  powershell: { ext: '.ps1', fileEnc: 'utf8bom', outEnc: 'utf8', label: 'PowerShell (.ps1)' },
+  cmd: { ext: '.cmd', fileEnc: 'cp949', outEnc: 'cp949', label: 'CMD (.cmd/.bat)', win: true },
+  powershell: { ext: '.ps1', fileEnc: 'utf8bom', outEnc: 'utf8', label: 'PowerShell (.ps1)', win: true },
   python: { ext: '.py', fileEnc: 'utf8', outEnc: 'utf8', label: 'Python (.py)' },
   node: { ext: '.js', fileEnc: 'utf8', outEnc: 'utf8', label: 'JavaScript (.js, 내장 Node)' },
-  bash: { ext: '.sh', fileEnc: 'utf8', outEnc: 'utf8', label: 'Bash (.sh, Git Bash/WSL)' },
-  vbs: { ext: '.vbs', fileEnc: 'cp949', outEnc: 'cp949', label: 'VBScript (.vbs)' },
+  bash: { ext: '.sh', fileEnc: 'utf8', outEnc: 'utf8', label: WIN ? 'Bash (.sh, Git Bash/WSL)' : 'Bash (.sh)' },
+  vbs: { ext: '.vbs', fileEnc: 'cp949', outEnc: 'cp949', label: 'VBScript (.vbs)', win: true },
 };
 const EXT_INTERP = { '.cmd': 'cmd', '.bat': 'cmd', '.ps1': 'powershell', '.py': 'python', '.pyw': 'python', '.js': 'node', '.mjs': 'node', '.sh': 'bash', '.vbs': 'vbs' };
 
 function findBash() {
+  if (!WIN) return 'bash';
   const cands = [
     path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
     path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Git', 'bin', 'bash.exe'),
@@ -453,10 +467,10 @@ function findBash() {
 let pythonCmd = null;
 function findPython() {
   if (pythonCmd) return pythonCmd;
-  for (const c of ['python', 'py', 'python3']) {
+  for (const c of WIN ? ['python', 'py', 'python3'] : ['python3', 'python']) {
     try { const r = spawnSync(c, ['--version'], { windowsHide: true, timeout: 5000 }); if (r.status === 0) return (pythonCmd = c); } catch (_) {}
   }
-  return (pythonCmd = 'python');
+  return (pythonCmd = WIN ? 'python' : 'python3');
 }
 
 /** 실행 명령 구성 */
@@ -466,7 +480,7 @@ function commandFor(interp, file) {
     case 'powershell': return { cmd: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file] };
     case 'python': return { cmd: findPython(), args: ['-u', file] };
     case 'node': return { cmd: process.execPath, args: [file], env: { ELECTRON_RUN_AS_NODE: '1' } };
-    case 'bash': return { cmd: findBash(), args: [file.replace(/\\/g, '/')] };
+    case 'bash': return { cmd: findBash(), args: [WIN ? file.replace(/\\/g, '/') : file] };
     case 'vbs': return { cmd: 'cscript.exe', args: ['//nologo', file] };
     default: return { cmd: file, args: [] };
   }
@@ -491,12 +505,13 @@ class LocalRun {
     if (file) {
       if (!fs.existsSync(file)) throw new Error('스크립트 파일이 없습니다: ' + file);
       if (!interp) interp = EXT_INTERP[path.extname(file).toLowerCase()] || 'exe';
-    } else {
-      if (!interp) interp = 'cmd';
+    }
+    if (!WIN && INTERP[interp] && INTERP[interp].win) throw new Error(`${INTERP[interp].label} 스크립트는 Windows 에서만 실행할 수 있습니다.`);
+    if (!file) {
+      if (!interp) interp = DEFAULT_INTERP;
       const info = INTERP[interp];
       if (!info) throw new Error('알 수 없는 실행 방식: ' + interp);
-      const dir = path.join(os.tmpdir(), 'RemoteManager', 'scripts');
-      fs.mkdirSync(dir, { recursive: true });
+      const dir = tempDir('scripts');
       file = path.join(dir, `run-${this.id}${info.ext}`);
       let body = String(s.content || '');
       if (interp === 'cmd' || interp === 'vbs') body = body.replace(/\r?\n/g, '\r\n');
@@ -507,7 +522,7 @@ class LocalRun {
       fs.writeFileSync(file, buf);
       this.tmp = file;
     }
-    if (interp === 'powershell') file = this.psWrapper(file);
+    if (interp === 'powershell' && WIN) file = this.psWrapper(file);
     const c = commandFor(interp, file);
     const p = this.ctx.profile;
     const env = { ...process.env, ...(c.env || {}), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' };
@@ -527,7 +542,7 @@ class LocalRun {
     this.tail = '';
     const cwd = s.cwd && fs.existsSync(s.cwd) ? s.cwd : (s.filePath ? path.dirname(file) : os.homedir());
     const args = [...c.args, ...splitArgs(s.args || '')];
-    this.child = spawn(c.cmd, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child = spawn(c.cmd, args, { cwd, env, windowsHide: true, detached: !WIN, stdio: ['pipe', 'pipe', 'pipe'] }); // detached: 그만두기에서 딸린 프로그램까지 끝내려고
     this.ctx.onInfo(`실행: ${path.basename(c.cmd)} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}  (출력 인코딩 ${this.outEnc.toUpperCase()})`);
     this.child.stdout.on('data', (d) => this.onOut(this.decOut.write(d)));
     this.child.stderr.on('data', (d) => this.onOut(this.decErr.write(d), true));
@@ -540,8 +555,7 @@ class LocalRun {
    * 프롬프트를 출력하는 Read-Host 로 바꿔 끼우고 입출력을 UTF-8 로 맞추는 래퍼를 만든다.
    */
   psWrapper(target) {
-    const dir = path.join(os.tmpdir(), 'RemoteManager', 'scripts');
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = tempDir('scripts');
     const w = path.join(dir, `wrap-${this.id}.ps1`);
     const body = [
       '$enc = New-Object System.Text.UTF8Encoding $false',
@@ -576,11 +590,13 @@ class LocalRun {
   input(text, auto) {
     if (!this.child || this.child.exitCode != null) return;
     if (!auto) this.responder.progress();
+    if (!WIN) text = text.replace(/\r\n?/g, '\n');
     try { this.child.stdin.write(enc.encode(text, this.outEnc)); } catch (_) {}
   }
 
   stop() {
     if (!this.child || this.child.exitCode != null) return;
+    if (!WIN) { try { process.kill(-this.child.pid, 'SIGKILL'); } catch (_) { this.child.kill(); } return; }
     try { spawnSync('taskkill', ['/pid', String(this.child.pid), '/T', '/F'], { windowsHide: true }); } catch (_) { try { this.child.kill(); } catch (__) {} }
   }
 
@@ -598,4 +614,4 @@ function splitArgs(s) {
   return out;
 }
 
-module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, INTERP, stripAnsi, findBash };
+module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, INTERP, DEFAULT_INTERP, stripAnsi, findBash };

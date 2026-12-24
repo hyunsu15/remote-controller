@@ -25,16 +25,18 @@ class PathComplete {
     input.addEventListener('click', () => this.paint());
   }
 
-  get remote() { return this.pane.isRemote; }
-  isSep(c) { return c === '/' || (!this.remote && c === '\\'); }
-  get sep() { return this.remote ? '/' : '\\'; }
+  get posix() { return this.pane.posix; }
+  /** ~ 가 가리키는 폴더 */
+  get home() { return ((this.pane.isRemote ? this.pane.tab.remoteHome : State.info.home) || '/').replace(/\/$/, ''); }
+  isSep(c) { return c === '/' || (!this.posix && c === '\\'); }
+  get sep() { return this.pane.sep; }
 
   /** 입력값을 폴더 부분과 입력 중인 이름으로 나눈다 */
   split(v) {
     let i = v.length - 1;
     while (i >= 0 && !this.isSep(v[i])) i--;
     if (i < 0) {
-      if (!this.remote && /^[a-z]:?$/i.test(v)) return { dir: '', listDir: '::drives', part: v }; // 드라이브
+      if (!this.posix && /^[a-z]:?$/i.test(v)) return { dir: '', listDir: '::drives', part: v }; // 드라이브
       return null;
     }
     const dir = v.slice(0, i + 1);
@@ -44,8 +46,8 @@ class PathComplete {
   /** 목록을 읽을 폴더 경로 (끝 구분자 정리, 상대 경로·~ 풀기) */
   normDir(dir) {
     let d = dir;
-    if (this.remote) {
-      if (d === '~/' || d.startsWith('~/')) d = (this.pane.tab.remoteHome || '/').replace(/\/$/, '') + d.slice(1);
+    if (this.posix) {
+      if (d.startsWith('~/')) d = this.home + d.slice(1);
       if (!d.startsWith('/')) d = this.pane.join(this.pane.cwd, d);
       d = d.replace(/\/+/g, '/');
       return d.length > 1 ? d.replace(/\/$/, '') : '/';
@@ -174,10 +176,10 @@ class PathComplete {
   async resolve(v) {
     v = v.trim();
     if (!v) return null;
-    if (!this.remote && (v === '내 PC' || v === '::drives')) return { dir: '::drives' };
+    if (!this.pane.isRemote && (v === '내 PC' || v === '::drives')) return { dir: '::drives' };
     let p;
-    if (this.remote) {
-      p = v === '~' ? (this.pane.tab.remoteHome || '/') : v.startsWith('~/') ? (this.pane.tab.remoteHome || '/').replace(/\/$/, '') + v.slice(1) : v;
+    if (this.posix) {
+      p = v === '~' ? this.home || '/' : v.startsWith('~/') ? this.home + v.slice(1) : v;
       if (!p.startsWith('/')) p = this.pane.join(this.pane.cwd || '/', p);
       p = p.replace(/\/+/g, '/');
       if (p.length > 1) p = p.replace(/\/$/, '');
@@ -188,9 +190,9 @@ class PathComplete {
       if (!/^[a-z]:\\$/i.test(p)) p = p.replace(/\\+$/, '');
     }
     // 파일 경로면 부모 폴더로
-    const i = Math.max(p.lastIndexOf('/'), this.remote ? -1 : p.lastIndexOf('\\'));
+    const i = Math.max(p.lastIndexOf('/'), this.posix ? -1 : p.lastIndexOf('\\'));
     if (i >= 0 && i < p.length - 1) {
-      const parent = this.remote ? (p.slice(0, i) || '/') : (/^[a-z]:$/i.test(p.slice(0, i)) ? p.slice(0, i + 1) : p.slice(0, i));
+      const parent = this.posix ? (p.slice(0, i) || '/') : (/^[a-z]:$/i.test(p.slice(0, i)) ? p.slice(0, i + 1) : p.slice(0, i));
       const name = p.slice(i + 1);
       const c = this.cache.get(parent);
       if (c) {
@@ -234,7 +236,7 @@ class PathCrumbs {
   /** 지금 폴더를 조각으로 */
   parts(cwd) {
     if (!cwd) return [];
-    if (this.pane.isRemote) {
+    if (this.pane.posix && cwd !== '::drives') {
       const out = [{ label: '/', path: '/' }];
       let acc = '';
       for (const s of cwd.split('/').filter(Boolean)) { acc += '/' + s; out.push({ label: s, path: acc }); }

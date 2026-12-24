@@ -1,15 +1,37 @@
 # RemoteManager — 원격 종합 관리 프로그램
 
-SSH 터미널, SFTP/FTP/FTPS 파일 관리, 서버 목록(비밀번호 암호화 저장), 한글 인코딩(UTF-8 / EUC-KR / CP949·MS949)을 지원하는 Windows용 데스크톱 프로그램입니다.
+SSH 터미널, SFTP/FTP/FTPS 파일 관리, 서버 목록(비밀번호 암호화 저장), 한글 인코딩(UTF-8 / EUC-KR / CP949·MS949)을 지원하는 데스크톱 프로그램입니다. Windows 용이 기본이고 맥·리눅스용도 함께 나옵니다.
 Electron + ssh2 + basic-ftp + xterm.js 로 만들었습니다.
 
 ## 실행
 
 | 방법 | 명령 |
 |---|---|
-| 설치 없이 바로 실행 | [Releases](https://github.com/hyunsu15/remote-controller/releases)에서 `RemoteManager-x.y.z-portable.exe` 를 받아 더블클릭 (다른 PC로 복사해도 됨) |
+| 받아서 실행 | [Releases](https://github.com/hyunsu15/remote-controller/releases)에서 내 PC 에 맞는 파일 (아래 표) |
 | 소스에서 실행 | `npm start` |
 | exe 다시 빌드 | `npm run dist` → `dist\` 폴더 (푸시 전 작업본은 `…-dev-portable.exe`, 예전 버전 exe/zip/pdf 는 자동 정리) |
+
+| 내 PC | 받을 파일 | 켜는 법 |
+|---|---|---|
+| Windows | `…-portable.exe` | 설치 없이 더블클릭 (다른 PC로 복사해도 됨). 처음 한 번만 몇 초 준비하고 다음부터는 바로 켜집니다 |
+| 맥 (M1 이후) | `…-mac-arm64.dmg` | 열어서 응용 프로그램 폴더로 끌어다 놓기. 처음 켤 때 막히면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기** (Apple 에 등록하지 않은 앱이라 한 번 물어봅니다) |
+| 맥 (인텔) | `…-mac-x64.dmg` | 위와 같음 |
+| 리눅스 | `…-linux-x86_64.AppImage` | `chmod +x` 한 뒤 실행 |
+| 우분투·데비안 | `…-linux-amd64.deb` | `sudo apt install ./파일이름.deb` |
+
+맥·리눅스에는 네트워크 공유(`\\서버\공유`) 열기와 cmd·PowerShell 스크립트가 없습니다. 단축키는 맥에서도 `Ctrl` 이고, 복사·붙여넣기는 `⌘C`·`⌘V` 도 됩니다. 리눅스에 비밀번호 보관함(GNOME 키링 등)이 없으면 비밀번호가 암호화되지 않으며, 서버 편집 창에 경고가 나옵니다.
+
+### 지우기
+
+프로그램 파일을 지워도 아래 폴더는 남습니다. 서버 목록이 실수로 지워지지 않도록 따로 둔 것입니다.
+
+| | 프로그램을 풀어 둔 곳 (지워도 됨) | 서버 목록·비밀번호·설정 |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\RemoteManager-portable` (약 320MB) | `%APPDATA%\RemoteManager` |
+| 맥 | 없음 | `~/Library/Application Support/RemoteManager` |
+| 리눅스 | 없음 | `~/.config/RemoteManager` |
+
+Windows 에서는 **⋯ 메뉴 → "이 PC 에서 지우기…"** 로 정리합니다. exe 를 이미 지웠으면 `%LOCALAPPDATA%\RemoteManager-portable` 안의 **"RemoteManager 지우기.exe"** 를 실행하세요. 서버 목록은 직접 고른 때에만 휴지통으로 보냅니다. 새 버전을 켜면 예전 버전의 프로그램 파일은 저절로 지워집니다.
 
 ### 릴리스
 
@@ -21,7 +43,7 @@ Electron + ssh2 + basic-ftp + xterm.js 로 만들었습니다.
 | 가운데 `1.4 → 1.5.0` | 새 기능·새 동작이 하나라도 | `feat:` 가 있음 |
 | 앞 `1.x → 2.0.0` | 기존 사용자가 손해 보거나 다시 익혀야 함 (설정·서버 목록 파일 호환 깨짐, 기능 제거, 단축키·화면 구성 크게 바뀜) | 본문에 `BREAKING CHANGE:` |
 
-`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 exe 를 빌드해 Releases 에 올립니다. 릴리스 본문은 **태그 메시지**를 그대로 씁니다 (바뀐 점을 짧게). 태그 메시지가 없으면 이전 태그 이후 커밋 제목 목록으로 채웁니다.
+`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows·맥·리눅스용 파일을 빌드하고 실제로 켜 본 뒤(`test/smoke.js`) 한꺼번에 Releases 에 올립니다. 하나라도 실패하면 올리지 않습니다. 올리지 않고 빌드만 해 보려면 `build-test/이름` 브랜치를 푸시하거나 GitHub 의 Actions → Release → **Run workflow**. 릴리스 본문은 **태그 메시지**를 그대로 씁니다 (바뀐 점을 짧게). 태그 메시지가 없으면 이전 태그 이후 커밋 제목 목록으로 채웁니다.
 
 ```
 npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0 (fix 만이면 patch, 호환이 깨지면 major)
@@ -326,7 +348,7 @@ git push origin main v1.5.0-beta.1
 - 접속 거부, 주소를 찾을 수 없음, 시간 초과, 인증 실패, 키 형식, 권한 없음, 파일 없음, 디스크 공간 부족 같은 오류에는 **→ 해결 방법** 한 줄이 같이 나옵니다
 
 ## 데이터 위치
-`%APPDATA%\RemoteManager\` (`⋯` 메뉴 → "데이터 폴더 열기")
+`%APPDATA%\RemoteManager\` (`⋯` 메뉴 → "데이터 폴더 열기"). 맥·리눅스는 [지우기](#지우기) 표 참고
 - `profiles.json`: 서버 목록 (비밀번호는 DPAPI 암호문)
 - `known_hosts.json`: 신뢰한 호스트 키 지문
 - `scripts.json`: 스크립트 (예약 설정 포함)
@@ -362,6 +384,8 @@ npx electron test/gui-local.js out # 내 PC 터미널(PowerShell·cmd·Git Bash)
 npx electron test/gui-xfer.js out  # 전송 칸: 한 줄/펼치기, 높이 끌기, 실패 표시와 다시 시도(끊겼으면 연결부터), 같은 이름 표시, 좁은 창 (시험 서버는 스스로 띄움)
 npx electron test/gui-localterms.js out # 내 PC 터미널 여러 개: 탭·나란히·실행 중 표시·끝내기·단축키·좁은 창 (gui-local 과 동시에 실행 가능)
 node test/localterm-test.js       # 내 PC 터미널 끝내기: 엉뚱한 프로세스를 죽이지 않는지, 딸린 프로그램도 끝나는지, 직접 끝냄/저절로 끝남 구분
+node test/smoke.js <실행 파일>     # 빌드한 앱이 이 운영체제에서 도는지: 화면·셸·파일·스크립트·SFTP (GitHub Actions 가 올리기 전에 세 곳에서 돌림)
+powershell -ExecutionPolicy Bypass -File test/launcher-test.ps1 <포터블 exe> # Windows 실행기와 지우기 프로그램 (RemoteManager 를 끄고)
 node test/edit-test.js            # 서버 파일 고치기: SFTP 는 스스로, FTP 는 ftp-server.py 가 떠 있을 때
 npx electron test/profiles-test.js
 node test/external-test.js        # PuTTY/WinSCP/FileZilla 목록 읽기
@@ -371,10 +395,11 @@ node test/external-test.js        # PuTTY/WinSCP/FileZilla 목록 읽기
 ### 구조
 ```
 src/main/main.js        창, IPC
+scripts/build-win.js    Windows exe 빌드 (scripts/win-launcher: 빨리 켜 주는 실행기와 지우기 프로그램)
 src/main/profiles.js    서버 목록 저장 (DPAPI), 내보내기/가져오기
 src/main/external.js    PuTTY·WinSCP·FileZilla 서버 목록 읽기
 src/main/ssh.js         SSH 연결, 호스트 키 검증, 터미널, 일괄 실행
-src/main/localterm.js   내 PC 터미널 (PowerShell/cmd/Git Bash, node-pty)
+src/main/localterm.js   내 PC 터미널 (PowerShell/cmd/Git Bash, 맥·리눅스는 zsh/bash/fish, node-pty)
 src/main/remotefs.js    SFTP/FTP 어댑터 (인코딩 변환, 탐색/전송 채널 분리)
 src/main/transfer.js    전송 대기열 (재귀, 충돌 정책, 취소, 서버 간 전송)
 src/main/sync.js        폴더 비교 (읽기만)

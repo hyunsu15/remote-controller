@@ -17,7 +17,7 @@ const QuickOpen = {
     if (!pane || !pane.cwd || pane.cwd === '::drives') return toast('먼저 폴더를 여세요.', 'error');
     if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
     const base = pane.cwd;
-    const sep = pane.isRemote ? '/' : '\\';
+    const { sep } = pane;
     const input = el('input.input.qo-input', { value: query, placeholder: '파일이나 폴더 이름의 일부 (예: 회의록)' });
     const status = el('div.qo-status');
     const list = el('div.qo-list');

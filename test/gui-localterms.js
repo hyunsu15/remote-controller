@@ -33,6 +33,8 @@ const J = JSON.stringify;
 app.on('browser-window-created', (_e, win) => {
   win.webContents.on('dom-ready', () => win.webContents.executeJavaScript(`window.__errors=[];addEventListener('error',e=>__errors.push(e.message));addEventListener('unhandledrejection',e=>__errors.push('rejection: '+(e.reason&&e.reason.message||e.reason)));true`));
   win.webContents.once('did-finish-load', async () => {
+    // 다른 창이 앞에 있어도 초점이 있는 것처럼 (초점으로 활성 터미널을 정한다)
+    win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     const js = (c) => win.webContents.executeJavaScript(c);
     const until = async (c, ms = 12000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await js(`!!(${c})`)) return true; await sleep(60); } return false; };
     const shot = async (n) => { await sleep(250); try { fs.writeFileSync(path.join(OUT, n + '.png'), (await win.webContents.capturePage()).toPNG()); } catch (_) { log.push('(화면을 찍지 못함: ' + n + ')'); } };

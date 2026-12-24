@@ -30,7 +30,7 @@ const Bookmarks = {
       if (!items.length) box.append(el('div.muted.small', { style: { padding: '4px 2px' } }, '즐겨찾기한 폴더가 없습니다. 파일 관리자의 ★ 버튼으로 추가하거나 아래 "+ 추가"를 누르세요.'));
       items.forEach((b, i) => {
         const lab = el('input.input.bm-label', { value: b.label || '', placeholder: '이름 (선택)' });
-        const pth = el('input.input.mono.bm-path', { value: b.path || '', placeholder: opts.remote ? '/서버/폴더' : 'D:\\폴더' });
+        const pth = el('input.input.mono.bm-path', { value: b.path || '', placeholder: opts.remote ? '/서버/폴더' : PC.win ? 'D:\\폴더' : '/home/me/폴더' });
         lab.addEventListener('input', () => { b.label = lab.value; });
         pth.addEventListener('input', () => { b.path = pth.value; });
         const line1 = el('div.inline', lab, pth,

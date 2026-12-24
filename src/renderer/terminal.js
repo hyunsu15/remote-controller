@@ -122,6 +122,8 @@ class TerminalTab {
       e.stopPropagation();
       this.zoom(e.deltaY < 0 ? 1 : -1);
     }, { capture: true, passive: false });
+    // 맥의 ⌘V: 메뉴의 붙여넣기로 들어온다. 여러 줄 확인을 거치도록 같은 길로 보낸다
+    if (PC.mac) this.box.addEventListener('paste', (e) => { e.preventDefault(); e.stopPropagation(); this.paste(); }, true);
     this.box.addEventListener('contextmenu', (e) => { e.preventDefault(); this.rightClick(e); });
     this.ro = new ResizeObserver(() => this.doFit());
     this.ro.observe(this.box);

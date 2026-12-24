@@ -81,7 +81,7 @@ class ScriptsTab {
             const r = e.target.getBoundingClientRect();
             showMenu(r.left, r.bottom + 2, [
               { label: '서버 자동화 (SSH 터미널)', action: () => this.newScript('remote') },
-              { label: '내 PC 스크립트 (cmd/ps1/py/js/sh)', action: () => this.newScript('local') },
+              { label: `내 PC 스크립트 (${PC.win ? 'cmd/ps1/py/js/sh' : 'sh/py/js'})`, action: () => this.newScript('local') },
             ]);
           } }, '+ 새로')),
         this.list,
@@ -243,7 +243,7 @@ class ScriptsTab {
 
   newScript(kind) {
     this.select(kind === 'local'
-      ? { name: '새 내 PC 스크립트', kind: 'local', interp: 'cmd', content: '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n', useDefault: true, responders: [] }
+      ? { name: '새 내 PC 스크립트', kind: 'local', interp: State.info.defaultInterp, content: PC.win ? '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n' : 'echo "$RM_USER@$RM_HOST"\n', useDefault: true, responders: [] }
       : { name: '새 서버 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });
   }
 
@@ -309,14 +309,15 @@ class ScriptsTab {
     const parts = [row('이름', f.name)];
     if (sc.kind === 'local') {
       f.interp = el('select.input', { style: { width: 'auto' } }, el('option', { value: 'auto' }, '자동 (파일 확장자)'),
-        State.info.interps.map((it) => el('option', { value: it.id }, it.label)));
-      f.interp.value = sc.interp || 'cmd';
+        State.info.interps.map((it) => el('option', { value: it.id }, it.label)),
+        sc.interp && sc.interp !== 'auto' && !State.info.interps.some((it) => it.id === sc.interp) ? el('option', { value: sc.interp }, sc.interp + ' (Windows 에서만 실행)') : null);
+      f.interp.value = sc.interp || State.info.defaultInterp;
       f.filePath = el('input.input', { value: sc.filePath || '', placeholder: '비워두면 아래 내용을 실행. 기존 파일을 실행하려면 경로 지정' });
       const pick = el('button.btn.small', { type: 'button', onclick: async () => {
         const r = await api.call('dialog:openFile', { filters: [{ name: '스크립트', extensions: ['cmd', 'bat', 'ps1', 'py', 'js', 'sh', 'vbs', 'exe'] }, { name: '모든 파일', extensions: ['*'] }] });
         if (r) { f.filePath.value = r; f.interp.value = 'auto'; syncFile(); }
       } }, '찾아보기');
-      f.args = el('input.input.mono', { value: sc.args || '', placeholder: '인수 (예: -v "D:\\작업 폴더")' });
+      f.args = el('input.input.mono', { value: sc.args || '', placeholder: `인수 (예: -v "${PC.win ? 'D:\\' : '/home/me/'}작업 폴더")` });
       f.cwd = el('input.input', { value: sc.cwd || '', placeholder: '작업 폴더 (비우면 스크립트 폴더 또는 홈)' });
       f.outEnc = el('select.input', { style: { width: 'auto' } }, el('option', { value: '' }, '자동'), State.encodings.map((e) => el('option', { value: e.id }, e.label)));
       f.outEnc.value = sc.outEnc || '';

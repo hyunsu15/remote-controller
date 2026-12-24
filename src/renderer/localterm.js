@@ -11,8 +11,8 @@ const LocalShells = {
   get id() { return localStorage.getItem('pcShell') || ''; },
   set id(v) { localStorage.setItem('pcShell', v); },
 };
-/** 같은 폴더인지 (대소문자·끝의 \ 무시) */
-const samePcDir = (a, b) => { const n = (x) => String(x || '').replace(/[\\/]+$/, '').toLowerCase(); return n(a) === n(b); };
+/** 같은 폴더인지 */
+const samePcDir = (a, b) => PC.key(a) === PC.key(b);
 /** 터미널 안에서 누르는 분할 키 (Shift 를 더한 것) */
 const termSplitKey = () => { const k = Keys.label('app.split'); return !k || /Shift\+/.test(k) ? k : k.replace(/([^+]+|\+)$/, 'Shift+$1'); };
 
@@ -88,7 +88,7 @@ class LocalTerm extends TerminalTab {
     this.cwd = null;
     this.tail = '';
     this.term.parser.registerOscHandler(9, (data) => {
-      if (data.startsWith('9;') && data.length > 2) this.setCwd(data.slice(2).replace(/^"|"$/g, '').replace(/\//g, '\\'));
+      if (data.startsWith('9;') && data.length > 2) this.setCwd(PC.win ? data.slice(2).replace(/^"|"$/g, '').replace(/\//g, '\\') : data.slice(2));
       return true;
     });
   }
@@ -113,7 +113,7 @@ class LocalTerm extends TerminalTab {
       if (this.gone) return api.call('term:close', r.id); // 여는 사이 닫음
       // 새 셸은 화면을 지우고 시작하므로 앞의 출력을 위로 밀어 남겨 둔다
       if (again) this.term.write(`\r\n\x1b[36m──── ${r.label} 새로 시작 ────\x1b[0m${'\r\n'.repeat(this.term.rows)}`);
-      this.term.options.windowsPty = { backend: 'conpty', buildNumber: r.build };
+      if (PC.win) this.term.options.windowsPty = { backend: 'conpty', buildNumber: r.build };
       this.termId = r.id;
       this.everOpen = true;
       this.cwd = null;
@@ -437,7 +437,7 @@ class LocalDock extends Dock {
     super.syncView();
     const key = Keys.label('app.togglePanel');
     this.viewBtns.files.title = `파일 ${this.visible('files') ? '숨기기' : '보이기'}`;
-    this.viewBtns.term.title = (this.visible('term') ? '터미널 숨기기 — 실행 중인 명령은 계속됩니다' : this.panel ? '터미널 보이기 — 숨겨 둔 터미널이 그대로 나옵니다' : '터미널 보이기 — 지금 고른 패널의 폴더에서 PowerShell · cmd · Git Bash') + ` (${key})`;
+    this.viewBtns.term.title = (this.visible('term') ? '터미널 숨기기 — 실행 중인 명령은 계속됩니다' : this.panel ? '터미널 보이기 — 숨겨 둔 터미널이 그대로 나옵니다' : '터미널 보이기 — 지금 고른 패널의 폴더에서 ' + (PC.win ? 'PowerShell · cmd · Git Bash' : '셸(zsh, bash 등)을 엽니다')) + ` (${key})`;
     this.viewBtns.term.classList.toggle('connected', !!this.panel && this.panel.terms.some((t) => t.state === 'open'));
     if (this.panel) this.panel.fitBar();
   }

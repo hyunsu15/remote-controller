@@ -1,0 +1,14 @@
+# 내 PC 터미널(맥·리눅스)의 bash 가 처음 읽는 파일 (localterm.js). 사용자의 설정을 그대로 읽은 뒤 폴더 알림만 붙인다.
+if [ -n "$RM_LOGIN" ]; then # 맥: 터미널 앱처럼 로그인 셸 설정을 읽는다 (PATH 가 여기서 잡힌다)
+  unset RM_LOGIN
+  [ -r /etc/profile ] && . /etc/profile
+  for __rm_f in ~/.bash_profile ~/.bash_login ~/.profile; do
+    if [ -r "$__rm_f" ]; then . "$__rm_f"; break; fi
+  done
+  unset __rm_f
+elif [ -r ~/.bashrc ]; then
+  . ~/.bashrc
+fi
+# 프롬프트를 띄울 때마다 지금 폴더를 알린다. 앞 명령의 종료 코드($?)는 그대로 넘긴다
+__rm_cwd() { local r=$?; printf '\033]9;9;%s\007' "$PWD"; return $r; }
+PROMPT_COMMAND="__rm_cwd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"

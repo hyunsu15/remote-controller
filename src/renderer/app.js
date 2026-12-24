@@ -563,6 +563,9 @@ async function init() {
       { label: '기억한 서버 확인 정보…', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },
       { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
+      State.info.canRemove && { label: '이 PC 에서 지우기…', action: async () => {
+        if (await confirmBox('이 PC 에서 지우기', 'RemoteManager 를 끄고 지우기 창을 엽니다.\n서버 목록까지 지울지는 그 창에서 고릅니다.', { ok: '끄고 지우기 창 열기' })) await api.call('app:remove');
+      } },
     ]);
   });
 

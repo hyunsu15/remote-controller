@@ -47,8 +47,7 @@ class RemoteEdits {
     const f = this.sessions.get(id);
     const key = serverKey(f.profile);
     const h = crypto.createHash('md5').update([this.salt, key, remotePath].join('\n')).digest('hex').slice(0, 10);
-    const dir = path.join(os.tmpdir(), 'RemoteManager', h);
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = localfs.tempDir(h);
     const local = path.join(dir, localfs.safeLocalName(path.posix.basename(remotePath)));
     const old = this.map.get(local);
     if (old && !force && this.unsent(old)) return { local, unsent: true };

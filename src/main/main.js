@@ -16,7 +16,7 @@ const { LocalTerminal, shells: localShells } = require('./localterm');
 const { TransferManager } = require('./transfer');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
-const { ScriptStore, Automation, LocalRun, makeResolver, INTERP } = require('./scripts');
+const { ScriptStore, Automation, LocalRun, makeResolver, INTERP, DEFAULT_INTERP } = require('./scripts');
 const { Scheduler } = require('./scheduler');
 const opener = require('./opener');
 const { withHint } = require('./errors');
@@ -128,7 +128,9 @@ function createWindow() {
       sandbox: true,
     },
   });
-  Menu.setApplicationMenu(null);
+  // 맥은 메뉴가 있어야 입력칸에서 ⌘C · ⌘V · ⌘A 가 되고 ⌘Q 로 끌 수 있다
+  Menu.setApplicationMenu(process.platform === 'darwin'
+    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: '창', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' }] }]) : null);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
@@ -160,6 +162,13 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+/** 윈도우 포터블: 풀어 둔 폴더에 같이 들어 있는 "지우기" 프로그램 (scripts/win-launcher/Remover.cs). 없으면 null */
+function removerPath() {
+  if (process.platform !== 'win32' || !process.env.PORTABLE_EXECUTABLE_FILE) return null;
+  const p = path.join(path.dirname(process.execPath), '..', 'RemoteManager 지우기.exe');
+  return fs.existsSync(p) ? p : null;
+}
+
 function registerIpc() {
   handle('app:info', () => ({
     encodings: ENCODINGS,
@@ -167,10 +176,18 @@ function registerIpc() {
     encryptAvailable: store.encryptAvailable(),
     defaultConvExts: conv.DEFAULT_EXTS,
     syncExclude: require('./sync').DEFAULT_EXCLUDE,
-    interps: Object.entries(INTERP).map(([id, v]) => ({ id, label: v.label, outEnc: v.outEnc })),
+    interps: Object.entries(INTERP).filter(([, v]) => process.platform === 'win32' || !v.win).map(([id, v]) => ({ id, label: v.label, outEnc: v.outEnc })),
+    defaultInterp: DEFAULT_INTERP,
+    home: app.getPath('home'),
     version: app.getVersion(),
     userData: app.getPath('userData'),
+    canRemove: !!removerPath(),
   }));
+  /** 지우기 창을 열고 앱은 끈다 (켜져 있으면 지울 수 없다) */
+  handle('app:remove', async () => {
+    await opener.launch(removerPath(), []);
+    win.close();
+  });
 
   /* ---- 프로파일 ---- */
   handle('profiles:list', () => store.list());
@@ -495,8 +512,8 @@ function registerIpc() {
   handle('open:pickProgram', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: '열 프로그램 선택', properties: ['openFile'],
-      defaultPath: process.env.ProgramFiles || undefined,
-      filters: [{ name: '프로그램', extensions: ['exe'] }, { name: '모든 파일', extensions: ['*'] }],
+      defaultPath: process.platform === 'win32' ? process.env.ProgramFiles : process.platform === 'darwin' ? '/Applications' : '/usr/bin',
+      filters: process.platform === 'win32' ? [{ name: '프로그램', extensions: ['exe'] }, { name: '모든 파일', extensions: ['*'] }] : [],
     });
     return r.canceled ? null : r.filePaths[0];
   });
@@ -614,6 +631,8 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   if (process.platform === 'win32') app.setAppUserModelId('local.remote-manager'); // Windows 알림 표시용
+  // 맥에서 Finder 로 켜면 PATH 에 Homebrew 가 없어 스크립트의 python3 등을 못 찾는다
+  if (process.platform === 'darwin') process.env.PATH = [...new Set([...(process.env.PATH || '').split(':'), '/opt/homebrew/bin', '/usr/local/bin'])].filter(Boolean).join(':');
   app.whenReady().then(() => {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));

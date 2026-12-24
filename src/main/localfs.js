@@ -3,9 +3,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const WIN = process.platform === 'win32';
 const DRIVES = '::drives';
 
 function drives() {
+  if (!WIN) return [{ name: '/', path: '/', isDir: true, isLink: false, size: 0, mtime: 0, perm: '' }];
   const out = [];
   for (let i = 65; i <= 90; i++) {
     const d = String.fromCharCode(i) + ':\\';
@@ -15,7 +17,7 @@ function drives() {
 }
 
 async function list(dir) {
-  if (process.platform === 'win32' && (dir === DRIVES || !dir)) return drives();
+  if (dir === DRIVES || !dir) return drives();
   if (isUncServer(dir)) return listShares(dir);
   const ents = await fs.promises.readdir(dir, { withFileTypes: true });
   const out = await Promise.all(ents.map(async (d) => {
@@ -54,6 +56,13 @@ function safeLocalName(name) {
   let s = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, (m) => '_'.repeat(m.length));
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(s)) s = '_' + s;
   return s || '_';
+}
+
+/** 잠깐 쓰는 파일(편집하려고 받은 서버 파일, 실행할 스크립트)을 두는 곳. 리눅스의 /tmp 는 여러 사람이 같이 쓰므로 나만 볼 수 있는 곳에 */
+function tempDir(...sub) {
+  const dir = path.join(...(WIN ? [os.tmpdir()] : [os.homedir(), '.cache']), 'RemoteManager', ...sub);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
 }
 
 const SKIP = new Set(['.git', '.svn', '.hg', 'node_modules', '.idea', '.gradle', '$RECYCLE.BIN', 'System Volume Information']);
@@ -102,9 +111,9 @@ const { execFile } = require('child_process');
 const iconv = require('iconv-lite');
 const { checkUtf8 } = require('./encoding');
 
-const isUnc = (p) => /^\\\\[^\\]/.test(String(p || ''));
+const isUnc = (p) => WIN && /^\\\\[^\\]/.test(String(p || ''));
 /** "\\서버" 또는 "\\서버\" (공유 이름 없음) */
-const isUncServer = (p) => /^\\\\[^\\]+\\?$/.test(String(p || ''));
+const isUncServer = (p) => WIN && /^\\\\[^\\]+\\?$/.test(String(p || ''));
 
 /** net.exe 실행. 출력은 콘솔 코드페이지(한글 Windows 는 CP949) */
 function net(args, timeout = 20000) {
@@ -158,6 +167,7 @@ async function listShares(server) {
 
 /** 연결된 네트워크 드라이브·공유 (net use) */
 async function netUses() {
+  if (!WIN) return [];
   const r = await net(['use'], 8000);
   const out = [];
   for (const line of r.out.split(/\r?\n/)) {
@@ -213,5 +223,5 @@ async function removePermanent(paths) {
 
 module.exports = {
   DRIVES, list, parent, drives, safeLocalName, index, compact, home: () => os.homedir(),
-  isUnc, isUncServer, listShares, netUses, isNetwork, isNetworkFresh, connectShare, removePermanent,
+  isUnc, isUncServer, listShares, netUses, isNetwork, isNetworkFresh, connectShare, removePermanent, tempDir,
 };

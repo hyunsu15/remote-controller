@@ -9,7 +9,8 @@
     "test": "node test/integration.js",
     "test:gui": "electron test/gui-main.js",
     "predist": "node scripts/clean-dist.js",
-    "dist": "node scripts/dist.js"
+    "dist": "node scripts/dist.js",
+    "postinstall": "node scripts/postinstall.js"
   },
   "build": {
     "appId": "local.remote-manager",
@@ -17,20 +18,78 @@
     "directories": {
       "output": "dist"
     },
-    "files": [
-      "src/**/*",
-      "package.json",
-      "!node_modules/node-pty/{deps,src,scripts,third_party,build,typings,binding.gyp}{,/**/*}",
-      "!node_modules/node-pty/prebuilds/{darwin-arm64,darwin-x64,win32-arm64}{,/**/*}",
-      "!node_modules/node-pty/**/*.pdb"
-    ],
     "npmRebuild": false,
+    "asarUnpack": [
+      "src/main/shell/**"
+    ],
+    "publish": null,
     "win": {
-      "target": "portable"
+      "target": "dir",
+      "electronLanguages": [
+        "ko",
+        "en-US"
+      ],
+      "files": [
+        "src/**/*",
+        "package.json",
+        "!node_modules/node-pty/{deps,src,scripts,third_party,typings,binding.gyp}{,/**/*}",
+        "!node_modules/node-pty/**/*.pdb",
+        "!node_modules/node-pty/build{,/**/*}",
+        "!node_modules/node-pty/prebuilds/{darwin-arm64,darwin-x64,win32-arm64}{,/**/*}"
+      ]
     },
-    "portable": {
-      "artifactName": "RemoteManager-${version}-portable.exe",
-      "unpackDirName": true
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "electronLanguages": [
+        "ko",
+        "en"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "RemoteManager-${version}-mac-${arch}.${ext}",
+      "files": [
+        "src/**/*",
+        "package.json",
+        "!node_modules/node-pty/{deps,src,scripts,third_party,typings,binding.gyp}{,/**/*}",
+        "!node_modules/node-pty/**/*.pdb",
+        "!node_modules/node-pty/build{,/**/*}",
+        "!node_modules/node-pty/prebuilds/{win32-arm64,win32-x64}{,/**/*}"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Network",
+      "synopsis": "SSH/SFTP/FTP 원격 종합 관리",
+      "maintainer": "hyunsu15 <hyunsu15@users.noreply.github.com>",
+      "electronLanguages": [
+        "ko",
+        "en-US"
+      ],
+      "artifactName": "RemoteManager-${version}-linux-${arch}.${ext}",
+      "files": [
+        "src/**/*",
+        "package.json",
+        "!node_modules/node-pty/{deps,src,scripts,third_party,typings,binding.gyp}{,/**/*}",
+        "!node_modules/node-pty/**/*.pdb",
+        "!node_modules/node-pty/prebuilds{,/**/*}",
+        "!node_modules/node-pty/build/{deps,Release/{.deps,obj.target}}{,/**/*}"
+      ],
+      "executableName": "remotemanager"
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
     }
   },
   "license": "MIT",
@@ -46,5 +105,6 @@
   "devDependencies": {
     "electron": "^45.8.1",
     "electron-builder": "^26.18.0"
-  }
+  },
+  "homepage": "https://github.com/hyunsu15/remote-controller"
 }
