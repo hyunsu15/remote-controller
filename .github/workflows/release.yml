@@ -73,6 +73,9 @@ jobs:
           npx electron-builder --linux --publish never
           sudo apt-get update -q && sudo apt-get install -y -q xvfb zsh fish ./dist/*.deb
           touch ~/.zshrc # 없으면 zsh 가 처음 설정을 묻는다
+          # GitHub 컴퓨터는 zsh 폴더에 아무나 쓸 수 있어, zsh 가 켜질 때 "계속할까요 [y/n]" 를 묻는다 → 권한을 바로잡는다
+          zsh -fc 'autoload -Uz compaudit && compaudit' | grep '^/' | tee insecure.txt || true
+          xargs -r sudo chmod go-w < insecure.txt
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node test/smoke.js "$(ls "$PWD"/dist/*.AppImage)"
           xvfb-run -a node test/smoke.js /opt/RemoteManager/remotemanager
 

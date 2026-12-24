@@ -80,7 +80,7 @@ async function attach(port, ms = 60000) {
       const c = await js(`api.call('localterm:cd', id, ${J(sub)})`) && await until(mark(sub));
       await js(`api.termWrite(id, 'exit\\r'); true`);
       const d = await until(`__x[id]`) && await js(`__x[id]`);
-      check(`${s.label}: 폴더 알림 · 한글 · 폴더 이동 · 끝내기`, a && b && c && d === 'exit', { a, b, c, d, out: (await js(`__out[${J(id)}] || ''`)).slice(-300) });
+      check(`${s.label}: 폴더 알림 · 한글 · 폴더 이동 · 끝내기`, a && b && c && d === 'exit', { a, b, c, d, out: (await js(`__out[${J(id)}] || ''`)).replace(/^([^]{700})[^]+([^]{300})$/, '$1 … $2') });
     }
 
     // 내 PC 탭: 목록, 경로 조각, 위로, 터미널 켜기
