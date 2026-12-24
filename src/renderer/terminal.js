@@ -139,7 +139,7 @@ class TerminalTab {
       { label: '⟳ 다시 연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
       '-',
       !E && { label: '＋ 같은 서버 터미널 하나 더', action: () => App.openTerminal(this.profile) },
-      !E && { label: '⫿ 오른쪽에 나란히 열기', key: Keys.label('app.split'), action: () => App.splitNew(this) },
+      !E && { label: '◫ 오른쪽에 나란히 열기', key: Keys.label('app.split'), action: () => App.splitNew(this) },
       !E && { label: '📡 여러 터미널에 동시 입력…', action: () => this.bcMenu(btn) },
       '-',
       L && L.both && { label: `🔗 폴더 자동으로 맞추기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
@@ -563,7 +563,7 @@ class TerminalTab {
     if (!noConfirm && this.state === 'open' && Settings.get('confirmCloseTerm')) {
       const files = this.dock && this.dock.files;
       const note = files ? await Edits.note([files], true) : '';
-      const ok = await confirmBox('탭 닫기', `${this.title} 연결을 종료할까요?${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${note ? '\n\n' + note : ''}`, { ok: '닫기' });
+      const ok = await confirmBox('탭 닫기', `${App.tabLabel(this)} 연결을 종료할까요?${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${note ? '\n\n' + note : ''}`, { ok: '닫기' });
       if (!ok) { if (files) files.editsTold = false; return false; }
     }
     this.retry.stop();

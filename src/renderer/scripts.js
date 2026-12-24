@@ -444,8 +444,10 @@ class ScriptsTab {
     if (targets.length > 1 && !(await confirmBox('스크립트 실행', `${targets.length}개 서버에서 "${sc.name}" 을(를) 실행합니다. 계속할까요?`, { ok: '실행' }))) return;
     for (const p of targets) {
       const tab = App.openTerminal(p);
+      tab.scriptName = sc.name;
       this.runWhenOpen(tab, sc);
     }
+    App.numberTabs(); // 탭 설명에 스크립트 이름
   }
 
   /** 터미널이 연결되면 스크립트 실행 */

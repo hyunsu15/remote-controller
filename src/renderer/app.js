@@ -21,6 +21,7 @@ const App = {
     tab.colorEl = el('span.tab-color', { style: { background: tab.color || 'transparent' } }),
     tab.dotEl = el('span.tab-dot'),
     tab.titleEl = el('span.tab-title', tab.title),
+    tab.noEl = el('span.tab-no.hidden'),
     tab.pinEl = el('span.tab-pin', { title: '고정된 탭 (일괄 닫기에서 제외). 우클릭 → 고정 해제' }, '📌'),
     el('span.tab-close', { title: '닫기 (Ctrl+W)', onmousedown: (e) => { e.stopPropagation(); }, onclick: (e) => { e.stopPropagation(); this.closeTab(tab); } }, '×'));
     this.setupDrag(tab);
@@ -28,10 +29,25 @@ const App = {
     $('#tabviews').append(tab.el);
     // 분할 화면에서 패널 안을 클릭하면 그쪽이 활성 탭
     tab.el.addEventListener('mousedown', () => { if (this.split && this.active !== tab && this.isVisible(tab)) this.focusTab(tab); }, true);
+    this.numberTabs();
     if (activate) this.activate(tab);
     this.updateTab(tab);
     return tab;
   },
+
+  /** 제목이 같은 탭은 두 번째부터 2, 3 … 을 붙여 구분한다. 번호는 열려 있는 동안 바뀌지 않고, 하나만 남으면 없앤다 */
+  numberTabs() {
+    for (const t of this.tabs) if (t.noFor !== t.title) { t.no = 0; t.noFor = t.title; }
+    for (const t of this.tabs) {
+      const same = this.tabs.filter((x) => x !== t && x.title === t.title);
+      if (!same.length) t.no = 1;
+      else if (!t.no) for (t.no = 1; same.some((x) => x.no === t.no);) t.no++;
+      t.noEl.textContent = t.no;
+      t.noEl.classList.toggle('hidden', t.no < 2);
+      t.btn.title = this.tabLabel(t) + (t.scriptName ? `\n▶ 스크립트: ${t.scriptName}` : '');
+    }
+  },
+  tabLabel(t) { return t.title + (t.no > 1 ? ` (${t.no})` : ''); },
 
   /* ---------- 좌우 분할 ---------- */
   isVisible(tab) { return this.split ? tab === this.split.left || tab === this.split.right : tab === this.active; },
@@ -196,7 +212,7 @@ const App = {
       const name = (x) => (t.kind === 'files' ? '🗂 ' : '') + (x.name || x.host);
       if (t.kind === 'files' || t.kind === 'term') {
         if (t.origTitle === name(old)) t.origTitle = name(p);
-        if (t.title === name(old)) { t.title = name(p); t.titleEl.textContent = t.btn.title = t.title; }
+        if (t.title === name(old)) { t.title = name(p); t.titleEl.textContent = t.title; }
         t.color = p.color;
         t.colorEl.style.background = t.color || 'transparent';
       }
@@ -208,6 +224,7 @@ const App = {
         if (x.state === 'open' && x.openLabel) s.textContent = s.title = x.openLabel();
       }
     }
+    this.numberTabs();
   },
 
   async renameTab(tab) {
@@ -216,7 +233,7 @@ const App = {
     if (!tab.origTitle) tab.origTitle = tab.title;
     tab.title = v.trim() || tab.origTitle;
     tab.titleEl.textContent = tab.title;
-    tab.btn.title = tab.title;
+    this.numberTabs();
   },
 
   /**
@@ -285,8 +302,8 @@ const App = {
     showMenu(Math.max(0, r.right - 280), r.bottom + 2, [
       { label: `열린 탭 ${this.tabs.length}개`, header: true },
       ...this.tabs.map((t) => ({
-        label: `${t === this.active ? '● ' : '　'}${t.pinned ? '📌 ' : ''}${t.title}`,
-        action: () => { this.activate(t); t.btn.scrollIntoView({ inline: 'nearest' }); },
+        label: `${t === this.active ? '● ' : '　'}${t.pinned ? '📌 ' : ''}${this.tabLabel(t)}`,
+        action: () => this.activate(t),
       })),
       '-',
       { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), disabled: !this.closedStack.length, action: () => this.reopenClosed() },
@@ -297,16 +314,20 @@ const App = {
   activate(tab) {
     // 왼쪽 서버 목록의 선택도 보고 있는 탭의 서버로
     if (tab.profile) Profiles.follow(tab.profile.id);
-    if (this.active === tab) return;
+    if (this.active === tab) return this.showBtn();
     if (this.split && !this.isVisible(tab)) {
       // 분할 중: 지금 활성인 쪽에 새 탭을 보여줌
       if (this.active === this.split.left) this.split.left = tab; else this.split.right = tab;
     }
     this.active = tab;
     this.layout();
+    this.showBtn();
     $('#welcome').style.display = 'none';
     tab.onShow && tab.onShow();
   },
+
+  /** 탭이 많아 넘칠 때 지금 탭이 탭 줄 안에 보이게 */
+  showBtn() { if (this.active) this.active.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' }); },
 
   updateTab(tab) {
     if (!tab.btn) return;
@@ -332,6 +353,7 @@ const App = {
     Profiles.syncConn();
     tab.btn.remove();
     tab.el.remove();
+    this.numberTabs();
     if (keep) { this.active = null; this.activate(keep); this.layout(); return; }
     if (this.active === tab) {
       this.active = null;
@@ -359,8 +381,8 @@ const App = {
       deadCount && { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, action: () => this.closeTabs(this.tabs.filter((t) => t.state === 'closed')) },
       this.closedStack.length && { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), action: () => this.reopenClosed() },
       '-',
-      n > 1 && !(this.split && this.isVisible(tab) && tab === this.split.right) && { label: '⫿ 오른쪽에 나란히 보기', action: () => this.splitWith(tab) },
-      tab.profile && { label: '⫿ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
+      n > 1 && !(this.split && this.isVisible(tab) && tab === this.split.right) && { label: '◫ 오른쪽에 나란히 보기', action: () => this.splitWith(tab) },
+      tab.profile && { label: '◫ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
       this.split && { label: '좌우 바꾸기', action: () => this.swapSplit() },
       this.split && { label: '분할 해제', action: () => this.unsplit() },
       tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
@@ -413,9 +435,9 @@ const App = {
   goTab(tab, mode) {
     const seen = this.isVisible(tab);
     if (this.active === tab) tab.onShow && tab.onShow(); else this.activate(tab);
+    this.showBtn();
     const d = tab.dock;
     if (d && (mode === 'files' || mode === 'term') && !d.visible(mode)) d.setVisible(mode, true);
-    tab.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (seen) {
       tab.btn.classList.remove('here');
       void tab.btn.offsetWidth; // 연달아 눌러도 처음부터 다시 반짝이게
@@ -601,6 +623,8 @@ async function init() {
       localStorage.setItem('sideWidthRem', String(w / rem()));
     },
   });
+
+  window.addEventListener('resize', () => App.showBtn());
 
   // 전역 단축키
   document.addEventListener('keydown', (e) => {

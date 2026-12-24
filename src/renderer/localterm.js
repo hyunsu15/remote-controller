@@ -195,7 +195,7 @@ class LocalTerm extends TerminalTab {
 
 api.on('localterm:busy', (id, on) => { const t = TermRegistry.get(id); if (t && t.setRunning) t.setRunning(on); });
 
-/** 터미널 탭 묶음. 툴바: [탭…][＋ 새 터미널][▾] … [⫿ 나란히][⋯] */
+/** 터미널 탭 묶음. 툴바: [탭…][＋ 새 터미널][▾] … [◫ 나란히][⋯] */
 class LocalTerms {
   constructor(dock, onState) {
     this.dock = this.link = dock;
@@ -321,7 +321,7 @@ class LocalTerms {
   /** 가장 최근에 본 터미널 (except 말고) */
   recent(except) { return this.terms.filter((x) => x !== except).sort((a, b) => (b.used || 0) - (a.used || 0))[0] || null; }
 
-  /** ⫿ 두 개를 나란히 ↔ 하나로. 하나뿐이면 새로 열어 오른쪽에 */
+  /** ◫ 두 개를 나란히 ↔ 하나로. 하나뿐이면 새로 열어 오른쪽에 */
   toggleSplit() {
     if (this.split) { this.split = null; this.layout(); return this.active.onShow(); }
     const cur = this.active, other = this.recent(cur);
@@ -363,7 +363,7 @@ class LocalTerms {
     const key = Keys.label('app.newTerm'), sk = termSplitKey();
     this.newBtn.textContent = many ? '＋' : '＋ 새 터미널';
     this.newBtn.title = `터미널을 하나 더 엽니다 — 지금 고른 패널의 폴더에서${key ? ` (${key})` : ''}`;
-    this.splitBtn.textContent = this.split ? '⫿ 하나로 보기' : '⫿ 나란히';
+    this.splitBtn.textContent = this.split ? '◫ 하나로 보기' : '◫ 나란히';
     this.splitBtn.classList.toggle('on', !!this.split);
     this.splitBtn.title = (this.split ? '고른 터미널만 크게 봅니다 — 다른 터미널은 탭에 그대로 있습니다' : many ? '터미널 두 개를 좌우로 나란히 봅니다' : '터미널을 하나 더 열어 좌우로 나란히 봅니다') + (sk ? ` (터미널에서 ${sk})` : '');
     const re = this.active && this.active.reBtn;
@@ -388,7 +388,7 @@ class LocalTerms {
 
   /* ---------- 메뉴 ---------- */
   newItem() { return { label: '＋ 새 터미널', key: Keys.label('app.newTerm'), action: () => this.add() }; }
-  splitItem() { return { label: this.split ? '⫿ 하나로 보기' : '⫿ 나란히 보기', key: termSplitKey(), action: () => this.toggleSplit() }; }
+  splitItem() { return { label: this.split ? '◫ 하나로 보기' : '◫ 나란히 보기', key: termSplitKey(), action: () => this.toggleSplit() }; }
 
   shellMenu(btn) {
     const r = btn.getBoundingClientRect();
