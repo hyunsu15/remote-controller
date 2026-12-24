@@ -176,12 +176,29 @@ class BaseFS {
     from = normRemote(from); to = normRemote(to);
     if (from === to) return;
     const ex = await find(to, from.toLowerCase() === to.toLowerCase());
-    if (!ex) return move(from, to);
+    if (!ex) { this.keepRawName(from, to); return move(from, to); }
     if (!over || ex.isDir) throw nameTaken(ex.isDir);
     const old = `${to}.rm-old-${Date.now().toString(36)}`;
     await move(to, old);
     try { await move(from, to); } catch (e) { await move(old, to).catch(() => {}); throw e; }
     try { await unlink(old); } catch (e) { throw new Error(`옮겼지만 옛 파일을 지우지 못해 ${old} 로 남아 있습니다: ${e.message}`); }
+  }
+
+  /** 이름은 두고 폴더만 바꿀 때: 깨졌거나 인코딩이 다른 이름도 서버에 있던 바이트 그대로 쓰게 한다 */
+  keepRawName(from, to) {
+    from = normRemote(from); to = normRemote(to);
+    if (posix.basename(from) !== posix.basename(to) || this.rawCache.has(to)) return;
+    const raw = this.toRaw(from), dir = this.toRaw(posix.dirname(to));
+    this.remember(to, (dir.endsWith('/') ? dir : dir + '/') + raw.slice(raw.lastIndexOf('/') + 1));
+  }
+
+  /** 서버가 직접 복사할 수 있는지 (SSH 로 명령을 실행할 수 있을 때만). 아니면 내 PC 를 거쳐야 한다 */
+  async canCopy() { return false; }
+
+  /** 복사하다 만 임시 항목 지우기. 없으면 그만 */
+  async discard(p) {
+    const e = (await this.list(posix.dirname(p))).find((x) => x.path === p);
+    if (e) await this.remove(p, e.isDir && !e.isLink);
   }
 
   remember(display, raw) {
@@ -211,6 +228,23 @@ function sftpErr(err) {
   const e = new Error(msg);
   e.code = err.code;
   return e;
+}
+
+/*
+ * 서버 안에서 복사 ($1 원본, $2 임시 이름, $3 SFTP 로 방금 만든 빈 폴더).
+ *  - $3 이 보이지 않으면 셸과 SFTP 가 보는 폴더가 다른 서버(chroot 등)이므로 손대지 않는다.
+ *  - 표준 입력이 닫히면(취소, 연결 끊김, 앱 종료) cp 를 멈추고 만들던 것을 지운다.
+ * 로그인 셸이 무엇이든 통하도록 한 줄로 쓴다.
+ */
+const RM_TREE = 'rm -rf "$t" 2>/dev/null; if [ -d "$t" ] && [ ! -h "$t" ]; then chmod -R u+rwx "$t" 2>/dev/null; rm -rf "$t"; fi';
+const COPY_SH = 'rmdir "$3" 2>/dev/null || { echo RMNOPE; exit 0; }; t=$2; LC_ALL=C; export LC_ALL; exec 3<&0; '
+  + 'cp -pRP "$1" "$2" </dev/null 3<&- & p=$!; (read x <&3; kill $p) >/dev/null 2>&1 & w=$!; '
+  + 'wait $p; c=$?; kill $w 2>/dev/null; if [ $c -gt 128 ]; then ' + RM_TREE + '; fi; echo "RMEND $c"';
+
+/** LC_ALL=C 의 cp 는 한글 이름을 'a '$'\355\225\234''.txt' 처럼 조각내 적는다 → 'a 한.txt' (바이트로) */
+function unquoteC(s) {
+  return s.replace(/(?:'[^']*')*\$'(?:\\.|[^'\\])*'(?:\$'(?:\\.|[^'\\])*'|'[^']*')*/g, (run) => "'" + run.replace(/\$'((?:\\.|[^'\\])*)'|'([^']*)'/g,
+    (_, x, plain) => (x == null ? plain : x.replace(/\\([0-7]{3})/g, (__, o) => String.fromCharCode(parseInt(o, 8))))) + "'");
 }
 
 class SftpFS extends BaseFS {
@@ -351,6 +385,92 @@ class SftpFS extends BaseFS {
         });
       } catch (e) { end(reject, e); }
     });
+  }
+
+  /**
+   * sh 스크립트를 실행한다. args(서버 바이트 그대로)는 $1, $2 …. return { out, err } (latin1)
+   * hold(stop): 표준 입력을 열어 두고, 닫는 함수를 넘겨준다. 없으면 바로 닫는다.
+   */
+  _sh(script, args = [], { hold, timeout } = {}) {
+    const q = (x) => "'" + x.replace(/'/g, "'\\''") + "'";
+    const cmd = `sh -c ${q(script)} rm ${args.map(q).join(' ')}`.trimEnd();
+    return new Promise((resolve, reject) => {
+      const conn = this.conn;
+      const lost = () => end(reject, new Error('연결이 끊어졌습니다.'));
+      let done = false, timer = null, stream = null;
+      const end = (fn, v) => { if (done) return; done = true; clearTimeout(timer); conn.removeListener('close', lost); fn(v); };
+      conn.on('close', lost);
+      if (timeout) timer = setTimeout(() => { try { if (stream) stream.close(); } catch (_) {} end(reject, new Error('서버가 명령에 답하지 않습니다.')); }, timeout);
+      try {
+        conn.exec(Buffer.from(cmd, 'latin1'), (err, s) => {
+          if (err) return end(reject, err);
+          stream = s;
+          const out = [], bad = [];
+          let badLen = 0;
+          s.on('data', (d) => out.push(d));
+          s.stderr.on('data', (d) => { if ((badLen += d.length) < 256 * 1024) bad.push(d); });
+          s.on('error', () => {});
+          s.on('close', () => end(resolve, { out: Buffer.concat(out).toString('latin1'), err: Buffer.concat(bad).toString('latin1') }));
+          if (hold) hold(() => { try { s.end(); } catch (_) {} }); else s.end();
+        });
+      } catch (e) { end(reject, e); }
+    });
+  }
+
+  async canCopy() {
+    if (this.shellCopy === undefined) {
+      try { this.shellCopy = /^RMSH$/m.test((await this._sh('command -v cp >/dev/null && echo RMSH', [], { timeout: 8000 })).out); }
+      catch (e) { if (this.closed) throw e; this.shellCopy = false; }
+    }
+    return this.shellCopy;
+  }
+
+  /**
+   * 서버가 직접 from 을 to(없는 이름)로 복사. 할 수 없는 서버면 false.
+   * on: { stop(fn) 멈추는 함수를 넘겨줌, total(bytes), bytes(n) }
+   */
+  async copyOnServer(from, to, isDir, on) {
+    const probe = to + '.d', a = this.toRaw(from), b = this.toRaw(to), d = this.toRaw(probe);
+    await sftpCall(this.sftp, 'mkdir', d);
+    let busy = true;
+    const du = async (raw) => { const m = /^(\d+)\s+\S/m.exec((await this._sh('du -sk "$1" 2>/dev/null', [raw])).out); return m ? m[1] * 1024 : 0; };
+    const watch = async () => {
+      for (let wait = 400; busy;) {
+        await new Promise((r) => setTimeout(r, wait));
+        if (!busy) return;
+        const t = Date.now();
+        const n = isDir ? await du(b) : (await sftpCall(this.sftp, 'lstat', b)).size;
+        if (busy) on.bytes(n);
+        wait = Math.max(700, (Date.now() - t) * 5); // 파일이 많은 폴더는 세는 일이 복사를 방해하지 않게 드물게
+      }
+    };
+    let r;
+    try {
+      const run = this._sh(COPY_SH, [a, b, d], { hold: on.stop });
+      if (isDir) du(a).then((n) => busy && n && on.total(n)).catch(() => {});
+      watch().catch(() => {});
+      r = await run;
+    } finally {
+      busy = false;
+      if (!this.closed) await sftpCall(this.sftp, 'rmdir', d).catch(() => {}); // 보통은 스크립트가 이미 지웠다
+    }
+    if (/^RMNOPE$/m.test(r.out)) return false;
+    const m = /^RMEND (\d+)$/m.exec(r.out);
+    if (!m) throw new Error('서버에서 복사 명령이 끝까지 실행되지 않았습니다.');
+    if (m[1] === '0') return true;
+    const lines = this.fromRaw(unquoteC(r.err)).split(/\r?\n/).filter((x) => x.trim());
+    // 내용은 모두 복사했고 소유자·시각만 못 맞춘 것 (공유 폴더 등) 은 실패가 아니다
+    if (lines.length && lines.every((x) => /preserv/i.test(x))) return true;
+    const why = /No space left/i.test(r.err) ? '서버의 디스크 공간이 부족합니다' : /quota/i.test(r.err) ? '서버에서 쓸 수 있는 용량을 넘었습니다'
+      : /Permission denied/i.test(r.err) ? '권한이 없어 복사하지 못한 것이 있습니다' : '서버에서 복사하지 못했습니다';
+    throw new Error(`${why}${lines.length ? ` — ${lines[0]}${lines.length > 1 ? ` 외 ${lines.length - 1}건` : ''}` : ''}`);
+  }
+
+  async discard(p) {
+    const raw = this.toRaw(p);
+    if (this.shellCopy) await this._sh('t=$1; ' + RM_TREE, [raw], { timeout: 60000 }).catch(() => {});
+    try { await sftpCall(this.sftp, 'lstat', raw); } catch (e) { if (e.code === 2) return; throw e; }
+    await super.discard(p);
   }
 
   /** 이 서버에서 쓸 수 있는 SHA-256 명령. 빈 파일의 값이 맞게 나오는지로 확인한다 (없으면 null) */
@@ -616,6 +736,7 @@ class FtpFS extends BaseFS {
     this.ctx = ctx || {};
     this.kind = profile.protocol === 'ftps' ? 'ftps' : 'ftp';
     this.canChmod = true; // SITE CHMOD (서버가 지원하는 경우)
+    this.oneWay = true; // 한 연결로 읽으면서 동시에 쓸 수 없다
     this.lock = Promise.resolve();
     this.xlock = Promise.resolve();
   }

@@ -125,9 +125,10 @@ class Pane {
     // 아래 상태줄: 항목 수 + (서버) 한글 인코딩
     this.status = el('span.ps-text');
     const foot = el('div.pane-status', this.status, this.encSel ? labeledEnc(this.encSel) : null);
+    this.clipBar = this.isRemote ? el('div.clip-bar.hidden') : null; // 잘라내거나 복사해 둔 것 (ServerClip)
     this.overlay = el('div.pane-overlay.hidden');
     this.tableEl.append(this.overlay); // 목록 자리만 덮는다 (위의 버튼 줄과 겹치지 않게)
-    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, this.tableEl, foot);
+    this.el = el('div.pane.' + (this.opts.cls || this.side), this.head, this.tools, this.clipBar || '', this.tableEl, foot);
     if (!this.isRemote && !this.tab.dropLocal) this.el.classList.add('no-ext'); // 서버 화면의 내 PC 쪽은 탐색기에서 끌어온 것을 받지 않는다
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
@@ -367,6 +368,13 @@ class Pane {
     this.listEl.innerHTML = '';
     this.listEl.append(frag);
     this.paintSel();
+    if (this.tab.clip) ServerClip.draw(this);
+  }
+
+  /** 잘라 둔 파일은 흐리게 */
+  paintCut() {
+    const c = this.tab.clip, cut = new Set(c && c.move ? c.items.map((x) => x.path) : []);
+    for (const r of this.listEl.children) r.classList.toggle('cut', cut.has(r.dataset.path));
   }
 
   /** 보일 것이 없을 때: 왜 비었는지와 다음에 할 수 있는 일 */
@@ -510,7 +518,13 @@ class Pane {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
       if (this.tab.onPaneKey && this.tab.onPaneKey(e, this)) run(() => {});
-      else if (M('local.undo')) run(() => toast(this.isRemote ? '서버에서 지우거나 바꾼 것은 되돌릴 수 없습니다.' : '이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
+      else if (this.isRemote && M('local.cut')) run(() => ServerClip.take(this, true));
+      else if (this.isRemote && M('local.copy')) run(() => ServerClip.take(this, false));
+      else if (this.isRemote && M('local.paste')) run(() => ServerClip.paste(this));
+      else if (this.isRemote && M('local.undo')) run(() => this.undoMove());
+      else if (M('local.copy') || M('local.cut')) run(() => toast(`서버로 보내려면 업로드(${Keys.label('files.transfer')})를 쓰거나 끌어다 놓으세요.`, 'info', 3500));
+      else if (M('local.paste')) run(() => toast(this.tab.clip ? `서버 파일을 내 PC 로 받으려면 서버 쪽에서 고르고 다운로드(${Keys.label('files.transfer')})를 쓰세요.` : '이 화면의 내 PC 쪽에는 붙여넣을 수 없습니다. 내 PC 안에서 정리하려면 왼쪽 아래 💻 내 PC 파일·터미널을 쓰세요.', 'info', 4500));
+      else if (M('local.undo')) run(() => toast('이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
       else if (M('files.newFile')) run(() => this.create('file'));
       else if (M('files.newFolder')) run(() => this.create('dir'));
       else if (M('files.rename')) run(() => this.rename());
@@ -546,6 +560,7 @@ class Pane {
     const s = this.selected();
     const one = s.length === 1 ? s[0] : null;
     const dir = one && one.isDir ? one.path : this.cwd;
+    const clip = this.isRemote && this.tab.clip;
     // 서버: 파일을 고르면 그 파일에 할 일만(드문 것은 더보기 ▸), 빈 곳이면 지금 폴더에 할 일
     const items = this.isRemote ? (s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
@@ -553,6 +568,11 @@ class Pane {
       one && !one.isDir && this.tab.isSSH && { label: '📜 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
+      '-',
+      { label: '✂ 잘라내기', key: Keys.label('local.cut'), action: () => ServerClip.take(this, true) },
+      { label: '📋 복사', key: Keys.label('local.copy'), action: () => ServerClip.take(this, false) },
+      clip && one && one.isDir && { label: `이 폴더 안에 붙여넣기 (${clip.items.length}개 ${clip.move ? '옮기기' : '복사'})`, action: () => ServerClip.paste(this, one.path) },
+      { label: '➜ 다른 폴더로 보내기…', action: () => SendTo.open(this, s) },
       '-',
       one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
       { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
@@ -569,6 +589,8 @@ class Pane {
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
     ] : [
+      clip && { label: `붙여넣기 (${clip.items.length}개 ${clip.move ? '옮기기' : '복사'})`, key: Keys.label('local.paste'), action: () => ServerClip.paste(this) },
+      '-',
       { label: '🔍 이름으로 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
       this.tab.isSSH && { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
@@ -776,7 +798,7 @@ class Pane {
 
   onDragStart(ev, e) {
     if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); }
-    const items = this.selected().map((x) => ({ path: x.path, name: x.name, isDir: x.isDir, isLink: x.isLink, size: x.size, mtime: x.mtime }));
+    const items = this.selected().map(dropItem);
     this._dragging = true;
     setTimeout(() => (this._dragging = false), 0);
     FileDrag.begin(this);
@@ -801,10 +823,13 @@ class Pane {
     const src = FileDrag.source(ev);
     const fromServer = !!src && src.isRemote;
     if (this.tab.dropLocal && !fromServer) return ev.shiftKey ? '✂ 이동' : '📋 복사';
-    if (src === this) return '✂ 이동';
+    if (src === this) return this.dragCopy(ev) ? '📋 복사' : '✂ 이동';
     if (this.isRemote) return fromServer ? '⇄ 서버로 전송' : '⬆ 업로드';
     return fromServer ? '⬇ 다운로드' : '📋 복사';
   }
+
+  /** 서버 안에서 끌 때 복사 키를 누르고 있는지 (맥은 Ctrl+클릭이 우클릭이라 ⌥) */
+  dragCopy(ev) { return this.isRemote && (PC.mac ? ev.altKey : ev.ctrlKey); }
 
   /** target: null(현재 폴더) | '..'(상위) | 폴더 entry (경로 칸은 {path, name}) */
   setupDrop(node, target) {
@@ -834,7 +859,7 @@ class Pane {
       if (useless(ev)) { ev.dataTransfer.dropEffect = 'none'; return FileDrag.leave(); }
       const verb = this.dropVerb(ev), move = verb.endsWith('이동');
       ev.dataTransfer.dropEffect = move ? 'move' : 'copy';
-      FileDrag.hint(ev, `${verb} → ${label()}${verb.endsWith('복사') && this.tab.dropLocal ? '   (Shift: 이동)' : ''}`, move);
+      FileDrag.hint(ev, `${verb} → ${label()}${verb.endsWith('복사') && this.tab.dropLocal ? '   (Shift: 이동)' : ''}${move && this.isRemote ? `   (${PC.mac ? '⌥' : 'Ctrl'}: 복사)` : ''}`, move);
       FileDrag.hover(here ? this.tableEl : node);
     });
     node.addEventListener('dragleave', (ev) => {
@@ -853,7 +878,7 @@ class Pane {
       // 끌어온 내용(dataTransfer)은 기다리는 동안 사라지므로 먼저 읽는다
       const raw = ev.dataTransfer.getData(DND_TYPE);
       const files = [...ev.dataTransfer.files];
-      const move = ev.shiftKey;
+      const move = ev.shiftKey, copy = this.dragCopy(ev);
       if (!destDir) destDir = await api.call('local:parent', this.cwd);
       if (destDir === '::drives') return toast('드라이브 목록에는 놓을 수 없습니다.', 'error');
 
@@ -861,7 +886,7 @@ class Pane {
       if (raw) {
         const d = JSON.parse(raw);
         if (d.tabUid !== this.tab.uid) return this.tab.dropFromOtherTab(d, this, destDir);
-        if (d.side === this.side) return this.moveInto(d.items, destDir);
+        if (d.side === this.side) return copy ? this.place(d.items, destDir, { copy }) : this.moveInto(d.items, destDir);
         return this.tab.transfer(this.isRemote ? 'up' : 'down', d.items, destDir);
       }
       // Windows 탐색기에서 끌어온 파일/폴더 → 업로드
@@ -872,35 +897,105 @@ class Pane {
     });
   }
 
-  /** 같은 패널 안에서 폴더 위로 끌어 놓기 → 이동 */
-  async moveInto(items, destDir) {
-    if (destDir === this.cwd) return;
-    const moving = items.filter((x) => x.path !== destDir && !(destDir + this.sep).startsWith(x.path + this.sep));
-    if (!moving.length) return;
-    const ok = await confirmBox('이동', `${moving.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' });
-    if (!ok) return;
+  /** 같은 패널 안에서 폴더 위로 끌어 놓기 → 이동 (잘못 놓기 쉬우므로 묻는다) */
+  moveInto(items, destDir) { return this.place(items, destDir, { ask: true }); }
+
+  /**
+   * 같은 쪽(서버 안, 또는 서버 화면의 내 PC 안)에서 옮기거나(copy 는 서버에서만) 복사.
+   * 같은 이름을 먼저 모두 정한 뒤 복사를 시작하고, 이동은 하나씩 바로 한다.
+   * 반환 { moved: [옮긴 원래 경로], cancelled, failed: 실패한 수 } | null(시작하지 않음)
+   */
+  async place(items, destDir, { copy = false, ask = false } = {}) {
+    if (this.placing) return null;
+    if (this.isRemote && !this.tab.fsId) { toast('서버에 연결되어 있지 않습니다.', 'error'); return null; }
+    this.placing = true;
+    try { return await this.placeNow(items, destDir, copy, ask); } finally { this.placing = false; }
+  }
+
+  async placeNow(items, destDir, copy, ask) {
+    const inside = (x) => (destDir + this.sep).startsWith(x.path + this.sep);
+    const here = (x) => x.path === this.join(destDir, x.name);
+    const todo = items.filter((x) => !inside(x) && (copy || !here(x)));
+    if (!todo.length) { toast(items.some(inside) ? '폴더를 자기 자신 안으로 보낼 수 없습니다.' : '이미 이 폴더에 있습니다.', 'info', 2500); return null; }
+    if (ask && !(await confirmBox('이동', `${todo.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' }))) return null;
+    const fsId = this.tab.fsId, verb = copy ? '복사' : '이동';
     const key = (n) => (this.isRemote ? n : n.toLowerCase());
+    if (copy && !(await this.okThroughPc(todo))) return null;
     let have;
-    try { have = new Map((await (this.isRemote ? api.call('fs:list', this.tab.fsId, destDir) : api.call('local:list', destDir))).map((x) => [key(x.name), x])); }
-    catch (e) { return toast('이동 실패: ' + e.message, 'error'); }
+    try { have = new Map((await this.fetchList(destDir)).map((x) => [key(x.name), x])); }
+    catch (e) { toast(`${verb} 실패: ${e.message}`, 'error', 6000); return null; }
     let all = null; // "나머지에도 같은 선택 적용"
-    for (const [i, x] of moving.entries()) {
+    let cancelled = false, overs = 0;
+    const done = [], jobs = [], errs = [];
+    for (const [i, x] of todo.entries()) {
       let name = x.name, over = false;
-      const ex = have.get(key(name));
-      if (ex) {
-        const folder = !!(ex.isDir || x.isDir), waiting = moving.slice(i + 1).filter((y) => have.has(key(y.name))).length;
+      const ex = have.get(key(name)), fresh = () => this.freeName(name, x.isDir, (n) => have.has(key(n)));
+      if (ex && copy && here(x)) name = fresh(); // 같은 폴더에 붙여넣기 → 사본
+      else if (ex) {
+        const folder = !!(ex.isDir || x.isDir), waiting = todo.slice(i + 1).filter((y) => have.has(key(y.name)) && !(copy && here(y))).length;
         const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
-          : await Transfers.conflictBox({ direction: 'move', dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: this.freeName(name, x.isDir, (n) => have.has(key(n))) });
-        if (!r || r.action === 'cancel') break;
+          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: fresh() });
+        if (!r || r.action === 'cancel') { cancelled = true; break; }
         if (r.applyAll) all = r.action;
         if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;
-        if (r.action === 'rename') name = this.freeName(name, x.isDir, (n) => have.has(key(n))); else over = true;
+        if (r.action === 'rename') name = fresh(); else over = true;
       }
       const to = this.join(destDir, name);
-      try { await this.renameTo(x.path, to, over); have.set(key(name), { ...x, name, path: to }); }
-      catch (e) { toast(`이동 실패 (${x.name}): ${e.message}`, 'error'); }
+      if (copy) { jobs.push({ ...x, as: name, over }); have.set(key(name), { ...x, name, path: to }); continue; }
+      try { await this.renameTo(x.path, to, over); if (over) overs++; done.push([x.path, to]); have.set(key(name), { ...x, name, path: to }); }
+      catch (e) { errs.push([x.name, e.message]); }
     }
-    this.refresh();
+    if (this.isRemote && (done.length || jobs.length)) SendTo.remember(this.tab, destDir);
+    if (copy) {
+      if (cancelled || !jobs.length) return { moved: [], cancelled };
+      const p = this.tab.profile;
+      try { await api.call('xfer:enqueue', { sessId: fsId, label: p.name || p.host, tabUid: this.tab.uid, direction: 'scopy', items: jobs, destDir }); }
+      catch (e) { toast('복사 시작 실패: ' + e.message, 'error', 6000); return null; }
+      return { moved: [], cancelled: false };
+    }
+    // 덮어쓴 것이 있으면 예전 파일은 되살릴 수 없으므로 되돌리기를 내놓지 않는다
+    if (done.length) this.lastMove = this.isRemote && !overs ? done : null;
+    await this.refresh();
+    if (this.cwd === destDir) { const now = new Set(done.map((x) => x[1])); this.sel = new Set(this.entries.filter((e) => now.has(e.path)).map((e) => e.path)); this.paintSel(); }
+    this.tellMoved(done, errs, destDir);
+    return { moved: done.map((x) => x[0]), cancelled, failed: errs.length };
+  }
+
+  /** 서버가 직접 복사할 수 없어 이 PC 를 거쳐야 하면, 오래 걸릴 만한 것은 먼저 알린다 */
+  async okThroughPc(items) {
+    this.setBusy('복사 준비 중…');
+    let direct = true;
+    try { direct = await api.call('fs:canCopy', this.tab.fsId); } catch (_) { /* 연결 문제는 이어지는 단계에서 알린다 */ } finally { this.setBusy(null); }
+    const dirs = items.filter((x) => x.isDir).length, size = items.reduce((a, x) => a + (x.isDir ? 0 : x.size || 0), 0);
+    if (direct || (!dirs && size < 20 * 1024 * 1024)) return true;
+    return confirmBox('이 PC 를 거쳐 복사합니다', `이 서버는 서버 안에서 바로 복사하는 명령을 쓸 수 없습니다.\n이 PC 로 읽어 다시 올리므로 시간이 걸릴 수 있습니다.\n\n${size ? `파일 ${fmtSize(size)}` : ''}${size && dirs ? ' + ' : ''}${dirs ? `폴더 ${dirs}개 (안의 크기는 아직 모름)` : ''}`, { ok: '복사' });
+  }
+
+  /** 옮긴 결과. 서버에서는 [되돌리기] 와 [그 폴더 열기] 를 함께 */
+  tellMoved(done, errs, destDir) {
+    const why = errs.length ? `${errs[0][0]}: ${errs[0][1]}` + (/작업 실패/.test(errs[0][1]) ? '\n옮길 곳이 서버의 다른 디스크라면 바로 옮길 수 없습니다. 그때는 복사한 뒤 원본을 지우세요.' : '') : '';
+    const head = errs.length ? (done.length ? `${done.length}개를 옮기고 ${errs.length}개는 옮기지 못했습니다` : `${errs.length > 1 ? errs.length + '개를 ' : ''}옮기지 못했습니다`)
+      : done.length === 1 ? `✔ ${done[0][1].split(this.sep).pop()} 옮김` : `✔ ${done.length}개 옮김`;
+    if (!errs.length && !done.length) return;
+    const text = head + (done.length ? `\n→ ${destDir}` : '') + (why ? '\n' + why : '');
+    let t;
+    const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label);
+    const btns = this.isRemote && done.length ? [this.lastMove && B('↶ 되돌리기', () => this.undoMove(done)), this.cwd !== destDir && B('그 폴더 열기', () => this.go(destDir))].filter(Boolean) : [];
+    t = toast(btns.length ? [text, el('div.toast-btns', btns)] : text, errs.length ? 'error' : 'ok', errs.length || btns.length ? 9000 : 2500);
+  }
+
+  /** 마지막으로 옮긴 것을 제자리로. moves: 그 알림의 것이 아직 마지막일 때만 (없으면 확인하고) */
+  async undoMove(moves) {
+    const last = this.lastMove;
+    if (!last || (moves && moves !== last)) return toast(moves ? '그 뒤에 다른 것을 옮겨 되돌릴 수 없습니다.' : '되돌릴 것이 없습니다. 서버에서 지우거나 덮어쓴 파일은 되돌릴 수 없습니다.', 'info', 3500);
+    if (!this.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
+    if (!moves && !(await confirmBox('되돌리기', `마지막으로 옮긴 ${last.length}개를 원래 폴더로 되돌릴까요?\n\n${posixDir(last[0][1])}\n→ ${posixDir(last[0][0])}`, { ok: '되돌리기' }))) return;
+    this.lastMove = null;
+    const errs = [];
+    for (const [from, to] of [...last].reverse()) { try { await this.renameTo(to, from); } catch (e) { errs.push(`${to}: ${e.message}`); } }
+    await this.refresh();
+    if (errs.length) toast(`${errs.length}개를 되돌리지 못했습니다.\n${errs[0]}`, 'error', 7000);
+    else toast(`↶ ${last.length}개를 ${posixDir(last[0][0])} 로 되돌렸습니다.`, 'ok', 2500);
   }
 
   /** 겹치지 않는 이름: "보고서 (1).txt" */
@@ -1249,6 +1344,8 @@ class FilesTab {
 
   async setEncoding(v) {
     this.encoding = v;
+    ServerClip.clear(this); // 이름을 읽는 법이 바뀌면 담아 둔 경로도 달라진다
+    this.remote.lastMove = null;
     if (this.remote.encSel) this.remote.encSel.setDetected(null);
     if (this.fsId) {
       await api.call('fs:setEncoding', this.fsId, v);
@@ -1259,6 +1356,8 @@ class FilesTab {
 
   /** 자동 감지가 파일명 인코딩을 바꿨을 때 */
   onAutoEncoding(e) {
+    ServerClip.clear(this);
+    this.remote.lastMove = null;
     if (this.remote.encSel) this.remote.encSel.setDetected(e);
     toast(`이 서버의 한글 이름은 주로 ${encLabel(e)} 입니다.\n자동 감지는 이름마다 따로 읽으므로 UTF-8·EUC-KR 이 섞여 있어도 모두 제대로 보이고, 새로 만드는 이름은 그 폴더의 인코딩을 따릅니다.`, 'info', 6000);
   }
@@ -1435,5 +1534,5 @@ api.on('fs:closed', (id) => { const t = FilesRegistry.get(id); if (t) t.onClosed
 api.on('xfer:finished', ({ sessId, direction }) => {
   const t = FilesRegistry.get(sessId);
   if (!t) return;
-  (direction === 'up' || direction === 'relay' ? t.remote : t.local).refresh();
+  (['up', 'relay', 'scopy'].includes(direction) ? t.remote : t.local).refresh();
 });

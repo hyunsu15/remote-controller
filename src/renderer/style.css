@@ -927,3 +927,22 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .sync-row.del .sync-name { color: var(--danger-fg); text-decoration: line-through; }
 .sync-new { color: var(--ok); font-weight: 600; }
 .modal .btn:disabled { opacity: .5; cursor: default; }
+
+/* 서버 안에서 옮기기·복사 (sendto.js) */
+.clip-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px; font-size: .92rem; background: color-mix(in srgb, var(--accent) 14%, var(--bg2)); border-bottom: 1px solid var(--accent); }
+.clip-bar.hidden { display: none; }
+.clip-bar .btn { flex: none; }
+.clip-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-weight: 600; }
+.clip-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow.cut > * { opacity: .45; }
+.sendto .path-box { flex: none; }
+.sendto .path-input { padding: .4rem .55rem; }
+.sendto-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; max-height: 5.6rem; overflow-y: auto; }
+.sendto-chips .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sendto-list { height: 34vh; margin-top: 8px; }
+.sendto-list .qo-item { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.sendto-list .qo-item:hover, .sendto-list .qo-item:focus { background: var(--sel); outline: none; }
+.sendto-list .qo-name { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.sendto-note { padding: 8px 10px; }
+.sendto-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.sendto-goal { min-width: 0; overflow-wrap: anywhere; }

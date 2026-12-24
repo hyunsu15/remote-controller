@@ -7,6 +7,8 @@
  * - direction 'copy' / 'move': 내 PC 안에서 복사·이동 (되돌리기 기록을 남김)
  * - direction 'relay': 서버 간 전송. 보내는 서버(srcFs)에서 읽는 스트림을 받는 서버(fsys)에 바로 쓴다
  *   (내 PC 디스크를 거치지 않음, 내용은 바이트 그대로). 대기열은 받는 쪽 세션 것을 쓴다.
+ * - direction 'scopy': 한 서버 안에서 복사. item { as: 받을 이름, over: 같은 이름을 덮어씀 } 은 화면에서 미리 정한다.
+ *   임시 이름으로 다 만든 뒤 이름을 바꾸므로, 실패하거나 취소하면 아무것도 남지 않는다.
  * - 폴더 동기화: item.plan 에 [{src, dst, size, mtime, expect}] 를 주면 그 파일들만 한 작업으로 처리한다.
  *   expect(비교할 때 본 받는 쪽 파일, 없었으면 null)와 달라졌으면 덮어쓰지 않고, 파일 하나가 실패해도 나머지는 계속한다.
  *   item.dels 는 복사가 모두 성공한 뒤에만 지운다.
@@ -93,7 +95,8 @@ class TransferManager {
         status: 'queued', error: null,
         totalBytes: it.isDir ? 0 : (it.size || 0), doneBytes: 0,
         files: it.plan ? it.plan.length : it.isDir ? 0 : 1, filesDone: 0, skipped: 0,
-        renamed: 0, savedAs: '', // 같은 이름이 있어 새 이름으로 저장한 것
+        renamed: 0, savedAs: opts.direction === 'scopy' && it.as && it.as !== it.name ? it.as : '', // 같은 이름이 있어 새 이름으로 저장한 것
+        viaPc: false, linksSkipped: 0, // 서버 안에서 복사
         changed: 0, deleted: 0, // 폴더 동기화
         current: '', startedAt: 0, endedAt: 0,
         srcMtime: it.mtime || 0,
@@ -345,6 +348,7 @@ class TransferManager {
     if (job.local) await this.runLocal(job);
     else if (job.direction === 'down') await this.runDownload(job);
     else if (job.direction === 'relay') await this.runRelay(job);
+    else if (job.direction === 'scopy') await this.runServerCopy(job);
     else await this.runUpload(job);
   }
 
@@ -410,27 +414,119 @@ class TransferManager {
       job.current = item.src + ' → ' + dstPath + (offset ? `  (이어 보내기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       const base = job.doneBytes;
       this.emit(job, true);
-      const rs = await src.readStream(item.src, offset);
-      let n = offset;
-      const counter = new Transform({
-        transform: (chunk, _e, cb) => { n += chunk.length; job.doneBytes = base + Math.min(n, item.size); this.emit(job); cb(null, chunk); },
-      });
-      job.relayAbort = () => { try { rs.destroy(new Error('cancelled')); } catch (_) {} };
-      pipeline(rs, counter, () => {});
-      try {
-        await dst.writeFrom(counter, dstPath, item.mtime, offset);
-      } catch (e) {
-        if (job.cancelled) throw new Error('cancelled');
-        throw new Error(`${item.src}: ${e.message}`);
-      } finally {
-        job.relayAbort = null;
-        try { rs.destroy(); } catch (_) {}
-      }
+      await this.pipeFile(job, src, dst, item, dstPath, offset, base);
       if (offset) job.resumed++;
       job.doneBytes = base + item.size;
       job.filesDone++;
       this.emit(job);
     }
+  }
+
+  /** src 에서 읽는 대로 dst 에 쓴다 */
+  async pipeFile(job, src, dst, item, dstPath, offset, base) {
+    const rs = await src.readStream(item.src, offset);
+    let n = offset;
+    const counter = new Transform({
+      transform: (chunk, _e, cb) => { n += chunk.length; job.doneBytes = base + Math.min(n, item.size); this.emit(job); cb(null, chunk); },
+    });
+    job.relayAbort = () => { try { rs.destroy(new Error('cancelled')); } catch (_) {} };
+    pipeline(rs, counter, () => {});
+    try {
+      await dst.writeFrom(counter, dstPath, item.mtime, offset);
+    } catch (e) {
+      if (job.cancelled) throw new Error('cancelled');
+      throw new Error(`${item.src}: ${e.message}`);
+    } finally {
+      job.relayAbort = null;
+      try { rs.destroy(); } catch (_) {}
+    }
+  }
+
+  /* -------- 한 서버 안에서 복사 -------- */
+  async runServerCopy(job) {
+    const f = job.fsys, it = job.item;
+    const to = posix.join(job.destDir, it.as || job.name);
+    if ((job.destDir + '/').startsWith(job.src + '/')) throw new Error('폴더를 자기 자신 안으로 복사할 수 없습니다.');
+    if (it.tmp) await f.discard(it.tmp).catch(() => {}); // 다시 시도: 연결이 끊겨 못 지운 것
+    const tmp = it.tmp = posix.join(job.destDir, `${f.oneWay ? '' : '.'}rm-copy-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`); // FTP 는 점으로 시작하는 이름을 목록에서 빼는 서버가 많다
+    try {
+      job.current = '서버에서 복사 중…';
+      this.emit(job, true);
+      let ok = await f.canCopy();
+      if (job.cancelled) throw new Error('cancelled');
+      if (ok) {
+        ok = await f.copyOnServer(job.src, tmp, job.isDir, {
+          stop: (fn) => { job.relayAbort = fn; if (job.cancelled) fn(); },
+          total: (n) => { job.totalBytes = n; this.emit(job); },
+          bytes: (n) => { job.doneBytes = job.totalBytes ? Math.min(n, job.totalBytes * 0.99) : n; this.emit(job); },
+        });
+      }
+      job.relayAbort = null;
+      if (job.cancelled) throw new Error('cancelled');
+      if (!ok) await this.copyThroughPc(job, tmp);
+      if (job.cancelled) throw new Error('cancelled');
+      f.keepRawName(job.src, to);
+      await f.rename(tmp, to, !!it.over);
+      it.tmp = null;
+      if (!job.viaPc) { job.doneBytes = job.totalBytes = Math.max(job.totalBytes, job.doneBytes); job.files = job.filesDone = 1; }
+    } catch (e) {
+      job.relayAbort = null;
+      if (f.closed) throw new Error('복사하는 중에 연결이 끊겼습니다. 다시 시도하면 처음부터 복사합니다.');
+      try { await f.discard(tmp); it.tmp = null; } catch (_) {
+        if (!job.cancelled) throw new Error(`${e.message} (만들던 ${tmp} 이(가) 서버에 남아 있습니다)`);
+      }
+      throw e;
+    }
+  }
+
+  /** 서버에서 명령을 실행할 수 없을 때(FTP, SFTP 전용 계정): 내 PC 로 읽어 다시 쓴다 */
+  async copyThroughPc(job, tmp) {
+    const f = job.fsys, dirs = [], plan = [];
+    job.viaPc = true;
+    job.current = '목록 수집 중…';
+    this.emit(job, true);
+    if (job.isDir) {
+      job.totalBytes = 0; job.files = 0;
+      const walk = async (sdir, ddir, mode) => {
+        if (job.cancelled) throw new Error('cancelled');
+        dirs.push({ path: ddir, mode });
+        for (const k of await f.xlist(sdir)) {
+          const dp = posix.join(ddir, k.name);
+          if (k.isDir && k.isLink) { job.linksSkipped++; continue; } // 순환 위험
+          if (k.isDir) { await walk(k.path, dp, k.mode); continue; }
+          plan.push({ src: k.path, dst: dp, size: k.size || 0, mtime: k.mtime || 0, mode: k.mode });
+          job.totalBytes += k.size || 0;
+          job.files++;
+        }
+        this.emit(job);
+      };
+      await walk(job.src, tmp, job.item.mode);
+    } else plan.push({ src: job.src, dst: tmp, size: job.item.size || 0, mtime: job.item.mtime || 0, mode: job.item.mode });
+    // 권한도 그대로 (FTP 는 대개 바꿀 수 없으므로 두고, 폴더는 안에 쓸 수 있어야 한다)
+    const chmod = async (p, mode) => { if (f.kind === 'sftp' && mode != null) await f.chmod(p, mode & 0o777).catch(() => {}); };
+    for (const d of dirs) {
+      if (job.cancelled) throw new Error('cancelled');
+      await f.xmkdir(d.path);
+      await chmod(d.path, d.mode == null ? null : d.mode | 0o700);
+    }
+    const spool = path.join(os.tmpdir(), `rm-copy-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    try {
+      for (const item of plan) {
+        if (job.cancelled) throw new Error('cancelled');
+        job.current = item.src + ' (이 PC 를 거쳐 복사)';
+        this.emit(job, true);
+        const base = job.doneBytes, half = (from) => (n) => { job.doneBytes = base + from + Math.floor(Math.min(n, item.size) / 2); this.emit(job); };
+        if (f.oneWay) {
+          await f.download(item.src, spool, half(0));
+          if (job.cancelled) throw new Error('cancelled');
+          await f.upload(spool, item.dst, half(Math.floor(item.size / 2)), item.mtime);
+        } else await this.pipeFile(job, f, f, item, item.dst, 0, base);
+        await chmod(item.dst, item.mode);
+        job.doneBytes = base + item.size;
+        job.filesDone++;
+        this.emit(job);
+      }
+    } finally { fs.rmSync(spool, { force: true }); }
   }
 
   /* -------- 내 PC 안에서 복사 / 이동 -------- */

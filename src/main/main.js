@@ -437,6 +437,7 @@ function registerIpc() {
   handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
   handle('fs:createFile', (id, p) => getFs(id).createFile(p));
   handle('fs:rename', (id, a, b, over) => getFs(id).rename(a, b, over));
+  handle('fs:canCopy', (id) => getFs(id).canCopy());
   handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
   handle('fs:remove', async (id, items) => {
     const f = getFs(id);
