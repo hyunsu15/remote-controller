@@ -182,7 +182,7 @@ class TerminalTab {
   armReady(override) {
     this.ready = false;
     this.pwHold = false; // 비밀번호 만료: 바꾸기 전에는 파일을 연결하지 않음
-    this.loginPw = override && override.password ? { password: override.password } : {};
+    this.loginPw = { ...override }; // 물어본 사용자 이름·비밀번호
     clearTimeout(this.readyTimer);
     this.readyTimer = setTimeout(() => this.markReady(), 1200);
   }
@@ -214,7 +214,7 @@ class TerminalTab {
   releaseHold(password) {
     if (!this.pwHold) return;
     this.pwHold = false;
-    if (this.loginPw) this.loginPw = password ? { password } : null;
+    if (this.loginPw) this.loginPw = password ? { ...this.loginPw, password } : null;
     if (this.loginPw) this.markReady();
     else { this.ready = true; if (this.link) this.link.onTermReady(null); }
   }
@@ -480,13 +480,14 @@ class TerminalTab {
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
         this.term.write(`\r\n\x1b[31m[${e.message.split('\n')[0]}]\x1b[0m\r\n`);
-        const ov = await Profiles.askAfterAuthFail(p, e.message);
+        const ov = await Profiles.askAfterAuthFail(p, e.message, used);
         if (!ov) throw e;
         this.term.write('\x1b[90m다시 연결 중…\x1b[0m\r\n');
         used = ov;
         r = await api.call('term:open', p.id, this.term.cols, this.term.rows, ov, opts);
       }
       this.termId = r.id;
+      this.loginUser = used.username;
       Profiles.keepPassword(p, used);
       api.termResize(r.id, this.term.cols, this.term.rows); // 접속하는 사이 패널이 붙어 크기가 바뀌었을 수 있음
       if (this.everOpen) this.writeSeparator(cwd);
@@ -495,14 +496,13 @@ class TerminalTab {
       this.retry.reset();
       this.tail = '';
       if (this.encoding !== r.encoding) await api.call('term:setEncoding', r.id, this.encoding);
-      this.loginUser = used.username;
       this.setStatus('open', this.openLabel());
       this.armReady(used);
       registerTerm(r.id, this);
       this.term.focus();
       if (this.opts.onOpen) this.opts.onOpen(this);
     } catch (e) {
-      const [first, ...hint] = e.message.split('\n');
+      const [first, ...hint] = Profiles.failText(p, e.message).split('\n');
       const [msg, raw] = splitErr(first);
       this.setStatus('closed', '연결 실패');
       // 인증 실패는 다시 시도하지 않는다 (계속 틀리면 서버가 IP 를 막을 수 있음)

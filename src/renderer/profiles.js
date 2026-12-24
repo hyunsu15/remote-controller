@@ -262,9 +262,13 @@ const Profiles = {
     await this.reload();
   },
 
-  /** 접속 직전: 비밀번호도 키도 없으면 물어본다. 반환: override 객체 | null(취소) */
+  /** 사용자 이름이 비어 있어 물어봐야 하는지 (FTP 는 비우면 익명 접속) */
+  noUser(p) { return this.isSSH(p) && !p.username; },
+  hasSecret(p) { return !!(p.has_password || p.keyPath || this.usesList(p)); },
+
+  /** 접속 직전: 사용자 이름이나 비밀번호(키)가 없으면 물어본다. 반환: override 객체 | null(취소) */
   async credentialsFor(p) {
-    if (p.has_password || p.keyPath || this.usesList(p)) return {};
+    if (this.hasSecret(p) && !this.noUser(p)) return {};
     return this.askOnce('cred:' + p.id, async () => {
       await api.call('conn:probe', p.host, p.port); // 꺼진 서버·틀린 주소면 비밀번호를 묻기 전에 알린다 (오류로 끝남)
       return this.askPassword(p);
@@ -273,12 +277,20 @@ const Profiles = {
 
   /**
    * 물어본 비밀번호는 접속에 성공한 뒤에 저장한다 (틀린 비밀번호가 저장된 채 남지 않게).
-   * 서버 id → { override, fn }. 접속한 쪽이 keepPassword(접속에 쓴 override) 를 부른다
+   * 서버 id → { override, fn, password: 비밀번호도 저장하는지 }. 접속한 쪽이 keepPassword(접속에 쓴 override) 를 부른다
    */
   toSave: new Map(),
   saveIfOk(p, override, fn) {
     this.toSave.delete(p.id);
-    if (fn) this.toSave.set(p.id, { override, fn });
+    // 물어본 사용자 이름은 비밀이 아니므로 늘 저장. 바로 연결은 틀린 이름을 고쳤을 때만 (이번에 연 탭에서만 씀)
+    const user = (!p.temp || p.username) && override.username;
+    if (fn || user) this.toSave.set(p.id, { override, password: !!fn, fn: async () => {
+      if (user) {
+        const v = await api.call('profiles:save', { id: p.id, username: user });
+        if (p.temp) this.temps.set(p.id, v);
+      }
+      if (fn) await fn();
+    } });
     return override;
   },
   async keepPassword(p, override) {
@@ -288,7 +300,7 @@ const Profiles = {
     try {
       await w.fn();
       await this.reload();
-      toast('🔑 비밀번호를 저장했습니다. 다음부터 묻지 않습니다.', 'ok', 2500);
+      if (w.password) toast('🔑 비밀번호를 저장했습니다. 다음부터 묻지 않습니다.', 'ok', 2500);
     } catch (e) { toast('비밀번호를 저장하지 못했습니다: ' + e.message, 'error', 5000); }
   },
 
@@ -302,26 +314,36 @@ const Profiles = {
   async askPassword(p) {
     const pw = el('input.input', { type: 'password' });
     const save = el('input', { type: 'checkbox', checked: !!this.wantSave.get(p.id) });
+    const user = this.noUser(p) && this.userInput(), needPw = !this.hasSecret(p);
     const v = await modal({
-      title: `${p.name || p.host} 비밀번호`,
+      title: `${p.name || p.host} ${user ? '로그인' : '비밀번호'}`,
       body: el('div',
-        el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호`), pwField(pw),
-        p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ' 접속되면 이 비밀번호 저장 (이 PC 에 암호화)')),
-      buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }) }],
+        user ? [el('div.field-label', `${p.host} 의 사용자 이름`), user, !p.temp && el('div.hint', '접속되면 서버 정보에 저장합니다.')] : null,
+        !needPw ? null : [el('div.field-label', user ? '비밀번호' : `${p.username ? p.username + '@' : ''}${p.host} 의 비밀번호`), pwField(pw)],
+        !needPw ? null : p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ' 접속되면 이 비밀번호 저장 (이 PC 에 암호화)')),
+      buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }),
+        validate: () => !user || !!user.value.trim() || fieldError(user, '사용자 이름을 입력하세요.') }],
     });
     if (!v) return null;
+    if (!needPw) return this.saveIfOk(p, { username: user.value.trim() });
     this.wantSave.set(p.id, v.save);
-    return this.saveIfOk(p, { password: v.password }, v.save && !p.temp && (() => api.call('profiles:save', { id: p.id, password: v.password })));
+    return this.saveIfOk(p, { password: v.password, ...(user && { username: user.value.trim() }) }, v.save && !p.temp && (() => api.call('profiles:save', { id: p.id, password: v.password })));
   },
+  userInput(value = '') { return el('input.input', { value, placeholder: '예) root', spellcheck: false, autocomplete: 'off' }); },
   wantSave: new Map(), // 비밀번호를 묻는 서버: 지난번에 저장을 골랐는지 (서버 id → bool)
 
   /**
    * 인증 실패 후 비밀번호를 직접 입력받아 재시도. 맞으면 저장한다 (목록 방식이면 목록 맨 앞에, 하나 방식이면 바꿔서).
+   * 사용자 이름이 틀린 경우도 많으므로 함께 고칠 수 있다. used: 방금 실패한 접속에 쓴 override (물어본 사용자 이름)
    * return override | null
    */
-  askAfterAuthFail(p, message) { return this.askOnce('fail:' + p.id, () => this.askRetryPassword(p, message)); },
+  askAfterAuthFail(p, message, used) { return this.askOnce('fail:' + p.id, () => this.askRetryPassword(p, message, used)); },
 
-  async askRetryPassword(p, message) {
+  /** 오류 안내글. 바로 연결은 고칠 서버 정보가 없으므로 먼저 저장하라고 안내한다 */
+  failText(p, msg) { return p.temp ? msg.replace('서버 편집 → 고급 설정에서', '탭 우클릭 → "서버 목록에 저장" 한 뒤 고급 설정에서') : msg; },
+
+  async askRetryPassword(p, message, used) {
+    const user = this.userInput((used && used.username) || p.username || '');
     const isTemp = !!p.temp;
     const n = (p.pwList || []).length;
     const pw = el('input.input', { type: 'password', placeholder: '비밀번호 다시 입력' });
@@ -342,18 +364,22 @@ const Profiles = {
       title: `${p.name || p.host} — 인증 실패`,
       width: 520,
       body: el('div',
-        el('div.err.auth-msg', message),
-        el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호를 입력하면 다시 시도합니다.`), pwField(pw),
+        el('div.err.auth-msg', this.failText(p, message)),
+        el('div.field-label', `${p.host} 의 사용자 이름`), user,
+        isTemp ? null : el('div.hint', '고치면 접속된 뒤 서버 정보에도 저장합니다.'),
+        el('div.field-label', '비밀번호를 입력하면 다시 시도합니다.'), pwField(pw),
         !isTemp ? [
           el('label.check', save, multi ? ` 접속되면 이 서버의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''}` : p.has_password ? ' 접속되면 저장된 비밀번호를 이것으로 바꾸기' : ' 접속되면 이 비밀번호 저장 (이 PC 에 암호화)'),
           oldRow, lLabel] : null),
       buttons: [{ label: '취소', value: null }, { label: '다시 연결', primary: true, value: () => ({ password: pw.value }),
-        validate: () => !!pw.value || fieldError(pw, '비밀번호를 입력하세요.') }],
+        validate: () => (this.isSSH(p) && !user.value.trim() ? fieldError(user, '사용자 이름을 입력하세요.') : !!pw.value || fieldError(pw, '비밀번호를 입력하세요.')) }],
+      first: pw,
     });
     if (!v) return null;
     if (!isTemp) this.wantSave.set(p.id, save.checked);
     const toList = multi || (p.has_password && keepOld.checked);
-    return this.saveIfOk(p, { password: v.password }, !isTemp && save.checked && (async () => {
+    const name = user.value.trim();
+    return this.saveIfOk(p, { password: v.password, ...(name && name !== p.username && { username: name }) }, !isTemp && save.checked && (async () => {
       if (!toList) return api.call('profiles:save', { id: p.id, password: v.password });
       if (!multi) await api.call('profiles:save', { id: p.id, pwMode: 'multi' }); // 예전 비밀번호를 목록으로 옮김
       return api.call('profiles:addPwFront', p.id, { label: lLabel.value.trim(), password: v.password });
@@ -377,7 +403,7 @@ const Profiles = {
     f.protocol.value = p.protocol || 'ssh';
     f.host = el('input.input', { value: p.host || '', placeholder: '192.168.0.10 또는 example.com' });
     f.port = el('input.input.port', { type: 'number', value: p.port || 22, min: 1, max: 65535 });
-    f.username = el('input.input', { value: p.username || '', placeholder: 'root' });
+    f.username = el('input.input', { value: p.username || '', placeholder: '예) root — 비우면 접속할 때 물어봄' });
     f.password = el('input.input', { type: 'password', placeholder: p.has_password ? '●●●● 저장됨 (👁 로 확인, 바꾸려면 입력)' : '비워두면 접속 시 물어봄' });
     f.clearPw = el('input', { type: 'checkbox' });
     f.keyPath = el('input.input', { value: p.keyPath || '', placeholder: '(선택) C:\\Users\\me\\.ssh\\id_rsa  — OpenSSH/PEM 형식' });
@@ -540,6 +566,7 @@ const Profiles = {
       if (testing) return;
       splitHost();
       if (!f.host.value.trim()) return fieldError(f.host, '서버 주소를 입력하세요.');
+      if (f.protocol.value === 'ssh' && !f.username.value.trim()) return fieldError(f.username, '사용자 이름을 입력하세요.');
       const d = collect(false);
       const plain = { password: f.pwMulti.checked ? '' : f.password.value, pwListPlain: f.pwMulti.checked ? pwItems.map((it) => it.password).filter(Boolean) : [], passphrase: f.passphrase.value };
       const hasSaved = p.has_password || (p.pwList || []).length;

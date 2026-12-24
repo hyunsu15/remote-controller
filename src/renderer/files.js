@@ -1132,9 +1132,9 @@ class FilesTab {
 
   /** 서버 칸에 연결하지 못한 이유와 다음에 할 일을 보여 준다. msg 가 없으면 사용자가 취소한 것 */
   showFail(msg, note) {
-    const [first, ...hint] = String(msg || '').split('\n');
-    const [head, raw] = splitErr(first);
     const p = this.profile;
+    const [first, ...hint] = Profiles.failText(p, String(msg || '')).split('\n');
+    const [head, raw] = splitErr(first);
     this.remote.overlay.replaceChildren(el('div.conn-fail', { role: 'alert' },
       el('div.conn-fail-title', msg ? '서버에 연결하지 못했습니다' : '연결을 취소했습니다'),
       head ? el('div.conn-fail-msg', head) : null,
@@ -1183,12 +1183,13 @@ class FilesTab {
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
         this.remote.setBusy(null);
-        const ov = await Profiles.askAfterAuthFail(p, e.message);
+        const ov = await Profiles.askAfterAuthFail(p, e.message, used);
         if (!ov) throw e;
         this.remote.setBusy('다시 연결 중…');
         used = ov;
         r = await api.call('fs:open', p.id, ov);
       }
+      this.loginUser = used.username;
       Profiles.keepPassword(p, used);
       this.kind_ = r.kind;
       this.fsId = r.id;
@@ -1197,7 +1198,6 @@ class FilesTab {
       this.kindLabel = r.kind.toUpperCase();
       if (this.encoding !== r.encoding) await api.call('fs:setEncoding', r.id, this.encoding);
       else if (r.encoding === 'auto' && r.detected !== 'utf8') this.onAutoEncoding(r.detected);
-      this.loginUser = used.username;
       this.setStatus('open', this.openLabel());
       this.retry.reset();
       this.remote.setBusy(null);

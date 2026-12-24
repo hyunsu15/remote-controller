@@ -284,9 +284,10 @@ function registerIpc() {
   });
 
   /* ---- 터미널 ---- */
-  // override: 접속 시 입력받은 비밀번호 등 (저장하지 않음)
+  // override: 접속 시 입력받은 사용자 이름·비밀번호 (저장하지 않음)
   const profileFor = (id, override) => {
     const prof = store.getFull(id);
+    if (override && override.username) prof.username = override.username;
     if (override && override.password) {
       // 목록에 이미 있는 비밀번호면 그 항목으로 시도해 성공 시 기억되게 함
       const known = prof.candidates.find((c) => c.password === override.password);

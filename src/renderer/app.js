@@ -191,7 +191,7 @@ const App = {
   /** 서버 정보를 고치면 열린 탭의 이름·색·머리글도 따라간다. 직접 바꾼 탭 이름은 그대로 */
   syncProfiles() {
     for (const t of this.tabs) {
-      const old = t.profile, p = old && !old.temp && State.profiles.find((x) => x.id === old.id);
+      const old = t.profile, p = old && (old.temp ? Profiles.temps.get(old.id) : State.profiles.find((x) => x.id === old.id));
       if (!p) continue;
       const name = (x) => (t.kind === 'files' ? '🗂 ' : '') + (x.name || x.host);
       if (t.kind === 'files' || t.kind === 'term') {
@@ -200,10 +200,10 @@ const App = {
         t.color = p.color;
         t.colorEl.style.background = t.color || 'transparent';
       }
-      // 주소는 다시 연결할 때 바뀐다 (지금 연결된 곳은 옛 주소). 접속하면서 물어본 사용자 이름만 채운다
+      // 주소는 다시 연결할 때 바뀐다 (지금 연결된 곳은 옛 주소). 접속하면서 묻거나 고친 사용자 이름만 채운다
       for (const x of [t, t.dock && t.dock.panel]) {
         if (!x || !x.profile || x.profile.id !== p.id) continue;
-        x.profile = { ...x.profile, name: p.name, color: p.color, group: p.group, username: x.profile.username || p.username };
+        x.profile = { ...x.profile, name: p.name, color: p.color, group: p.group, username: x.loginUser === p.username ? p.username : x.profile.username || p.username };
         const s = x.statusEl || x.status;
         if (x.state === 'open' && x.openLabel) s.textContent = s.title = x.openLabel();
       }
