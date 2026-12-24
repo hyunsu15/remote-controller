@@ -5,6 +5,9 @@ const LIVE = ['queued', 'running'];
 
 const RETRY_TIP = '받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다. 서버 연결이 끊겼으면 먼저 다시 연결합니다';
 
+/** 새 이름으로 저장했으면 "todo.txt → todo (1).txt" */
+const jobName = (j) => (j.savedAs ? `${j.name} → ${j.savedAs}` : j.name);
+
 const Transfers = {
   jobs: new Map(),
   rows: new Map(),
@@ -140,13 +143,14 @@ const Transfers = {
     row.firstChild.replaceChildren(
       el('span.xdir' + (local ? '.local' : ''), { title: DIR[1] }, DIR[0]),
       el('div.xname', { title: `${j.src}\n→ ${j.destDir}` },
-        el('div', (j.isDir ? '📁 ' : '') + j.name, el('span.muted', `  ${j.label}`)),
+        el('div', (j.isDir ? '📁 ' : '') + jobName(j), el('span.muted', `  ${j.label}`)),
         el('div.xsub.muted', j.status === 'error' ? el('span.err', { title: j.error }, j.error) :
           j.status === 'running' && j.current ? j.current : `→ ${j.destDir}`)),
       el('div.xprog', el('div.bar', el('div.fill', { style: { width: pct.toFixed(1) + '%' } })),
         el('div.xnums.muted', `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}` +
           (j.files > 1 || j.isDir ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
           (j.skipped ? `  ·  건너뜀 ${j.skipped}` : '') +
+          (j.renamed && !j.savedAs ? `  ·  새 이름으로 ${j.renamed}` : '') +
           (j.deleted ? `  ·  삭제 ${j.deleted}` : '') +
           (j.changed ? `  ·  비교 뒤 바뀌어 그대로 둠 ${j.changed}` : '') +
           (j.converted ? `  ·  변환 ${j.converted}` : '') +
@@ -184,8 +188,9 @@ const Transfers = {
       return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000);
     }
     if (done.length) {
-      const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${done[0].name} ${what}`;
-      return toast(`✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}\n→ ${j.destDir}`, 'ok', 2500);
+      const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
+      const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs;
+      return toast(`✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}`, 'ok', renamed ? 5000 : 2500);
     }
     if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
   },
@@ -257,7 +262,7 @@ const Transfers = {
     const mark = last && { done: '✔', error: '✘', cancelled: '취소됨:', skipped: '건너뜀:' }[last.status];
     // 0 인 것은 빼고, 방금 끝난 하나뿐이면 그 이름만
     const count = mark && all.length === 1 ? '' : [err && `실패 ${err}개`, run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`].filter(Boolean).join(' · ');
-    box.textContent = all.length ? [mark && `${mark} ${last.name}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
+    box.textContent = all.length ? [mark && `${mark} ${jobName(last)}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
   },
 
   /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
@@ -274,7 +279,10 @@ const Transfers = {
     ];
   },
 
-  async ask(q) {
+  async ask(q) { await api.call('xfer:answer', q.askId, (await this.conflictBox(q)) || { action: 'cancel' }); },
+
+  /** 같은 이름이 있을 때 묻는 창. q.folder: 폴더가 겹쳐 덮어쓸 수 없음. 반환 { action, applyAll } | null(취소) */
+  conflictBox(q) {
     // 어느 쪽 파일인지 이름으로 (보낼 파일/기존 파일은 올릴 때와 받을 때가 헷갈린다)
     const [mine, theirs, verb, resume] = {
       up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기'],
@@ -285,29 +293,29 @@ const Transfers = {
     const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
-    const r = await modal({
-      title: '같은 이름의 파일이 있습니다',
-      width: q.canResume ? 660 : 560,
+    return modal({
+      title: `같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다`,
+      width: q.many && !q.folder ? 700 : q.canResume ? 660 : 560,
       sticky: true, // 바깥을 잘못 눌러 전송이 취소되지 않게. Esc 는 작업 취소
       body: el('div',
         el('div.mono.small.break', q.dst),
-        el('div.cmp', line(mine, q.src), line(theirs, q.existing)),
-        newer ? el('div.muted', newer) : null,
+        q.folder ? el('div.hint', '폴더는 덮어쓰거나 합치지 않습니다.') : el('div.cmp', line(mine, q.src), line(theirs, q.existing)),
+        newer && !q.folder ? el('div.muted', newer) : null,
         q.canResume ? el('div.hint', `전송이 중간에 끊긴 파일로 보입니다. "${resume}"를 누르면 이미 있는 ${fmtSize(q.existing.size)} 뒤부터 ${verb}.`) : null,
         // 파일 하나만 보낼 때는 "나머지"가 없다
         q.many ? [el('label.check', applyAll, q.waiting ? ` 함께 고른 나머지(${q.waiting}개)에도 같은 선택 적용` : ' 이 폴더의 나머지 파일에도 같은 선택 적용'),
+          q.folder ? null :
           el('div.hint', `바뀐 파일만 덮어쓰기: 크기가 다르거나 ${mine}이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 남은 파일에도 묻지 않고 적용합니다.`)] : null),
       buttons: [
-        { label: '작업 취소', value: () => ({ action: 'cancel', applyAll: applyAll.checked }) },
-        { label: '새 이름으로', value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
-        q.many && { label: '바뀐 파일만 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
+        { label: q.many ? '전체 취소' : '작업 취소', value: () => ({ action: 'cancel' }) },
+        { label: ['새 이름으로', el('span.btn-name', { title: q.newName }, ` (${q.newName})`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
+        q.many && !q.folder && { label: '바뀐 파일만 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ ' + resume, value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
-        { label: '덮어쓰기', value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+        !q.folder && { label: '덮어쓰기', value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
         // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기
         { label: '건너뛰기', primary: true, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
       ].filter(Boolean),
     });
-    await api.call('xfer:answer', q.askId, r || { action: 'cancel' });
   },
 };
 

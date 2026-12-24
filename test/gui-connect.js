@@ -111,9 +111,9 @@ app.on('browser-window-created', (_e, win) => {
       // 7. 같은 이름 창
       const names = () => js(`[...${top}.querySelectorAll('.modal-btns button')].map(b => b.textContent).join()`);
       await js(`App.active.dock.files.local.xferBtn.click(); true`); await until(`document.querySelector('.modal-back')`); let n = await names();
-      check('파일 하나: 헷갈리는 선택이 없음', n === '작업 취소,새 이름으로,덮어쓰기,건너뛰기' && !(await boxes()).length, n); await btn('작업 취소'); await sleep(200);
+      check('파일 하나: 헷갈리는 선택이 없음', n === '작업 취소,새 이름으로 (같은 (1).txt),덮어쓰기,건너뛰기' && !(await boxes()).length, n); await btn('작업 취소'); await sleep(200);
       await pick('local', '폴더'); await js(`App.active.dock.files.local.xferBtn.click(); true`); await until(`document.querySelector('.modal-back')`); n = await names();
-      check('폴더: 바뀐 파일만 덮어쓰기와 설명', /바뀐 파일만 덮어쓰기/.test(n) && (await boxes()).length === 1 && /더 최신/.test(await js(`${top}.textContent`)), n); await shot('05-conflict'); await btn('작업 취소'); await sleep(200);
+      check('폴더: 바뀐 파일만 덮어쓰기와 설명', /바뀐 파일만 덮어쓰기/.test(n) && (await boxes()).length === 1 && /더 최신/.test(await js(`${top}.textContent`)), n); await shot('05-conflict'); await btn('전체 취소'); await sleep(200);
 
       // 전송 완료 토스트: 묶음마다 한 번
       const toasts = () => js(`[...document.querySelectorAll('.toast')].map(t => t.className.replace('toast ', '') + ':' + t.textContent)`);

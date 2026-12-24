@@ -93,6 +93,7 @@ class TransferManager {
         status: 'queued', error: null,
         totalBytes: it.isDir ? 0 : (it.size || 0), doneBytes: 0,
         files: it.plan ? it.plan.length : it.isDir ? 0 : 1, filesDone: 0, skipped: 0,
+        renamed: 0, savedAs: '', // 같은 이름이 있어 새 이름으로 저장한 것
         changed: 0, deleted: 0, // 폴더 동기화
         current: '', startedAt: 0, endedAt: 0,
         srcMtime: it.mtime || 0,
@@ -149,7 +150,7 @@ class TransferManager {
     } else if (job.status === 'running') {
       job.cancelled = true;
       // 대기 중인 "덮어쓰기?" 질문이 있으면 취소
-      for (const [k, a] of this.asks) if (a.jobId === id) { a.resolve({ action: 'cancel' }); this.asks.delete(k); }
+      for (const [k, a] of this.asks) if (a.jobId === id) { a.resolve({ action: 'cancel', one: true }); this.asks.delete(k); }
       if (job.relayAbort) job.relayAbort();
       job.fsys.abortTransfers();
     }
@@ -220,8 +221,14 @@ class TransferManager {
     return true;
   }
 
-  /** 같은 이름 충돌 처리. return 'overwrite' | 'skip' | {rename: newPath} */
-  async resolveConflict(job, src, dst, existing) {
+  /** 새 이름으로 저장함: 화면에 실제 이름을 알려 준다 */
+  noteRename(job, name) {
+    job.renamed++;
+    if (!job.isDir) job.savedAs = name;
+  }
+
+  /** 같은 이름 충돌 처리. next(): "새 이름으로" 를 고르면 쓸 이름. return 'overwrite' | 'skip' | 'rename' | 'resume' */
+  async resolveConflict(job, src, dst, existing, next) {
     if (job.item.plan) {
       const x = src.expect;
       if (src.started || (x && x.size === existing.size && Math.abs((x.mtime || 0) - (existing.mtime || 0)) <= 2000)) return 'overwrite';
@@ -259,16 +266,17 @@ class TransferManager {
         askId, jobId: job.id, direction: job.direction, dst,
         src: { size: src.size, mtime: src.mtime }, existing: { size: existing.size, mtime: existing.mtime },
         many: job.isDir || waiting > 0, waiting, // 폴더이거나 여러 개를 골랐으면 물어볼 파일이 더 있을 수 있음
-        canResume: partial,
+        canResume: partial, newName: next(),
       });
     });
     if (resp.action === 'cancel') {
       job.cancelled = true;
-      if (resp.applyAll) for (const j of job.group.jobs) if (j.status === 'queued') this.cancel(j.id);
+      // 창에서 취소하면 함께 고른 것 모두. 전송 목록의 ✕ 로 하나만 멈춘 것(one)은 그것만
+      if (!resp.one) for (const j of job.group.jobs) if (j.status === 'queued') this.cancel(j.id);
       throw new Error('cancelled');
     }
     if (resp.applyAll) { job.sticky = resp.action; job.group.sticky = resp.action; }
-    if (resp.action === 'newer') { job.sticky = 'newer'; return this.resolveConflict(job, src, dst, existing); }
+    if (resp.action === 'newer') { job.sticky = 'newer'; return this.resolveConflict(job, src, dst, existing, next); }
     if (resp.action === 'resume') return partial ? 'resume' : 'overwrite';
     return resp.action;
   }
@@ -393,13 +401,11 @@ class TransferManager {
       const ex = await existingOf(dstPath);
       if (ex) {
         if (ex.isDir) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dstPath);
-        const r = await this.resolveConflict(job, item, dstPath, { size: ex.size, mtime: ex.mtime });
+        const fresh = () => { const names = listings.get(posix.dirname(dstPath)); return uniqueName(dstPath, (n) => names.has(n), posix); };
+        const r = await this.resolveConflict(job, item, dstPath, { size: ex.size, mtime: ex.mtime }, () => posix.basename(fresh()));
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
         if (r === 'resume' && ex.size < item.size) offset = ex.size;
-        if (r === 'rename') {
-          const names = listings.get(posix.dirname(dstPath));
-          dstPath = uniqueName(dstPath, (n) => names.has(n), posix);
-        }
+        if (r === 'rename') { dstPath = fresh(); this.noteRename(job, posix.basename(dstPath)); }
       }
       job.current = item.src + ' → ' + dstPath + (offset ? `  (이어 보내기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       const base = job.doneBytes;
@@ -503,9 +509,9 @@ class TransferManager {
       if (ex) {
         if (ex.isDirectory()) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dst);
         if (same(item.src, dst)) { job.skipped++; job.doneBytes += item.size; continue; }
-        const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtimeMs });
+        const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtimeMs }, () => path.basename(uniqueLocal(dst)));
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
-        if (r === 'rename') { dst = uniqueLocal(dst); ex = null; } else undo.overwritten++;
+        if (r === 'rename') { dst = uniqueLocal(dst); ex = null; this.noteRename(job, path.basename(dst)); } else undo.overwritten++;
       }
       job.current = item.src;
       const base = job.doneBytes;
@@ -611,9 +617,9 @@ class TransferManager {
       const convertThis = job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts));
       if (st) {
         if (job.item.plan && st.isDirectory()) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dst);
-        const r = await this.resolveConflict(job, item, dst, { size: st.size, mtime: st.mtimeMs });
+        const r = await this.resolveConflict(job, item, dst, { size: st.size, mtime: st.mtimeMs }, () => path.basename(uniqueLocal(dst)));
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); return; }
-        if (r === 'rename') dst = uniqueLocal(dst);
+        if (r === 'rename') { dst = uniqueLocal(dst); this.noteRename(job, path.basename(dst)); }
         if (r === 'resume' && !convertThis && st.size < item.size) offset = st.size; // 변환 대상은 처음부터
       }
       job.current = item.src + (offset ? `  (이어받기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
@@ -701,13 +707,11 @@ class TransferManager {
       const ex = await existingOf(dst);
       if (ex) {
         if (ex.isDir) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dst);
-        const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtime });
+        const fresh = () => { const names = listings.get(posix.dirname(dst)); return uniqueName(dst, (n) => names.has(n), posix); };
+        const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtime }, () => posix.basename(fresh()));
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); return; }
         if (r === 'resume' && !convertThis && ex.size < item.size) offset = ex.size;
-        if (r === 'rename') {
-          const names = listings.get(posix.dirname(dst));
-          dst = uniqueName(dst, (n) => names.has(n), posix);
-        }
+        if (r === 'rename') { dst = fresh(); this.noteRename(job, posix.basename(dst)); }
       }
       job.current = item.src + (offset ? `  (이어 올리기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       const base = job.doneBytes;
