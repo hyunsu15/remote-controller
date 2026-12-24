@@ -516,6 +516,7 @@ class LocalRun {
       let body = String(s.content || '');
       if (interp === 'cmd' || interp === 'vbs') body = body.replace(/\r?\n/g, '\r\n');
       if (interp === 'bash') body = body.replace(/\r\n/g, '\n');
+      if (interp === 'cmd') body = '@chcp 949 >nul\r\n' + body; // 파일을 CP949 로 쓰므로, 영문 윈도우 등 코드 페이지가 다른 곳에서도 한글이 깨지지 않게
       let buf;
       if (info.fileEnc === 'utf8bom') buf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]);
       else buf = enc.encode(body, info.fileEnc);
