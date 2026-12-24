@@ -91,6 +91,7 @@ const KEY_FIXED = [
   ['터미널 찾기', 'Enter / Shift+Enter / Esc', '위로(이전 출력) / 아래로 / 닫기'],
   ['터미널', '마우스 오른쪽 클릭', '메뉴 (복사·붙여넣기 등)'],
   ['미리보기', '← →', '같은 폴더의 이전/다음 파일'],
+  ['미리보기', 'Ctrl+F', '글자 찾기 (Enter / Shift+Enter: 다음 / 이전, Esc: 찾기 닫기)'],
   ['미리보기', 'Space / Esc', '닫기'],
   ['이름으로 찾기', 'Enter / Ctrl+Enter / Shift+Enter', '그 위치로 이동 / 열기 / 전송'],
   ['스크립트 편집', 'Ctrl+Enter / Ctrl+S', '실행 / 저장'],

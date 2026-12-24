@@ -615,6 +615,10 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .pv-content.wrap .pv-text { white-space: pre-wrap; word-break: break-all; }
 .pv-content.wrap .pv-gutter { display: none; }
 .pv-hl { position: absolute; left: 0; right: 0; margin-top: 6px; background: color-mix(in srgb, var(--accent) 30%, transparent); pointer-events: none; z-index: 0; }
+.pv-find { display: flex; align-items: center; gap: 4px; flex: none; }
+.pv-find .input { width: 240px; min-width: 60px; }
+::highlight(pv-all) { background: rgba(229, 184, 79, .4); }
+::highlight(pv-cur) { background: #ff9d3c; color: #1d1f21; }
 .pv-hex { margin: 0; padding: 6px 8px; font-family: var(--mono, Consolas, monospace); font-size: .85rem; }
 .pv-msg { padding: 12px; color: var(--fg2); }
 .pv-imgwrap { display: flex; align-items: center; justify-content: center; min-height: 100%; padding: 8px; background: repeating-conic-gradient(var(--bg2) 0 25%, var(--bg) 0 50%) 0 0 / 16px 16px; }

@@ -10,6 +10,7 @@ const Preview = {
   TEXT_MAX: 1024 * 1024,
   TEXT_MORE: 8 * 1024 * 1024,
   IMG_MAX: 20 * 1024 * 1024,
+  FIND_MAX: 5000, // 찾기에서 색칠하고 세는 개수의 한도
 
   ext(name) { const m = /\.([^.\\/]+)$/.exec(name || ''); return m ? m[1].toLowerCase() : ''; },
 
@@ -54,7 +55,7 @@ const Preview = {
     let closeFn = null;
     const titleEl = el('div.pv-name');
     const infoEl = el('span.muted.small');
-    const content = el('div.pv-content');
+    const content = el('div.pv-content', { tabIndex: 0 });
     const encBox = el('select.input.pv-enc', { title: '글자 인코딩' },
       [['auto', '자동'], ['utf-8', 'UTF-8'], ['euc-kr', 'EUC-KR / CP949'], ['utf-16le', 'UTF-16 LE'], ['utf-16be', 'UTF-16 BE']].map(([v, l]) => el('option', { value: v }, l)));
     const wrapBtn = el('button.btn.small', { title: '긴 줄 줄바꿈' }, '↵ 줄바꿈');
@@ -62,6 +63,56 @@ const Preview = {
     const prevBtn = el('button.btn.small', { title: '이전 파일 (←)' }, '◀');
     const nextBtn = el('button.btn.small', { title: '다음 파일 (→)' }, '▶');
     const actBox = el('span.inline');
+
+    /* 글자 찾기 (Ctrl+F). 본문은 글자 덩어리 하나이므로 찾은 자리만 색칠한다 (CSS Highlight) */
+    let hits = [], at = -1;
+    const findInput = el('input.input', { placeholder: '이 파일에서 찾기', spellcheck: false, title: 'Enter: 다음 · Shift+Enter: 이전 · Esc: 찾기 닫기', oninput: () => search() });
+    const findCount = el('span.find-count');
+    const findBar = el('div.pv-find.hidden', findInput, findCount,
+      el('button.btn.small', { type: 'button', title: '이전 (Shift+Enter)', onclick: () => step(-1) }, '▲'),
+      el('button.btn.small', { type: 'button', title: '다음 (Enter)', onclick: () => step(1) }, '▼'),
+      el('button.btn.small', { type: 'button', title: '찾기 닫기 (Esc)', onclick: () => closeFind() }, '✕'));
+    const findBtn = el('button.btn.small', { type: 'button', title: '이 파일에서 글자 찾기 (Ctrl+F)', onclick: () => openFind() }, '🔍 찾기');
+    const findOpen = () => !findBar.classList.contains('hidden');
+    const textNode = () => { const x = content.querySelector('.pv-text, .pv-hex'); return x && x.firstChild; };
+    const rangeOf = ([from, len]) => { const r = new Range(), t = textNode(); r.setStart(t, from); r.setEnd(t, from + len); return r; };
+    const unpaint = () => { CSS.highlights.delete('pv-all'); CSS.highlights.delete('pv-cur'); };
+    const search = () => {
+      hits = []; at = -1;
+      unpaint();
+      findCount.textContent = '';
+      const q = findInput.value, t = textNode();
+      if (!findOpen() || !q || !t) return;
+      for (const m of t.data.matchAll(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'))) {
+        hits.push([m.index, m[0].length]);
+        if (hits.length >= this.FIND_MAX) break;
+      }
+      findCount.classList.toggle('none', !hits.length);
+      if (!hits.length) { findCount.textContent = state.truncated ? '없음 (불러온 앞부분만 찾음)' : '없음'; return; }
+      const all = new Highlight();
+      for (const h of hits) all.add(rangeOf(h));
+      CSS.highlights.set('pv-all', all);
+      step(1);
+    };
+    const step = (d) => {
+      if (!hits.length) return;
+      at = (at + d + hits.length) % hits.length;
+      const r = rangeOf(hits[at]), cur1 = new Highlight(r);
+      cur1.priority = 1;
+      CSS.highlights.set('pv-cur', cur1);
+      findCount.textContent = `${at + 1} / ${hits.length >= this.FIND_MAX ? this.FIND_MAX + '+' : hits.length}`;
+      const b = r.getBoundingClientRect(), v = content.getBoundingClientRect(), left = v.left + 70; // 왼쪽 줄 번호에 가리지 않게
+      if (b.top < v.top || b.bottom > v.bottom - 16) content.scrollTop += b.top - v.top - v.height / 3;
+      if (b.left < left || b.right > v.right - 16) content.scrollLeft += b.left - left - v.width / 3;
+    };
+    const openFind = () => {
+      if (!textNode()) return toast('이 파일에서는 글자를 찾을 수 없습니다.', 'info', 1500);
+      findBar.classList.remove('hidden');
+      findInput.focus();
+      findInput.select();
+      if (at < 0) search();
+    };
+    const closeFind = () => { findBar.classList.add('hidden'); unpaint(); hits = []; at = -1; content.focus(); };
 
     const toEnc = (e) => {
       const x = String(e || 'auto').toLowerCase();
@@ -156,6 +207,7 @@ const Preview = {
         }
         if (!isImg && (!r.size || r.size > 0)) infoEl.textContent = fmtSize(r.size == null ? bytes.length : r.size);
         render();
+        search(); // 찾는 중에 파일을 넘기면 그 파일에서 이어서
       } catch (e) {
         content.append(el('div.pv-msg.err', '미리보기 실패: ' + e.message));
         infoEl.textContent = '';
@@ -165,8 +217,8 @@ const Preview = {
       prevBtn.style.display = nextBtn.style.display = opts.nav ? '' : 'none';
     };
 
-    encBox.addEventListener('change', () => { encSel = encBox.value; render(); });
-    wrapBtn.addEventListener('click', () => { wrap = !wrap; localStorage.setItem('previewWrap', wrap ? '1' : '0'); render(); });
+    encBox.addEventListener('change', () => { encSel = encBox.value; render(); search(); content.focus(); });
+    wrapBtn.addEventListener('click', () => { wrap = !wrap; localStorage.setItem('previewWrap', wrap ? '1' : '0'); render(); search(); });
     moreBtn.addEventListener('click', () => load(this.TEXT_MORE));
     const go = (d) => {
       if (!opts.nav) return;
@@ -179,6 +231,10 @@ const Preview = {
     nextBtn.addEventListener('click', () => go(1));
 
     const onKey = (e) => {
+      const only = (fn) => { e.preventDefault(); e.stopImmediatePropagation(); fn(); }; // 창의 Enter·Esc(닫기)보다 먼저
+      if (Keys.combo(e) === 'Ctrl+F') return only(openFind);
+      if (findOpen() && e.key === 'Escape' && !e.isComposing) return only(closeFind);
+      if (e.target === findInput && e.key === 'Enter' && !e.isComposing) return only(() => step(e.shiftKey ? -1 : 1));
       if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
       if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
@@ -190,12 +246,15 @@ const Preview = {
       title: '👁 미리보기',
       width: Math.min(1100, window.innerWidth - 80),
       body: el('div.pv',
-        el('div.pv-head', prevBtn, nextBtn, titleEl, infoEl, el('span.spacer'), moreBtn, encBox, wrapBtn),
+        el('div.pv-head', prevBtn, nextBtn, titleEl, infoEl, el('span.spacer'), moreBtn, findBtn, encBox, wrapBtn),
+        findBar,
         content,
-        el('div.pv-foot', actBox, el('span.spacer'), el('span.muted.small', '← → 이전/다음 파일 · Space/Esc 닫기'))),
+        el('div.pv-foot', actBox, el('span.spacer'), el('span.muted.small', '← → 이전/다음 파일 · Ctrl+F 찾기 · Space/Esc 닫기'))),
+      first: content, // ← → · Space 가 바로 듣게 (인코딩 칸에 초점이 가면 인코딩이 바뀐다)
       buttons: [{ label: '닫기', value: null, primary: true }],
       onOpen: (_box, close) => { closeFn = close; },
     });
     document.removeEventListener('keydown', onKey, true);
+    unpaint();
   },
 };
