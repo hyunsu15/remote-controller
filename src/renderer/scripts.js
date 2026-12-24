@@ -75,7 +75,8 @@ class ScriptsTab {
     this.stopBtn = el('button.btn.small.danger.hidden', { onclick: () => this.runId && api.call('local:stop', this.runId) }, '■ 중지');
     this.out = el('div.sc-out');
     this.outHead = el('div.sc-run-head', el('b', '실행 결과'), this.runInfo, el('span.spacer'), this.stopBtn,
-      el('button.btn.small', { onclick: () => this.term && this.term.clear() }, '지우기'));
+      el('button.btn.small', { onclick: () => { if (this.term) this.term.clear(); if (!this.runId) this.showOut(false); } }, '지우기'));
+    this.showOut(false);
     this.el = el('div.tabview.scripts-view',
       el('div.sc-left',
         el('div.batch-left-head', el('b', '스크립트'), el('span.spacer'),
@@ -91,6 +92,17 @@ class ScriptsTab {
           el('button.btn.small', { title: '스크립트 가져오기 (묶음 .json 또는 .cmd .bat .ps1 .py .sh … 파일). 목록에 끌어다 놓아도 됩니다', onclick: () => this.importScripts() }, '📥 가져오기'),
           el('button.btn.small', { title: '스크립트 내보내기 (골라서 .json 하나로)', onclick: () => this.exportScripts() }, '📤 내보내기'))),
       el('div.sc-right', this.editor, this.outHead, this.out));
+  }
+
+  /** 실행 결과 칸. 내 PC 스크립트를 실행한 뒤에만 보이고, 그 전에는 접어서 편집 칸을 넓게 쓴다 */
+  showOut(on) {
+    this.hasOut = on;
+    const show = on && !!this.cur && this.cur.kind === 'local';
+    this.outHead.classList.toggle('hidden', !show);
+    this.out.classList.toggle('hidden', !show);
+    if (!show) return;
+    this.initTerm();
+    try { this.fit.fit(); } catch (_) {}
   }
 
   initTerm() {
@@ -124,7 +136,7 @@ class ScriptsTab {
     try { this.fit.fit(); } catch (_) {}
   }
 
-  onShow() { setTimeout(() => { this.initTerm(); try { this.fit.fit(); } catch (_) {} }, 0); }
+  onShow() { setTimeout(() => this.showOut(this.hasOut), 0); }
 
   renderList() {
     this.list.innerHTML = '';
@@ -385,7 +397,7 @@ class ScriptsTab {
     }
     const sched = Schedule.editor(sc, () => this.save(true));
     parts.push(fold('⏰ 예약 실행 · 실행 기록', Schedule.describe(sc.schedule), sc.schedule && sc.schedule.enabled, row('', sched.el)));
-    parts.push(el('div.inline', { style: { marginTop: '10px' } },
+    parts.push(el('div.inline.sc-actions',
       el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행'),
       this.saveBtn = el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),
       el('span.spacer'),
@@ -399,9 +411,7 @@ class ScriptsTab {
       else o.targets = [...targets];
       return o;
     };
-    this.outHead.style.display = sc.kind === 'local' ? '' : 'none';
-    this.out.style.display = sc.kind === 'local' ? '' : 'none';
-    if (sc.kind === 'local') setTimeout(() => { this.initTerm(); try { this.fit.fit(); } catch (_) {} }, 0);
+    this.showOut(this.hasOut);
   }
 
   async save(silent) {
@@ -448,11 +458,11 @@ class ScriptsTab {
   }
 
   async runLocal(sc) {
-    this.initTerm();
     if (this.runId) {
       if (!(await confirmBox('실행 중', '이미 실행 중인 스크립트가 있습니다. 중지하고 새로 실행할까요?', { ok: '새로 실행' }))) return;
       await api.call('local:stop', this.runId);
     }
+    this.showOut(true);
     const runId = 'lr' + ++localRunSeq + '_' + Date.now();
     this.term.reset();
     this.term.write(`\x1b[90m── ${sc.name} ── ${new Date().toLocaleTimeString()}\x1b[0m\r\n`);

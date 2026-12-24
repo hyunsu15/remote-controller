@@ -289,6 +289,7 @@ git push origin main v1.5.0-beta.1
   - `@expect 패턴 => 응답`, `@wait 패턴`, `@send`, `@key ctrl-c`, `@sleep`, `@timeout`, `@prompt SQL>` 등. 치환 `{password}` `{pw:목록이름}` `{user}` `{host}`
   - 대상 서버를 여러 개 고르면 서버마다 터미널을 열어 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기 → ▶ 스크립트 실행
 - **내 PC 스크립트**: 이 PC에서 `.cmd/.bat`, PowerShell, Python, JavaScript(내장 Node), Bash(Git Bash), VBScript 를 실행합니다. 기존 파일 경로를 지정하거나 내용을 직접 작성
+  - 실행 결과 칸은 실행한 뒤에 나오고, **지우기**를 누르면 다시 접힙니다
   - 출력 창에서 직접 입력 가능. 출력 끝이 프롬프트 패턴과 맞으면 자동 응답 (예: `set /p PW=Password:` 에 비밀번호 자동 입력)
   - 대상 서버를 고르면 `RM_HOST`, `RM_PORT`, `RM_USER`, `RM_PASSWORD` 환경변수 제공. 옵션으로 그 서버의 비밀번호 목록을 `RM_PW_1`, `RM_PW_2`… 로 제공
   - 비밀번호는 화면이나 임시 파일에 쓰지 않고 환경변수/표준입력으로만 전달합니다
