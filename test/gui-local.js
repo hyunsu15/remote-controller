@@ -269,7 +269,7 @@ app.on('browser-window-created', (_e, win) => {
       await sel('나.txt'); check('고르면 켜짐', await off() === 'false,false', await off());
       await js(`T.activePane = T.b; true`); check('고른 것이 없는 패널로 옮기면 꺼짐', await off() === 'true,true', await off()); await js(`T.activePane = T.a; true`);
       const menuOf = async (n) => { await js(`(() => { const r = ${n ? `DT.row(T.a, ${J(n)})` : 'T.a.listEl'}, b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 5 })); })()`); return js(`[...document.querySelectorAll('#ctxMenu > .ctx-item > span:first-child')].map(x => x.textContent)`); };
-      let its = await menuOf('나.txt'); check('파일 우클릭은 자주 쓰는 것만', its.length <= 10 && ['미리보기', '오른쪽 패널로 복사', '이름 바꾸기', '휴지통으로 이동', '더보기'].every((w) => its.some((x) => x.includes(w))), its); await shot('07-menu');
+      let its = await menuOf('나.txt'); check('파일 우클릭은 자주 쓰는 것만', its.length <= 11 && ['미리보기', '오른쪽 패널로 복사', '잘라내기', '다른 폴더로 보내기', '이름 바꾸기', '휴지통으로 이동', '더보기'].every((w) => its.some((x) => x.includes(w))), its); await shot('07-menu');
       await js(`[...document.querySelectorAll('#ctxMenu > .ctx-item')].find(x => x.textContent.includes('더보기')).click(); true`);
       its = await js(`[...document.querySelectorAll('.ctx-sub .ctx-item > span:first-child')].map(x => x.textContent)`); check('나머지는 더보기에', ['열기 프로그램 선택', '탐색기에서 보기', '즐겨찾기 폴더로'].every((w) => its.some((x) => x.includes(w))), its); await js(`hideMenu(); true`);
       its = await menuOf(null); check('빈 곳 우클릭은 폴더에 할 일', ['이름으로 찾기', '새 폴더', '이 폴더에서 터미널', '새로고침'].every((w) => its.some((x) => x.includes(w))) && !its.some((x) => /휴지통|이름 바꾸기/.test(x)), its); await js(`hideMenu(); true`);

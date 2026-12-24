@@ -64,7 +64,7 @@ app.on('browser-window-created', (_e, win) => {
       // 잘라내기 → 다른 폴더 → 붙여넣기 → 되돌리기 (진짜 키)
       await pick(['a.log', '설정.yml']); await key('X', ['control']);
       check('잘라내면 안내 줄과 흐린 줄', /✂ 2개 잘라 둠/.test(await bar()) && await js(`${R}.listEl.querySelectorAll('.frow.cut').length`) === 2, await bar());
-      check('원래 폴더에서는 옮기기 단추가 꺼짐', await js(`${R}.clipBar.querySelector('button.accent').disabled`));
+      check('원래 폴더에서는 옮기기 대신 폴더 고르기', await js(`${R}.clipBar.querySelector('button.accent').textContent`) === '폴더 고르기…');
       check('아직 서버에서는 그대로', get('app/logs/a.log') !== null); await shot('01-cut');
       await go('/backup/2024');
       check('다른 폴더에 가면 켜짐', await js(`!${R}.clipBar.querySelector('button.accent').disabled`) && await bar() === '✂ 2개 잘라 둠여기로 옮기기취소', await bar()); await shot('02-ready');
@@ -111,11 +111,11 @@ app.on('browser-window-created', (_e, win) => {
 
       // 도중에 취소하면 못 옮긴 것만 남는다
       put(root, 'etc/a.log', '다른 a'); await go('/backup'); await pick(['a.log', 'b.log']); await key('X', ['control']); await go('/etc'); await key('V', ['control']); await opened('같은 이름'); await btn('작업 취소') || await btn('전체 취소'); await gone(); await idle();
-      check('취소하면 담긴 채로 남음', /잘라 둠/.test(await bar()), await bar()); await js(`ServerClip.clear(${F}); true`); await clearToasts();
+      check('취소하면 담긴 채로 남음', /잘라 둠/.test(await bar()), await bar()); await js(`Clip.clear(${R}); true`); await clearToasts();
 
       // 담아 둔 사이에 하나가 없어지면: 나머지는 옮기고, 못 옮긴 것은 담긴 채로
       await go('/app/logs'); await pick(['c.log', '설정.yml']); await key('X', ['control']); fs.rmSync(path.join(root, 'app/logs/c.log')); await go('/backup/2024'); await key('V', ['control']);
-      check('일부만 옮겨지면 몇 개인지와 이유', await toastHas('1개를 옮기고 1개는 옮기지 못했습니다') && get('backup/2024/설정.yml') !== null && await toastHas('c.log')); await idle(); check('못 옮긴 것만 남음', /✂ c\.log 잘라 둠/.test(await bar()), await bar()); await js(`ServerClip.clear(${F}); true`); await clearToasts();
+      check('일부만 옮겨지면 몇 개인지와 이유', await toastHas('1개를 옮기고 1개는 옮기지 못했습니다') && get('backup/2024/설정.yml') !== null && await toastHas('c.log')); await idle(); check('못 옮긴 것만 남음', /✂ c\.log 잘라 둠/.test(await bar()), await bar()); await js(`Clip.clear(${R}); true`); await clearToasts();
 
       // 끌어 놓기
       const verb = (k) => js(`(() => { FileDrag.src = ${R}; const v = ${R}.dropVerb({ dataTransfer: { types: [DND_TYPE] }, ${k}: true }); FileDrag.src = null; return v; })()`);
@@ -123,13 +123,13 @@ app.on('browser-window-created', (_e, win) => {
 
       // 메뉴, 내 PC 쪽 안내
       await go('/etc'); await pick(['hosts']); await js(`${R}.menu({ clientX: 900, clientY: 200 }); true`); check('우클릭 메뉴', await js(`['잘라내기', '복사', '다른 폴더로 보내기'].every(t => document.querySelector('#ctxMenu').textContent.includes(t))`)); await shot('08-menu'); await js(`hideMenu(); true`);
-      await js(`${F}.local.listEl.focus(); true`); await key('C', ['control']); check('내 PC 쪽 Ctrl+C 는 안내만', await toastHas('업로드')); await clearToasts();
+      await js(`Clip.clear(${R}); ${F}.local.listEl.focus(); true`); await key('V', ['control']); check('내 PC 쪽에 담은 것이 없으면 방법을 알림', await toastHas('붙여넣을 것이 없습니다')); await clearToasts();
 
       // 명령을 쓸 수 없는 서버: 폴더는 먼저 알린다
       check('SFTP 전용 서버 열기', await openTab('b'));
       await pick(['옛날']); await key('C', ['control']); await go('/etc'); await key('V', ['control']); check('PC 를 거친다고 먼저 알림', await opened('이 PC 를 거쳐')); await shot('09-through-pc'); await btn('복사'); await until(`[...Transfers.jobs.values()].some(j => j.viaPc && j.status === 'done')`);
       check('PC 를 거쳐 복사됨', get('etc/옛날/1.log', root2) === '1');
-      await clearToasts(); await js(`ServerClip.clear(${F}); true`);
+      await clearToasts(); await js(`Clip.clear(${R}); true`);
       win.setSize(900, 640); await go('/app/logs'); await pick(['a.log', 'b.log']); await key('X', ['control']); await go('/etc'); check('좁은 창에서도 단추가 다 보임', await js(`(() => { const b = ${R}.clipBar, r = b.getBoundingClientRect(); return [...b.querySelectorAll('button')].every(x => x.getBoundingClientRect().right <= r.right + 1); })()`)); await shot('10-narrow');
       const errs = await js(`window.__errors`); check('화면 오류 없음', !errs.length, errs);
     } catch (e) { failed++; log.push('ERROR ' + e.stack); await shot('error'); }
