@@ -366,7 +366,8 @@ const Profiles = {
     p = p || {};
     const f = {};
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
-    f.name = el('input.input', { value: p.name || '', placeholder: '(선택) 예) 운영 웹서버 1 — 비우면 사용자@주소' });
+    // 이름을 짓지 않은 서버(사용자@주소)는 빈칸으로 두어, 사용자나 주소를 고치면 이름도 따라가게
+    f.name = el('input.input', { value: p.name === (p.username ? p.username + '@' : '') + p.host ? '' : p.name || '', placeholder: '(선택) 예) 운영 웹서버 1 — 비우면 사용자@주소' });
     f.group = el('input.input', { value: p.group || '', placeholder: '예) 운영 / 개발', list: 'groupList' });
     const groupList = el('datalist#groupList', [...new Set(State.profiles.map((x) => x.group).filter(Boolean))].map((g) => el('option', { value: g })));
     f.protocol = el('select.input',
