@@ -126,6 +126,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false, // 명령·주소·스크립트에 맞춤법 빨간 줄이 생기지 않게
     },
   });
   Menu.setApplicationMenu(null);

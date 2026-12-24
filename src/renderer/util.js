@@ -13,6 +13,7 @@ function el(spec, props, ...kids) {
   });
   if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { kids.unshift(props); props = null; }
   for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'spellcheck') { node.spellcheck = !!v; continue; } // false 도 뜻이 있는 속성
     if (v == null || v === false) continue;
     if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);

@@ -626,6 +626,11 @@ async function init() {
 
   window.addEventListener('resize', () => App.showBtn());
 
+  // 글을 쓰는 칸이 아닌 곳에서 Ctrl+Z / Ctrl+Y 를 누르면 브라우저가 다른 칸(서버 찾기 등)에 쳤던 글자를 되살리고 초점을 옮긴다 → 막는다
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && !e.altKey && ['KeyZ', 'KeyY'].includes(e.code) && !e.target.closest('textarea, input:not([type=checkbox], [type=radio], [type=color])')) e.preventDefault();
+  }, true);
+
   // 전역 단축키
   document.addEventListener('keydown', (e) => {
     if ($('#modalRoot').children.length) return;

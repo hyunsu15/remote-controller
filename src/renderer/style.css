@@ -524,7 +524,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .qo-item .qo-path { color: var(--fg2); font-size: .88rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
 
 /* ---------- 컨텍스트 메뉴 / 토스트 ---------- */
-.ctx { position: fixed; z-index: 200; background: var(--popup); border: 1px solid var(--popup-line); border-radius: 6px; padding: 4px; min-width: 200px; max-height: 80vh; overflow-y: auto; box-shadow: 0 8px 24px var(--shadow); }
+.ctx { position: fixed; z-index: 310; /* 알림(300)보다 위 */ background: var(--popup); border: 1px solid var(--popup-line); border-radius: 6px; padding: 4px; min-width: 200px; max-height: 80vh; overflow-y: auto; box-shadow: 0 8px 24px var(--shadow); }
 .ctx-item { display: flex; justify-content: space-between; gap: 20px; padding: 5px 12px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .ctx-item:hover { background: var(--accent2); color: #fff; }
 .ctx-item.disabled { opacity: .4; cursor: default; }

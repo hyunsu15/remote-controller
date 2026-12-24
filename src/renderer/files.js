@@ -130,6 +130,13 @@ class Pane {
     if (!this.isRemote && !this.tab.dropLocal) this.el.classList.add('no-ext'); // 서버 화면의 내 PC 쪽은 탐색기에서 끌어온 것을 받지 않는다
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
+    // 버튼이나 경로 조각을 눌러도 초점은 목록에 둔다 (이어서 F2 · Delete · ↑↓ 가 바로 듣게)
+    this.el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !e.target.closest('.pane-head button, .pane-tools button, .crumb, .crumb-sep, .crumb-more, .fhead')) return;
+      e.preventDefault();
+      this.tab.activePane = this;
+      this.listEl.focus({ preventScroll: true });
+    });
     // 지금 쓰는 쪽 패널만 고른 줄을 파랗게, 반대쪽은 회색으로
     this.el.addEventListener('focusin', () => this.markCur());
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
@@ -502,6 +509,7 @@ class Pane {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
       if (this.tab.onPaneKey && this.tab.onPaneKey(e, this)) run(() => {});
+      else if (M('local.undo')) run(() => toast(this.isRemote ? '서버에서 지우거나 바꾼 것은 되돌릴 수 없습니다.' : '이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
       else if (M('files.newFile')) run(() => this.create('file'));
       else if (M('files.newFolder')) run(() => this.create('dir'));
       else if (M('files.rename')) run(() => this.rename());
