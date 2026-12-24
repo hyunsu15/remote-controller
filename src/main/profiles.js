@@ -189,13 +189,23 @@ class ProfileStore {
    */
   save(input) {
     const now = Date.now();
+    // 바로 연결한 서버: 파일에는 쓰지 않고 이번에 쓰는 정보만 고친다
+    const temp = input.id && this.temps.get(input.id);
+    if (temp) {
+      const rename = followName(temp, input);
+      for (const f of PROFILE_FIELDS) if (input[f] !== undefined) temp[f] = input[f];
+      rename();
+      return this.publicView(temp);
+    }
     let p = input.id ? this.data.profiles.find((x) => x.id === input.id) : null;
+    const rename = p ? followName(p, input) : () => {};
     if (!p) {
       p = { id: crypto.randomUUID(), createdAt: now };
       this.data.profiles.push(p);
     }
     for (const f of PROFILE_FIELDS) if (input[f] !== undefined) p[f] = input[f];
     p.port = parseInt(p.port, 10) || defaultPort(p.protocol);
+    rename();
     if (p.pwMode === 'vault') p.pwMode = 'multi';
     for (const f of SECRET_FIELDS) {
       if (input[f] !== undefined) p[f + 'Enc'] = this.seal(input[f]);
@@ -537,6 +547,18 @@ class ProfileStore {
 function defaultPwLabel() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')} 변경`;
+}
+
+/** 이름을 직접 짓지 않은 서버의 이름: 사용자@주소, 또는 (바로 연결) 사용자@주소:포트 */
+function autoNames(p) {
+  const a = (p.username ? p.username + '@' : '') + p.host;
+  return [a, `${a}:${p.port}`];
+}
+
+/** 이름이 주소 그대로였으면 사용자·주소를 고친 뒤에도 따라가게 한다. 고치기 전에 부르고, 돌려준 함수를 고친 뒤에 부른다 */
+function followName(p, input) {
+  const i = input.name === undefined || input.name === p.name ? autoNames(p).indexOf(p.name) : -1;
+  return () => { if (i >= 0) p.name = autoNames(p)[i]; };
 }
 
 function defaultPort(protocol) {

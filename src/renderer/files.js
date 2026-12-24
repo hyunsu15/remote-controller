@@ -131,6 +131,15 @@ class Pane {
     if (!this.isRemote && !this.tab.dropLocal) this.el.classList.add('no-ext'); // 서버 화면의 내 PC 쪽은 탐색기에서 끌어온 것을 받지 않는다
 
     this.listEl.addEventListener('keydown', (e) => this.onKey(e));
+    // 버튼이나 경로 조각을 눌러도 초점은 목록에 둔다 (이어서 F2 · Delete · ↑↓ 가 바로 듣게)
+    this.el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !e.target.closest('.pane-head button, .pane-tools button, .crumb, .crumb-sep, .crumb-more, .fhead')) return;
+      e.preventDefault();
+      this.tab.activePane = this;
+      this.listEl.focus({ preventScroll: true });
+    });
+    // 지금 쓰는 쪽 패널만 고른 줄을 파랗게, 반대쪽은 회색으로
+    this.el.addEventListener('focusin', () => this.markCur());
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
     // 파일 줄은 자기 메뉴를 띄우므로 여기는 빈 곳과 맨 위 ".." 줄 → 지금 폴더 메뉴
     this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); this.sel.clear(); this.paintSel(); this.menu(e); });
@@ -456,6 +465,13 @@ class Pane {
       : `${total}개 항목` + (this.entries.length !== total ? ` (숨김·찾기로 안 보임 ${this.entries.length - total}개)` : '');
   }
 
+  markCur() {
+    if (this.tab.dropLocal) return; // 내 PC 화면은 활성 패널을 따로 정한다 (drawButtons)
+    const o = this.tab.otherPane && this.tab.otherPane(this);
+    if (o && o.el) o.el.classList.remove('cur');
+    this.el.classList.add('cur');
+  }
+
   selected() { return this.view.filter((e) => this.sel.has(e.path)); }
 
   current() {
@@ -494,6 +510,7 @@ class Pane {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
       if (this.tab.onPaneKey && this.tab.onPaneKey(e, this)) run(() => {});
+      else if (M('local.undo')) run(() => toast(this.isRemote ? '서버에서 지우거나 바꾼 것은 되돌릴 수 없습니다.' : '이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
       else if (M('files.newFile')) run(() => this.create('file'));
       else if (M('files.newFolder')) run(() => this.create('dir'));
       else if (M('files.rename')) run(() => this.rename());
@@ -661,20 +678,35 @@ class Pane {
     const e = this.current();
     if (!e || this.cwd === '::drives') return;
     const input = el('input.input', { value: e.name });
-    const name = await modal({
+    let to = null, busy = false;
+    // 바꾸지 못하면 창을 닫지 않고 이유를 입력칸 아래에 보인다
+    const apply = async () => {
+      const name = input.value.trim();
+      if (!name) return fieldError(input, '이름을 입력하세요.');
+      if (name === e.name) return true;
+      const bad = (this.isRemote ? /[\\/]/ : /[\\/:*?"<>|]/).exec(name);
+      if (bad) return fieldError(input, `이름에 ${bad[0]} 를 쓸 수 없습니다.`);
+      if (busy) return false;
+      busy = true;
+      try {
+        const dst = this.join(this.cwd, name);
+        await this.renameTo(e.path, dst);
+        to = dst;
+        return true;
+      } catch (err) { return fieldError(input, err.message); } finally { busy = false; }
+    };
+    await modal({
       title: '이름 바꾸기', body: el('div', el('div.field-label', e.name + ' →'), input),
-      buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, value: () => input.value.trim() }],
+      buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, validate: apply, value: true }],
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
-    if (!name || name === e.name) return;
-    if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
-    const to = this.join(this.cwd, name);
-    try {
-      await (this.isRemote ? api.call('fs:rename', this.tab.fsId, e.path, to) : api.call('local:rename', e.path, to));
-      await this.refresh();
-      this.selectByPath(to);
-    } catch (err) { toast('이름 변경 실패: ' + err.message, 'error'); }
+    if (!to) return;
+    await this.refresh();
+    this.selectByPath(to);
   }
+
+  /** over: 같은 이름의 파일을 덮어쓴다 (없으면 오류) */
+  renameTo(from, to, over) { return this.isRemote ? api.call('fs:rename', this.tab.fsId, from, to, over) : api.call('local:rename', from, to, over); }
 
   async remove() {
     const s = this.selected();
@@ -684,9 +716,9 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : '서버에서'} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '서버에서 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net ? '영구 삭제' : this.isRemote ? '삭제' : '휴지통으로 이동', danger: true }))) return;
+    if (!(await confirmBox(this.isRemote ? '서버에서 영구 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net || this.isRemote ? '영구 삭제' : '휴지통으로 이동', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
       if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
@@ -847,12 +879,36 @@ class Pane {
     if (!moving.length) return;
     const ok = await confirmBox('이동', `${moving.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' });
     if (!ok) return;
-    for (const x of moving) {
-      const to = this.join(destDir, x.name);
-      try { await (this.isRemote ? api.call('fs:rename', this.tab.fsId, x.path, to) : api.call('local:rename', x.path, to)); }
+    const key = (n) => (this.isRemote ? n : n.toLowerCase());
+    let have;
+    try { have = new Map((await (this.isRemote ? api.call('fs:list', this.tab.fsId, destDir) : api.call('local:list', destDir))).map((x) => [key(x.name), x])); }
+    catch (e) { return toast('이동 실패: ' + e.message, 'error'); }
+    let all = null; // "나머지에도 같은 선택 적용"
+    for (const [i, x] of moving.entries()) {
+      let name = x.name, over = false;
+      const ex = have.get(key(name));
+      if (ex) {
+        const folder = !!(ex.isDir || x.isDir), waiting = moving.slice(i + 1).filter((y) => have.has(key(y.name))).length;
+        const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
+          : await Transfers.conflictBox({ direction: 'move', dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: this.freeName(name, x.isDir, (n) => have.has(key(n))) });
+        if (!r || r.action === 'cancel') break;
+        if (r.applyAll) all = r.action;
+        if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;
+        if (r.action === 'rename') name = this.freeName(name, x.isDir, (n) => have.has(key(n))); else over = true;
+      }
+      const to = this.join(destDir, name);
+      try { await this.renameTo(x.path, to, over); have.set(key(name), { ...x, name, path: to }); }
       catch (e) { toast(`이동 실패 (${x.name}): ${e.message}`, 'error'); }
     }
     this.refresh();
+  }
+
+  /** 겹치지 않는 이름: "보고서 (1).txt" */
+  freeName(name, isDir, taken) {
+    const dot = isDir ? -1 : name.lastIndexOf('.'), base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
+    let i = 1;
+    while (taken(`${base} (${i})${ext}`)) i++;
+    return `${base} (${i})${ext}`;
   }
 }
 
@@ -887,6 +943,7 @@ class FilesTab {
     this.local = new Pane(this, 'local');
     this.remote = new Pane(this, 'remote');
     this.activePane = this.remote;
+    this.remote.markCur();
     this.statusEl = el('span.status.connecting', '연결 중…');
     const split = el('div.splitter-v.inner');
     this.body = el('div.files-body', this.local.el, split, this.remote.el);
@@ -1048,10 +1105,12 @@ class FilesTab {
     if (this.dock) this.dock.onHostShow();
   }
 
+  openLabel() { return `● ${this.kindLabel}  ${Profiles.who(this.profile, this.loginUser || this.profile.username)}`; }
+
   setStatus(state, text) {
     this.state = state;
     this.statusEl.className = 'status ' + state;
-    this.statusEl.textContent = text;
+    this.statusEl.textContent = this.statusEl.title = text;
     if (this.reBtn) this.reBtn.setState(state);
     this.syncTip();
     Transfers.summary(); // 실패 줄의 "다시 시도" ↔ "연결 후 다시 시도"
@@ -1082,9 +1141,9 @@ class FilesTab {
 
   /** 서버 칸에 연결하지 못한 이유와 다음에 할 일을 보여 준다. msg 가 없으면 사용자가 취소한 것 */
   showFail(msg, note) {
-    const [first, ...hint] = String(msg || '').split('\n');
-    const [head, raw] = splitErr(first);
     const p = this.profile;
+    const [first, ...hint] = Profiles.failText(p, String(msg || '')).split('\n');
+    const [head, raw] = splitErr(first);
     this.remote.overlay.replaceChildren(el('div.conn-fail', { role: 'alert' },
       el('div.conn-fail-title', msg ? '서버에 연결하지 못했습니다' : '연결을 취소했습니다'),
       head ? el('div.conn-fail-msg', head) : null,
@@ -1133,12 +1192,13 @@ class FilesTab {
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
         this.remote.setBusy(null);
-        const ov = await Profiles.askAfterAuthFail(p, e.message);
+        const ov = await Profiles.askAfterAuthFail(p, e.message, used);
         if (!ov) throw e;
         this.remote.setBusy('다시 연결 중…');
         used = ov;
         r = await api.call('fs:open', p.id, ov);
       }
+      this.loginUser = used.username;
       Profiles.keepPassword(p, used);
       this.kind_ = r.kind;
       this.fsId = r.id;
@@ -1147,7 +1207,7 @@ class FilesTab {
       this.kindLabel = r.kind.toUpperCase();
       if (this.encoding !== r.encoding) await api.call('fs:setEncoding', r.id, this.encoding);
       else if (r.encoding === 'auto' && r.detected !== 'utf8') this.onAutoEncoding(r.detected);
-      this.setStatus('open', `● ${this.kindLabel}  ${p.username ? p.username + '@' : ''}${p.host}`);
+      this.setStatus('open', this.openLabel());
       this.retry.reset();
       this.remote.setBusy(null);
       let start = this.lastRemote || this.initialRemote;

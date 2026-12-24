@@ -14,6 +14,7 @@ const ftp = require('basic-ftp');
 const enc = require('./encoding');
 const { connectSSH } = require('./ssh');
 const search = require('./search');
+const { nameTaken } = require('./localfs');
 
 function permString(mode) {
   if (mode == null) return '';
@@ -167,6 +168,22 @@ class BaseFS {
     await Promise.all(Array.from({ length: concurrency }, worker));
     return result;
   }
+  /**
+   * 이름 바꾸기·옮기기. 같은 이름이 있을 때 덮어쓸지 거부할지는 서버마다 달라서 먼저 확인한다.
+   * over: 사용자가 덮어쓰기를 골랐을 때. 옛 파일은 옆으로 치워 두고, 실패하면 되돌린다
+   */
+  async safeRename(from, to, over, { find, move, unlink }) {
+    from = normRemote(from); to = normRemote(to);
+    if (from === to) return;
+    const ex = await find(to, from.toLowerCase() === to.toLowerCase());
+    if (!ex) return move(from, to);
+    if (!over || ex.isDir) throw nameTaken(ex.isDir);
+    const old = `${to}.rm-old-${Date.now().toString(36)}`;
+    await move(to, old);
+    try { await move(from, to); } catch (e) { await move(old, to).catch(() => {}); throw e; }
+    try { await unlink(old); } catch (e) { throw new Error(`옮겼지만 옛 파일을 지우지 못해 ${old} 로 남아 있습니다: ${e.message}`); }
+  }
+
   remember(display, raw) {
     if (this.rawCache.size > 50000) this.rawCache.clear();
     this.rawCache.set(normRemote(display), raw);
@@ -439,8 +456,19 @@ class SftpFS extends BaseFS {
     this.remember(p, raw);
   }
 
-  async rename(from, to) {
-    await sftpCall(this.sftp, 'rename', this.toRaw(from), this.toRaw(to));
+  rename(from, to, over) {
+    return this.safeRename(from, to, over, {
+      find: async (p, sameFold) => {
+        // 대소문자를 가리지 않는 서버에서는 자기 자신이 나오므로 목록의 이름으로 확인
+        if (!sameFold) {
+          try { return { isDir: (await sftpCall(this.sftp, 'lstat', this.toRaw(p))).isDirectory() }; }
+          catch (e) { if (e.code === 2) return null; }
+        }
+        return (await this._list(this.sftp, posix.dirname(p))).find((x) => x.path === p);
+      },
+      move: (a, b) => sftpCall(this.sftp, 'rename', this.toRaw(a), this.toRaw(b)),
+      unlink: (p) => sftpCall(this.sftp, 'unlink', this.toRaw(p)),
+    });
   }
 
   async chmod(p, mode) {
@@ -741,10 +769,17 @@ class FtpFS extends BaseFS {
     });
   }
 
-  rename(from, to) {
-    return this.run(async (c) => {
-      try { await c.rename(this.toRaw(from), this.toRaw(to)); } catch (e) { throw humanizeFtpError(e); }
-    });
+  rename(from, to, over) {
+    return this.run((c) => this.safeRename(from, to, over, {
+      find: async (p, sameFold) => {
+        let hit;
+        try { hit = (await this._list(c, posix.dirname(p))).find((x) => x.path === p); } catch (_) {}
+        if (hit || sameFold) return hit;
+        try { await c.size(this.toRaw(p)); return { isDir: false }; } catch (_) { return null; } // 목록에 안 나오는 숨김 파일
+      },
+      move: async (a, b) => { try { await c.rename(this.toRaw(a), this.toRaw(b)); } catch (e) { throw humanizeFtpError(e); } },
+      unlink: async (p) => { try { await c.remove(this.toRaw(p)); } catch (e) { throw humanizeFtpError(e); } },
+    }));
   }
 
   chmod(p, mode) {

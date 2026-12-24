@@ -50,12 +50,10 @@ class BatchTab {
     this.hostList.innerHTML = '';
     const ssh = State.profiles.filter((p) => Profiles.isSSH(p));
     if (!ssh.length) this.hostList.append(el('div.muted', 'SSH 서버가 없습니다.'));
-    const groups = new Map();
-    for (const p of ssh) { const g = p.group || '(그룹 없음)'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
-    for (const [g, list] of groups) {
+    for (const [g, list] of Profiles.grouped(ssh)) {
       const gcb = el('input', { type: 'checkbox', checked: list.every((p) => this.checked.has(p.id)) });
       gcb.addEventListener('change', () => { list.forEach((p) => (gcb.checked ? this.checked.add(p.id) : this.checked.delete(p.id))); this.save(); this.renderHosts(); });
-      this.hostList.append(el('label.batch-group', gcb, ' ', g));
+      this.hostList.append(el('label.batch-group', gcb, ' ', g || '(그룹 없음)'));
       for (const p of list) {
         const cb = el('input', { type: 'checkbox', checked: this.checked.has(p.id) });
         cb.addEventListener('change', () => { cb.checked ? this.checked.add(p.id) : this.checked.delete(p.id); this.save(); });

@@ -91,6 +91,7 @@ const KEY_FIXED = [
   ['터미널 찾기', 'Enter / Shift+Enter / Esc', '위로(이전 출력) / 아래로 / 닫기'],
   ['터미널', '마우스 오른쪽 클릭', '메뉴 (복사·붙여넣기 등)'],
   ['미리보기', '← →', '같은 폴더의 이전/다음 파일'],
+  ['미리보기', 'Ctrl+F', '글자 찾기 (Enter / Shift+Enter: 다음 / 이전, Esc: 찾기 닫기)'],
   ['미리보기', 'Space / Esc', '닫기'],
   ['이름으로 찾기', 'Enter / Ctrl+Enter / Shift+Enter', '그 위치로 이동 / 열기 / 전송'],
   ['스크립트 편집', 'Ctrl+Enter / Ctrl+S', '실행 / 저장'],
@@ -192,9 +193,20 @@ const Help = {
     const NAME = { guide: '사용법', keys: '단축키' };
     const pages = { guide: this.guide(), keys: this.keysPage(() => find()) };
     const content = el('div.help-body');
-    const q = el('input.input.help-find', { type: 'search', spellcheck: false, placeholder: '도움말에서 찾기 — 예) 업로드, 인코딩, 붙여넣기', oninput: () => find() });
+    const q = el('input.input.help-find', { type: 'search', spellcheck: false, placeholder: '도움말·설정에서 찾기 — 예) 업로드, 글자 크게, 다크 모드', oninput: () => find() });
     const none = el('div.empty.hidden');
-    /** 친 말이 모두 들어 있는 줄만 남긴다. 반환: 남은 줄 수 */
+    const inSettings = el('div.help-set.hidden');
+    let closeHelp = null, setPages = null;
+    /** 친 말이 설정 항목에 있으면 맨 위에 [설정 열기] 와 함께 보인다 */
+    const findSettings = () => {
+      const hits = q.value.trim() ? Settings.search(q.value, setPages = setPages || Settings.form().pages) : [];
+      inSettings.classList.toggle('hidden', !hits.length);
+      inSettings.replaceChildren(el('b', '⚙ 환경 설정에 있는 항목'), ...hits.slice(0, 4).map((h) => el('div.help-set-row', el('span', `${h.tabLabel} › ${h.label}`),
+        el('button.btn.small', { type: 'button', onclick: () => { closeHelp(null); Settings.open(h); } }, '설정 열기'))),
+      hits.length > 4 ? el('div.muted.small', `그 밖에 ${hits.length - 4}개`) : '');
+      return hits.length;
+    };
+    /** 친 말(비슷한 말도)이 모두 들어 있는 줄만 남긴다. 반환: 남은 줄 수 */
     const filter = (page) => {
       const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
       let n = 0;
@@ -204,7 +216,7 @@ const Help = {
         for (const x of box.querySelectorAll('h3, li, .keys-group, .keys-row')) {
           if (x.matches('h3, .keys-group')) { close(); title = x; continue; }
           const text = ((title ? title.textContent : '') + ' ' + x.textContent).toLowerCase();
-          const hit = words.every((w) => text.includes(w));
+          const hit = words.every((w) => hasWord(text, w));
           x.classList.toggle('hidden', !hit);
           if (hit) { shown++; n++; }
         }
@@ -214,6 +226,7 @@ const Help = {
       return n;
     };
     const find = () => {
+      findSettings();
       const n = filter(pages[tab]);
       none.classList.toggle('hidden', n > 0);
       if (n) return;
@@ -224,13 +237,13 @@ const Help = {
       tab = k;
       [...tabs.children].forEach((b) => b.classList.toggle('on', b.dataset.k === k));
       content.innerHTML = '';
-      content.append(none, pages[k]);
+      content.append(inSettings, none, pages[k]);
       find();
     };
     for (const [k, label] of [['guide', '사용법'], ['keys', '단축키 (변경 가능)']]) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
     show(tab);
     if (at) setTimeout(() => pages.guide.children[at - 1].scrollIntoView({ block: 'start' }), 0);
-    return modal({ title: '도움말', width: 760, body: el('div', el('div.help-top', tabs, q), content), buttons: [{ label: '닫기', primary: true, value: true }] });
+    return modal({ title: '도움말', width: 760, body: el('div', el('div.help-top', tabs, q), content), buttons: [{ label: '닫기', primary: true, value: true }], onOpen: (_b, close) => { closeHelp = close; } });
   },
 
   guide() {
@@ -239,12 +252,12 @@ const Help = {
     return el('div',
       sec('1. 서버 추가와 연결',
         ['왼쪽 위 ', el('b', '＋'), ' (', K('app.newServer'), ') 로 서버를 추가합니다. 서버 주소·사용자·비밀번호만 넣으면 되고, ', el('b', '🔌 연결 테스트'), ' 로 저장 전에 확인할 수 있습니다. ', el('b', '저장하고 연결'), ' 을 누르면 바로 접속합니다.'],
-        ['목록에서 서버를 누르면 나오는 ', el('b', '연결'), ' 버튼을 누르거나 ', el('b', '더블클릭'), '하면 연결됩니다. 위에는 파일, 아래에는 터미널이 한 탭에 열립니다 (FTP 는 파일만). 연결 옆의 ', el('b', '▾'), ' 를 누르면 하나만 골라 열 수 있습니다.'],
+        ['목록에서 서버를 누르면 나오는 ', el('b', '연결'), ' 버튼을 누르거나 ', el('b', '더블클릭'), '하면 연결됩니다. 위에는 파일, 아래에는 터미널이 한 탭에 열립니다 (FTP 는 파일만). 연결 옆의 ', el('b', '▾'), ' 를 누르면 하나만 골라 열거나 서버를 편집·복제·삭제할 수 있습니다.'],
         ['이미 연 서버를 더블클릭하면 ', el('b', '그 탭으로 이동'), '합니다. 끊겨 있으면 바로 다시 연결합니다. 하나 더 열려면 서버 우클릭 → ', el('b', '새 탭으로 열기'), '.'],
         ['탭 바로 아래 ', el('b', '🗂 파일'), ' · ', el('b', '⌨ 터미널'), ' 버튼으로 각각 켜고 끕니다. 숨겨도 연결은 유지됩니다. 처음부터 하나만 열고 싶으면 ⚙ 설정 → 서버를 열 때.'],
         ['PuTTY · WinSCP · FileZilla 를 쓰고 있었다면 왼쪽 위 ', el('b', '⋯'), ' → ', el('b', '다른 프로그램에서 가져오기'), '.'],
         ['왼쪽 위 칸에 이름을 치면 서버를 찾고, ', el('code', '사용자@주소'), ' 를 치면 저장하지 않고 바로 연결합니다. (Enter: 연결, Shift+Enter: 파일만, Ctrl+Enter: 터미널만)'],
-        ['서버 이름 앞의 동그라미가 ', el('b', '초록으로 차 있으면 연결됨'), ', 비어 있으면 연결 안 됨입니다. 왼쪽 세로 띠는 서버마다 고른 색입니다.']),
+        ['서버 이름 앞의 동그라미가 ', el('b', '초록으로 차 있으면 연결됨'), ', 비어 있으면 연결 안 됨입니다. 왼쪽 세로 띠는 서버마다 고른 색입니다. 그룹 이름을 우클릭하면 그룹 이름을 바꿀 수 있습니다.']),
       sec('2. 파일 주고받기',
         ['파일 화면은 왼쪽이 내 PC, 오른쪽이 서버입니다. 두 패널 사이로 ', el('b', '끌어다 놓거나'), ' 파일을 고르고 ', K('files.transfer'), ` 를 누르면 업로드·다운로드됩니다. ${PC.files}에서 끌어 놓아도 됩니다.`],
         ['폴더 ', el('b', '이름 위'), '에 놓으면 그 폴더 안으로, 이름 옆 빈 곳이나 목록 맨 위에 나오는 ', el('b', '📂 현재 폴더에 놓기'), ' 에 놓으면 지금 열린 폴더로 들어갑니다. 놓기 전에 커서 옆에 어디로 가는지 보입니다.'],
@@ -255,7 +268,7 @@ const Help = {
         ['왼쪽 아래 ', el('b', '💻 내 PC 파일·터미널'), ' (', K('app.localFiles'), ') 를 누르면 이 PC 폴더 두 개를 나란히 엽니다. 서버와는 상관없는 별도 탭입니다.'],
         ['파일을 반대쪽으로 ', el('b', '끌어다 놓으면 복사'), ', ', el('kbd', 'Shift'), ' 를 누른 채 놓으면 이동. ', K('files.transfer'), ' 복사 · ', K('local.move'), ' 이동'],
         [el('b', '⌨ 터미널'), ' 버튼(', K('app.togglePanel'), `)을 켜면 지금 고른 패널의 폴더에서 ${PC.win ? 'PowerShell 이' : '이 PC 의 기본 셸이'} 열립니다. 폴더를 우클릭 → `, el('b', '이 폴더에서 터미널'), ' 도 됩니다.'],
-        ['터미널을 하나 더 쓰려면 ', el('b', '＋ 새 터미널'), ' (', K('app.newTerm'), '). 탭으로 오가고, ', el('b', '⫿ 나란히'), ' 를 누르면 두 개를 좌우로 같이 봅니다. ＋ 옆의 ', el('b', '▾'), ` 로는 ${PC.win ? '명령 프롬프트(cmd)·Git Bash 를' : '다른 셸을'} 골라 엽니다. 탭의 `, el('b', '✕'), ' 는 그 터미널을 끝내고, ⌨ 터미널 버튼은 숨기기만 해서 명령이 계속 실행됩니다.'],
+        ['터미널을 하나 더 쓰려면 ', el('b', '＋ 새 터미널'), ' (', K('app.newTerm'), '). 탭으로 오가고, ', el('b', '◫ 나란히'), ' 를 누르면 두 개를 좌우로 같이 봅니다. ＋ 옆의 ', el('b', '▾'), ` 로는 ${PC.win ? '명령 프롬프트(cmd)·Git Bash 를' : '다른 셸을'} 골라 엽니다. 탭의 `, el('b', '✕'), ' 는 그 터미널을 끝내고, ⌨ 터미널 버튼은 숨기기만 해서 명령이 계속 실행됩니다.'],
         ['자주 쓰는 폴더는 왼쪽 ', el('b', '⭐ 즐겨찾기'), '에 끌어다 두면, 폴더를 열지 않고도 ', el('b', '그 이름 위로 파일을 놓아'), ' 바로 넣을 수 있습니다. 개수 제한 없음, 끌어서 순서 바꾸기. 창이 좁으면 이 칸은 접히고 위의 ', el('b', '⭐ 즐겨찾기'), ' 버튼으로 엽니다'],
         ['즐겨찾기를 누르면 맨 위 ', el('b', '열 곳 [◀ 왼쪽 | 오른쪽 ▶]'), '에서 고른 패널에서 열립니다. 줄에 마우스를 올리면 나오는 ', el('b', '◀ ▶'), ' 로 바로 고르거나, 즐겨찾기를 원하는 패널로 끌어다 놓아도 됩니다'],
         [K('local.copy'), ' / ', K('local.cut'), ' → ', K('local.paste'), ` 도 ${PC.files}처럼 됩니다. 잘못했으면 `, K('local.undo'), ' 로 되돌리기 (복사한 것은 휴지통으로, 옮긴 것은 제자리로)'],
@@ -280,7 +293,7 @@ const Help = {
         ['찾기: 지금 보이는 목록에서만 ', el('b', '이 폴더에서 찾기'), ' 칸(', K('files.filter'), '), 하위 폴더까지 파일 이름으로 ', K('files.quickOpen'), ', 파일 안의 글자로 ', K('files.grep'), ' (서버는 SSH 만). 터미널에 나온 글자는 터미널을 누르고 ', K('term.find'), ' — 지나간 출력까지 최근 것부터 찾습니다.'],
         [el('b', '⋯ 터미널 더보기'), ': 나란히 열기(', K('app.split'), '), 여러 터미널에 동시 입력, 글자 크기, 폴더 자동으로 맞추기, 다시 연결, 한글 인코딩, ▶ 스크립트 실행(자동 응답). 예약 실행은 왼쪽 아래 스크립트에서'],
         ['터미널에서도 ', el('kbd', 'Ctrl+C'), ' / ', el('kbd', 'Ctrl+V'), ' 같은 Windows 키를 쓰려면 위의 단축키 탭이나 ⚙ 설정 → ', el('b', '터미널 단축키'), ' 에서 윈도우식을 고르세요. 지금 복사 / 붙여넣기는 ', K('term.copy'), ' / ', K('term.paste'), ' 입니다 (처음 Ctrl+V 를 누르면 바꿀지 물어봅니다). 여러 줄을 붙여넣으면 내용을 보여 주고 한 번 묻습니다.'],
-        ['연결 끊기: 탭을 닫거나, 파일·터미널 한쪽만 끊으려면 그쪽의 더보기 → 연결 끊기'],
+        [el('b', '연결 끊기'), ': 탭을 닫으면 끊깁니다 (', K('app.closeTab'), '). 터미널은 두고 파일만 끊으려면 ⋯ 파일 더보기 → ', el('b', '⏏ 파일 연결 끊기'), '. 파일만 열었다가 터미널을 켠 탭이면 ⋯ 터미널 더보기 → ', el('b', '⏏ 터미널 연결 끊기')],
         [el('b', '📂 터미널을 이 폴더로'), ': 서버 파일 패널에 열어 둔 폴더로 터미널을 한 번 옮깁니다 (cd). 늘 같은 폴더로 맞추려면 ⋯ 터미널 더보기 → ', el('b', '폴더 자동으로 맞추기')],
         ['명령 한 번을 여러 서버에서 바로: 왼쪽 아래 ⚡ 일괄 명령. 저장해 두고 되풀이: 📜 스크립트']));
   },

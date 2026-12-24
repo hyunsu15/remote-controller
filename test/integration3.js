@@ -181,10 +181,13 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
     assert.ok(items.every((x) => fs.statSync(path.join(dl, x.name)).size === x.size));
     r = await go(() => ({ action: 'skip' }));
     assert.deepStrictEqual(r.asks.map((q) => q.waiting), [2, 1, 0]); // 적용을 안 켜면 하나씩
-    r = await go(() => ({ action: 'cancel', applyAll: true }));
+    r = await go(() => ({ action: 'cancel' })); // 적용을 안 켜도 전체 취소
     assert.strictEqual(r.asks.length, 1);
     assert.deepStrictEqual(r.jobs.map((j) => j.status), ['cancelled', 'cancelled', 'cancelled']);
     assert.ok(items.every((x) => fs.readFileSync(path.join(dl, x.name), 'utf8') === 'OLD'));
+    r = await go(() => ({ action: 'rename' }));
+    assert.deepStrictEqual(r.asks.map((q) => q.newName), ['a (1).java', 'big (1).bin', 'b (1).xml']);
+    assert.deepStrictEqual(r.jobs.map((j) => j.savedAs).sort(), ['a (1).java', 'b (1).xml', 'big (1).bin']);
   });
   await t('실패한 작업 다시 하기: 폴더 안에서 다 받은 파일은 건너뛰고 받다 만 파일은 이어받기', async () => {
     const dst = path.join(TMP, 'retry');

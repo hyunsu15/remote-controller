@@ -110,7 +110,7 @@ app.on('browser-window-created', (_e, win) => {
       await click(`G().splitBtn`);
       const w = await js(`G().terms.map(t => [t.box.getBoundingClientRect().left, t.box.clientWidth, t.term.cols])`);
       check('나란히: 둘 다 보이고 왼쪽·오른쪽', w[0][0] < w[1][0] && Math.abs(w[0][1] - w[1][1]) < 30 && w.every((x) => x[1] > 300 && x[2] > 30), w);
-      check('단추는 하나로 보기', await js(`G().splitBtn.textContent`) === '⫿ 하나로 보기');
+      check('단추는 하나로 보기', await js(`G().splitBtn.textContent`) === '◫ 하나로 보기');
       await shot('03-split');
       await click(`G().terms[0].box`);
       check('누른 쪽이 활성', await activeIs(0) && await js(`G().terms[0].el.contains(document.activeElement)`));

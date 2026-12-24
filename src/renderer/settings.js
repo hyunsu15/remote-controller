@@ -114,7 +114,8 @@ const Settings = {
     return { el: el('div', el('div.inline', sel, text), preview), get };
   },
 
-  async open() {
+  /** 설정 창에 들어갈 칸들 */
+  form() {
     const d = { ...this.data };
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
     const seg = (key, opts) => {
@@ -184,6 +185,30 @@ const Settings = {
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 서버마다 다른 고유 키(호스트 키)입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
+    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe };
+  },
+
+  /** 찾는 말이 모두 들어 있는 설정 항목 (비슷한 말도, hasWord). 이름에 그대로 있는 것 먼저. 반환 [{ tab, tabLabel, i, label }] */
+  search(text, pages) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const out = [];
+    for (const [tab, [tabLabel, page]] of Object.entries(pages)) {
+      [...page.querySelectorAll('.form-row')].forEach((r, i) => {
+        const hint = r.querySelector('.hint'), all = r.textContent.toLowerCase();
+        if (!words.every((w) => hasWord(tabLabel + ' ' + all, w))) return;
+        const label = r.querySelector('.form-label').textContent.trim() || [...r.querySelectorAll('.check')].map((c) => c.textContent.trim())[0];
+        if (!label) return;
+        const head = all.slice(0, hint ? all.length - hint.textContent.length : undefined);
+        out.push({ tab, tabLabel, i, label, top: words.every((w) => head.includes(w)) ? 2 : words.every((w) => hasWord(head, w)) ? 1 : 0 });
+      });
+    }
+    return out.sort((a, b) => b.top - a.top);
+  },
+
+  /** at: 도움말에서 찾은 항목 { tab, i } — 그 탭을 열고 그 줄을 보여 준다 */
+  async open(at) {
+    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe } = this.form();
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
@@ -191,13 +216,17 @@ const Settings = {
     };
     for (const [k, [label]] of Object.entries(pages)) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
-    show('view');
+    show(at ? at.tab : 'view');
     syncDl();
     const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect()]);
     const opened = snap();
 
     const ok = await modal({
       title: '⚙ 환경 설정', width: 720, body, dirty: () => snap() !== opened,
+      onOpen: () => {
+        const r = at && pages[at.tab][1].querySelectorAll('.form-row')[at.i];
+        if (r) { r.classList.add('found'); r.scrollIntoView({ block: 'center' }); }
+      },
       buttons: [{ label: '취소', value: false }, { label: '저장', primary: true, value: true }],
     });
     if (!ok) {

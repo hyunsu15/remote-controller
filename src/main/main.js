@@ -126,6 +126,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false, // 명령·주소·스크립트에 맞춤법 빨간 줄이 생기지 않게
     },
   });
   // 맥은 메뉴가 있어야 입력칸에서 ⌘C · ⌘V · ⌘A 가 되고 ⌘Q 로 끌 수 있다
@@ -301,9 +302,10 @@ function registerIpc() {
   });
 
   /* ---- 터미널 ---- */
-  // override: 접속 시 입력받은 비밀번호 등 (저장하지 않음)
+  // override: 접속 시 입력받은 사용자 이름·비밀번호 (저장하지 않음)
   const profileFor = (id, override) => {
     const prof = store.getFull(id);
+    if (override && override.username) prof.username = override.username;
     if (override && override.password) {
       // 목록에 이미 있는 비밀번호면 그 항목으로 시도해 성공 시 기억되게 함
       const known = prof.candidates.find((c) => c.password === override.password);
@@ -434,7 +436,7 @@ function registerIpc() {
   handle('fs:list', (id, p) => getFs(id).list(p));
   handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
   handle('fs:createFile', (id, p) => getFs(id).createFile(p));
-  handle('fs:rename', (id, a, b) => getFs(id).rename(a, b));
+  handle('fs:rename', (id, a, b, over) => getFs(id).rename(a, b, over));
   handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
   handle('fs:remove', async (id, items) => {
     const f = getFs(id);
@@ -504,7 +506,7 @@ function registerIpc() {
   handle('local:list', (p) => localfs.list(p));
   handle('local:parent', (p) => localfs.parent(p));
   handle('local:mkdir', (p) => fs.promises.mkdir(p));
-  handle('local:rename', (a, b) => fs.promises.rename(a, b));
+  handle('local:rename', (a, b, over) => localfs.rename(a, b, over));
   handle('local:trash', async (paths) => { for (const p of paths) await shell.trashItem(p); });
   handle('local:open', (p, how) => opener.openWith(p, how));
   handle('local:createFile', (p) => fs.promises.writeFile(p, '', { flag: 'wx' }));

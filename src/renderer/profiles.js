@@ -6,6 +6,7 @@ const Profiles = {
 
   async reload() {
     State.profiles = await api.call('profiles:list');
+    App.syncProfiles(); // 열린 탭의 이름·색
     this.render();
   },
 
@@ -15,6 +16,12 @@ const Profiles = {
 
   /** 비밀번호 여러 개(목록) 자동 시도 방식이고 목록이 있으면 true */
   usesList(p) { return p.pwMode === 'multi' && (p.pwList || []).length > 0; },
+
+  /** 어느 서버인지: "운영 웹서버 · test@10.0.0.5". 이름이 주소와 같으면 주소만 */
+  who(p, user = p.username) {
+    const addr = (user ? user + '@' : '') + p.host;
+    return !p.name || p.name === p.host || p.name === addr || p.name === `${addr}:${p.port}` ? addr : `${p.name} · ${addr}`;
+  },
 
   isSSH(p) { return !p.protocol || p.protocol === 'ssh'; },
 
@@ -31,26 +38,22 @@ const Profiles = {
     const addr = Finder.address(raw);
     if (addr) list.append(this.renderQuick(raw, addr));
     if (q) for (const h of Finder.history(q).filter((h) => h.toLowerCase() !== q)) list.append(this.renderQuick(h, parseAddress(h), true));
-    const groups = new Map();
-    for (const p of items) {
-      const g = p.group || '';
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(p);
-    }
-    const names = [...groups.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'ko')));
-    for (const g of names) {
+    const groups = this.grouped(items);
+    for (const [g, ps] of groups) {
       const collapsed = this.collapsed.has(g) && !q;
-      if (g || names.length > 1) {
+      if (g || groups.length > 1) {
         list.append(el('div.group-head', {
           onclick: () => {
             if (this.collapsed.has(g)) this.collapsed.delete(g); else this.collapsed.add(g);
             localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
             this.render();
           },
-        }, el('span.caret', collapsed ? '▸' : '▾'), g || '(그룹 없음)', el('span.count', String(groups.get(g).length))));
+          oncontextmenu: (e) => { e.preventDefault(); if (g) this.groupMenu(g, e.clientX, e.clientY); },
+          title: g ? '우클릭: 그룹 이름 바꾸기' : '',
+        }, el('span.caret', collapsed ? '▸' : '▾'), g || '(그룹 없음)', el('span.count', String(ps.length))));
       }
       if (collapsed) continue;
-      for (const p of groups.get(g)) list.append(this.renderItem(p));
+      for (const p of ps) list.append(this.renderItem(p));
     }
     if (!State.profiles.length && !q) {
       list.append(el('div.empty', '등록된 서버가 없습니다.', el('br'),
@@ -72,6 +75,45 @@ const Profiles = {
     const n = State.profiles.length;
     for (const id of ['#btnWelcomeAdd', '#btnWelcomeImport', '#welcomeStepAdd']) $(id).style.display = n ? 'none' : '';
     this.renderHome();
+  },
+
+  /** 그룹별로 묶어 왼쪽 목록과 같은 순서로: [[그룹 이름, 서버들], …]. 그룹 없는 서버('')는 맨 뒤 */
+  grouped(items) {
+    const m = new Map();
+    for (const p of items) { const g = p.group || ''; if (!m.has(g)) m.set(g, []); m.get(g).push(p); }
+    return [...m].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'ko')));
+  },
+
+  inGroup(g) { return State.profiles.filter((p) => (p.group || '') === g); },
+
+  groupMenu(g, x, y) {
+    showMenu(x, y, [
+      { label: '그룹 이름 바꾸기…', action: () => this.renameGroup(g) },
+      { label: `📤 "${g}" 그룹 내보내기…`, action: () => this.exportAll(this.inGroup(g).map((p) => p.id)) },
+    ]);
+  },
+
+  async renameGroup(g) {
+    const to = ((await promptText('그룹 이름 바꾸기', `${g} →`, g)) || '').trim();
+    if (!to || to === g) return;
+    const n = this.inGroup(to).length;
+    if (n && !(await confirmBox('그룹 합치기', `"${to}" 그룹이 이미 있습니다 (서버 ${n}개). 두 그룹을 합칠까요?`, { ok: '합치기' }))) return;
+    try {
+      for (const p of this.inGroup(g)) await api.call('profiles:save', { id: p.id, group: to });
+      if (this.collapsed.delete(g) && !n) this.collapsed.add(to);
+      localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
+    } catch (e) { toast('그룹 이름을 바꾸지 못했습니다: ' + e.message, 'error', 5000); }
+    await this.reload();
+  },
+
+  /** 새 서버의 기본 색: 같은 그룹이면 그 그룹의 색, 새 그룹이면 아직 안 쓴 색 */
+  COLORS: ['#e5534b', '#3fb950', '#e3a008', '#a371f7', '#2bb3a3', '#e06fae', '#f0883e', '#8b98a9'],
+  groupColor(g) {
+    if (!g) return '#5b8def';
+    const same = this.inGroup(g).map((p) => p.color || '#5b8def');
+    if (same.length) return same.sort((a, b) => same.filter((c) => c === b).length - same.filter((c) => c === a).length)[0];
+    const used = new Set(State.profiles.map((p) => p.color));
+    return this.COLORS.find((c) => !used.has(c)) || this.COLORS[new Set(State.profiles.map((p) => p.group).filter(Boolean)).size % this.COLORS.length];
   },
 
   /** 열린 탭이 없을 때 가운데 화면: 최근에 쓴 서버 몇 개를 [연결] 버튼과 함께 */
@@ -154,7 +196,7 @@ const Profiles = {
     el('span.badge.' + (p.protocol || 'ssh'), this.protoLabel(p)),
     el('div.pactions',
       el('button.btn.small.primary.pact.go', { onclick: (e) => { e.stopPropagation(); this.connectDefault(p); } }, '연결'),
-      el('button.btn.small.pact.more', { onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, this.openItems(p)); } }, '▾')));
+      el('button.btn.small.pact.more', { onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, [...this.openItems(p), '-', ...this.editItems(p)]); } }, '▾')));
     // 버튼을 빠르게 두 번 눌러도 두 번 연결되지 않게
     item.lastChild.addEventListener('dblclick', (e) => e.stopPropagation());
     return item;
@@ -179,8 +221,7 @@ const Profiles = {
         const go = row.querySelector('.go'), more = row.querySelector('.more'), c = row.querySelector('.tab-count');
         go.textContent = n ? '탭 보기' : '연결';
         go.title = n ? '이 서버의 열린 탭 보기 (더블클릭과 같음)' : '이 서버에 연결 (더블클릭과 같음)';
-        more.title = n ? '새 탭으로 열기' : '터미널만 / 파일만 골라서 열기';
-        more.classList.toggle('hidden', !n && !this.isSSH(p)); // FTP 는 고를 것이 없음
+        more.title = `${n ? '새 탭으로 열기' : this.isSSH(p) ? '터미널만 / 파일만 골라서 열기' : '파일 열기'} · 편집 · 복제 · 삭제`;
         c.classList.toggle('hidden', n < 2);
         c.textContent = `탭 ${n}`;
         c.title = `이 서버로 탭 ${n}개가 열려 있습니다`;
@@ -237,12 +278,42 @@ const Profiles = {
       ] : []),
       '-',
       this.isSSH(p) && { label: '🔑 서버 비밀번호 변경…', action: () => PwChange.forProfile(p) },
-      { label: '편집', key: 'F2', action: () => this.edit(p) },
-      { label: '복제', action: () => this.duplicate(p) },
+      ...this.editItems(p).slice(0, 2),
+      { label: '그룹 옮기기', sub: this.groupItems(p) },
       { label: '📤 이 서버 정보 내보내기…', action: () => this.exportAll([p.id]) },
       p.group && { label: `📤 "${p.group}" 그룹 내보내기…`, action: () => this.exportAll(State.profiles.filter((x) => x.group === p.group).map((x) => x.id)) },
-      { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
+      this.editItems(p)[2],
     ]);
+  },
+
+  /** 그룹 옮기기: 있는 그룹 중에서 고르거나 새로 만든다 */
+  groupItems(p) {
+    const cur = p.group || '';
+    return [
+      ...this.grouped(State.profiles).filter(([g]) => g).map(([g]) => ({ label: (g === cur ? '● ' : '○ ') + g, action: () => this.moveToGroup(p, g) })),
+      { label: (cur ? '○ ' : '● ') + '그룹 없음', action: () => this.moveToGroup(p, '') },
+      '-',
+      { label: '＋ 새 그룹…', action: async () => { const g = ((await promptText('새 그룹으로 옮기기', '그룹 이름')) || '').trim(); if (g) this.moveToGroup(p, g); } },
+    ];
+  },
+
+  async moveToGroup(p, group) {
+    if (group === (p.group || '')) return;
+    try { await api.call('profiles:save', { id: p.id, group }); } catch (e) { return toast('그룹을 옮기지 못했습니다: ' + e.message, 'error', 5000); }
+    // 접어 둔 그룹으로 옮기면 서버가 사라진 것처럼 보이므로 펼친다
+    if (this.collapsed.delete(group)) localStorage.setItem('collapsedGroups', JSON.stringify([...this.collapsed]));
+    await this.reload();
+    const row = $(`#profileList .profile[data-id="${p.id}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    toast(group ? `"${group}" 그룹으로 옮겼습니다.` : '그룹에서 뺐습니다.', 'ok', 1800);
+  },
+
+  editItems(p) {
+    return [
+      { label: '편집', key: 'F2', action: () => this.edit(p) },
+      { label: '복제', action: () => this.duplicate(p) },
+      { label: '삭제', key: 'Del', danger: true, action: () => this.remove(p) },
+    ];
   },
 
   async duplicate(p) {
@@ -255,9 +326,13 @@ const Profiles = {
     await this.reload();
   },
 
-  /** 접속 직전: 비밀번호도 키도 없으면 물어본다. 반환: override 객체 | null(취소) */
+  /** 사용자 이름이 비어 있어 물어봐야 하는지 (FTP 는 비우면 익명 접속) */
+  noUser(p) { return this.isSSH(p) && !p.username; },
+  hasSecret(p) { return !!(p.has_password || p.keyPath || this.usesList(p)); },
+
+  /** 접속 직전: 사용자 이름이나 비밀번호(키)가 없으면 물어본다. 반환: override 객체 | null(취소) */
   async credentialsFor(p) {
-    if (p.has_password || p.keyPath || this.usesList(p)) return {};
+    if (this.hasSecret(p) && !this.noUser(p)) return {};
     return this.askOnce('cred:' + p.id, async () => {
       await api.call('conn:probe', p.host, p.port); // 꺼진 서버·틀린 주소면 비밀번호를 묻기 전에 알린다 (오류로 끝남)
       return this.askPassword(p);
@@ -266,12 +341,20 @@ const Profiles = {
 
   /**
    * 물어본 비밀번호는 접속에 성공한 뒤에 저장한다 (틀린 비밀번호가 저장된 채 남지 않게).
-   * 서버 id → { override, fn }. 접속한 쪽이 keepPassword(접속에 쓴 override) 를 부른다
+   * 서버 id → { override, fn, password: 비밀번호도 저장하는지 }. 접속한 쪽이 keepPassword(접속에 쓴 override) 를 부른다
    */
   toSave: new Map(),
   saveIfOk(p, override, fn) {
     this.toSave.delete(p.id);
-    if (fn) this.toSave.set(p.id, { override, fn });
+    // 물어본 사용자 이름은 비밀이 아니므로 늘 저장. 바로 연결은 틀린 이름을 고쳤을 때만 (이번에 연 탭에서만 씀)
+    const user = (!p.temp || p.username) && override.username;
+    if (fn || user) this.toSave.set(p.id, { override, password: !!fn, fn: async () => {
+      if (user) {
+        const v = await api.call('profiles:save', { id: p.id, username: user });
+        if (p.temp) this.temps.set(p.id, v);
+      }
+      if (fn) await fn();
+    } });
     return override;
   },
   async keepPassword(p, override) {
@@ -281,7 +364,7 @@ const Profiles = {
     try {
       await w.fn();
       await this.reload();
-      toast('🔑 비밀번호를 저장했습니다. 다음부터 묻지 않습니다.', 'ok', 2500);
+      if (w.password) toast('🔑 비밀번호를 저장했습니다. 다음부터 묻지 않습니다.', 'ok', 2500);
     } catch (e) { toast('비밀번호를 저장하지 못했습니다: ' + e.message, 'error', 5000); }
   },
 
@@ -295,26 +378,36 @@ const Profiles = {
   async askPassword(p) {
     const pw = el('input.input', { type: 'password' });
     const save = el('input', { type: 'checkbox', checked: !!this.wantSave.get(p.id) });
+    const user = this.noUser(p) && this.userInput(), needPw = !this.hasSecret(p);
     const v = await modal({
-      title: `${p.name || p.host} 비밀번호`,
+      title: `${p.name || p.host} ${user ? '로그인' : '비밀번호'}`,
       body: el('div',
-        el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호`), pwField(pw),
-        p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ' 접속되면 이 비밀번호 저장 (이 PC 에 암호화)')),
-      buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }) }],
+        user ? [el('div.field-label', `${p.host} 의 사용자 이름`), user, !p.temp && el('div.hint', '접속되면 서버 정보에 저장합니다.')] : null,
+        !needPw ? null : [el('div.field-label', user ? '비밀번호' : `${p.username ? p.username + '@' : ''}${p.host} 의 비밀번호`), pwField(pw)],
+        !needPw ? null : p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ' 접속되면 이 비밀번호 저장 (이 PC 에 암호화)')),
+      buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }),
+        validate: () => !user || !!user.value.trim() || fieldError(user, '사용자 이름을 입력하세요.') }],
     });
     if (!v) return null;
+    if (!needPw) return this.saveIfOk(p, { username: user.value.trim() });
     this.wantSave.set(p.id, v.save);
-    return this.saveIfOk(p, { password: v.password }, v.save && !p.temp && (() => api.call('profiles:save', { id: p.id, password: v.password })));
+    return this.saveIfOk(p, { password: v.password, ...(user && { username: user.value.trim() }) }, v.save && !p.temp && (() => api.call('profiles:save', { id: p.id, password: v.password })));
   },
+  userInput(value = '') { return el('input.input', { value, placeholder: '예) root', spellcheck: false, autocomplete: 'off' }); },
   wantSave: new Map(), // 비밀번호를 묻는 서버: 지난번에 저장을 골랐는지 (서버 id → bool)
 
   /**
    * 인증 실패 후 비밀번호를 직접 입력받아 재시도. 맞으면 저장한다 (목록 방식이면 목록 맨 앞에, 하나 방식이면 바꿔서).
+   * 사용자 이름이 틀린 경우도 많으므로 함께 고칠 수 있다. used: 방금 실패한 접속에 쓴 override (물어본 사용자 이름)
    * return override | null
    */
-  askAfterAuthFail(p, message) { return this.askOnce('fail:' + p.id, () => this.askRetryPassword(p, message)); },
+  askAfterAuthFail(p, message, used) { return this.askOnce('fail:' + p.id, () => this.askRetryPassword(p, message, used)); },
 
-  async askRetryPassword(p, message) {
+  /** 오류 안내글. 바로 연결은 고칠 서버 정보가 없으므로 먼저 저장하라고 안내한다 */
+  failText(p, msg) { return p.temp ? msg.replace('서버 편집 → 고급 설정에서', '탭 우클릭 → "서버 목록에 저장" 한 뒤 고급 설정에서') : msg; },
+
+  async askRetryPassword(p, message, used) {
+    const user = this.userInput((used && used.username) || p.username || '');
     const isTemp = !!p.temp;
     const n = (p.pwList || []).length;
     const pw = el('input.input', { type: 'password', placeholder: '비밀번호 다시 입력' });
@@ -335,18 +428,22 @@ const Profiles = {
       title: `${p.name || p.host} — 인증 실패`,
       width: 520,
       body: el('div',
-        el('div.err.auth-msg', message),
-        el('div.field-label', `${p.username || ''}@${p.host} 의 비밀번호를 입력하면 다시 시도합니다.`), pwField(pw),
+        el('div.err.auth-msg', this.failText(p, message)),
+        el('div.field-label', `${p.host} 의 사용자 이름`), user,
+        isTemp ? null : el('div.hint', '고치면 접속된 뒤 서버 정보에도 저장합니다.'),
+        el('div.field-label', '비밀번호를 입력하면 다시 시도합니다.'), pwField(pw),
         !isTemp ? [
           el('label.check', save, multi ? ` 접속되면 이 서버의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''}` : p.has_password ? ' 접속되면 저장된 비밀번호를 이것으로 바꾸기' : ' 접속되면 이 비밀번호 저장 (이 PC 에 암호화)'),
           oldRow, lLabel] : null),
       buttons: [{ label: '취소', value: null }, { label: '다시 연결', primary: true, value: () => ({ password: pw.value }),
-        validate: () => !!pw.value || fieldError(pw, '비밀번호를 입력하세요.') }],
+        validate: () => (this.isSSH(p) && !user.value.trim() ? fieldError(user, '사용자 이름을 입력하세요.') : !!pw.value || fieldError(pw, '비밀번호를 입력하세요.')) }],
+      first: pw,
     });
     if (!v) return null;
     if (!isTemp) this.wantSave.set(p.id, save.checked);
     const toList = multi || (p.has_password && keepOld.checked);
-    return this.saveIfOk(p, { password: v.password }, !isTemp && save.checked && (async () => {
+    const name = user.value.trim();
+    return this.saveIfOk(p, { password: v.password, ...(name && name !== p.username && { username: name }) }, !isTemp && save.checked && (async () => {
       if (!toList) return api.call('profiles:save', { id: p.id, password: v.password });
       if (!multi) await api.call('profiles:save', { id: p.id, pwMode: 'multi' }); // 예전 비밀번호를 목록으로 옮김
       return api.call('profiles:addPwFront', p.id, { label: lLabel.value.trim(), password: v.password });
@@ -359,7 +456,8 @@ const Profiles = {
     p = p || {};
     const f = {};
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
-    f.name = el('input.input', { value: p.name || '', placeholder: '(선택) 예) 운영 웹서버 1 — 비우면 사용자@주소' });
+    // 이름을 짓지 않은 서버(사용자@주소)는 빈칸으로 두어, 사용자나 주소를 고치면 이름도 따라가게
+    f.name = el('input.input', { value: p.name === (p.username ? p.username + '@' : '') + p.host ? '' : p.name || '', placeholder: '(선택) 예) 운영 웹서버 1 — 비우면 사용자@주소' });
     f.group = el('input.input', { value: p.group || '', placeholder: '예) 운영 / 개발', list: 'groupList' });
     const groupList = el('datalist#groupList', [...new Set(State.profiles.map((x) => x.group).filter(Boolean))].map((g) => el('option', { value: g })));
     f.protocol = el('select.input',
@@ -369,7 +467,7 @@ const Profiles = {
     f.protocol.value = p.protocol || 'ssh';
     f.host = el('input.input', { value: p.host || '', placeholder: '192.168.0.10 또는 example.com' });
     f.port = el('input.input.port', { type: 'number', value: p.port || 22, min: 1, max: 65535 });
-    f.username = el('input.input', { value: p.username || '', placeholder: 'root' });
+    f.username = el('input.input', { value: p.username || '', placeholder: '예) root — 비우면 접속할 때 물어봄' });
     f.password = el('input.input', { type: 'password', placeholder: p.has_password ? '●●●● 저장됨 (👁 로 확인, 바꾸려면 입력)' : '비워두면 접속 시 물어봄' });
     f.clearPw = el('input', { type: 'checkbox' });
     f.keyPath = el('input.input', { value: p.keyPath || '', placeholder: '(선택) C:\\Users\\me\\.ssh\\id_rsa  — OpenSSH/PEM 형식' });
@@ -457,7 +555,11 @@ const Profiles = {
     // 서버 주소 칸에 user@host:port 를 붙여넣으면 자동 분리
     const splitHost = () => { const h = f.host.value.trim(); if (/[@:]/.test(h) && !/^[0-9a-f:]+$/i.test(h)) fillFromAddr(h); };
     f.host.addEventListener('change', splitHost);
-    f.color = el('input', { type: 'color', value: p.color || '#5b8def' });
+    f.color = el('input', { type: 'color', value: p.color || (isNew ? this.groupColor(p.group || '') : '#5b8def') });
+    // 새 서버: 색을 직접 고르기 전에는 그룹을 따라간다
+    let autoColor = isNew && !p.color;
+    f.color.addEventListener('input', () => { autoColor = false; });
+    f.group.addEventListener('input', () => { if (autoColor) f.color.value = this.groupColor(f.group.value.trim()); });
 
     const sshOnly = [], ftpsOnly = [];
     // 👁 로 꺼내 본 값은 기억해 두고, 바꾸지 않았으면 다시 저장하지 않음
@@ -532,6 +634,7 @@ const Profiles = {
       if (testing) return;
       splitHost();
       if (!f.host.value.trim()) return fieldError(f.host, '서버 주소를 입력하세요.');
+      if (f.protocol.value === 'ssh' && !f.username.value.trim()) return fieldError(f.username, '사용자 이름을 입력하세요.');
       const d = collect(false);
       const plain = { password: f.pwMulti.checked ? '' : f.password.value, pwListPlain: f.pwMulti.checked ? pwItems.map((it) => it.password).filter(Boolean) : [], passphrase: f.passphrase.value };
       const hasSaved = p.has_password || (p.pwList || []).length;
@@ -649,15 +752,14 @@ const Profiles = {
     const sel = new Set(preselect && preselect.length ? preselect : State.profiles.map((p) => p.id));
     const list = el('div.target-list.pick-list');
     const count = el('span.muted.small');
-    const groups = new Map();
-    for (const p of State.profiles) { const g = p.group || '(그룹 없음)'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+    const groups = this.grouped(State.profiles);
     const draw = () => {
       list.innerHTML = '';
       for (const [g, ps] of groups) {
         const gcb = el('input', { type: 'checkbox', checked: ps.every((p) => sel.has(p.id)) });
         gcb.indeterminate = !gcb.checked && ps.some((p) => sel.has(p.id));
         gcb.addEventListener('change', () => { ps.forEach((p) => (gcb.checked ? sel.add(p.id) : sel.delete(p.id))); draw(); });
-        list.append(el('label.pick-group', gcb, el('b', g), el('span.muted.small', ` ${ps.length}개`)));
+        list.append(el('label.pick-group', gcb, el('b', g || '(그룹 없음)'), el('span.muted.small', ` ${ps.length}개`)));
         for (const p of ps) {
           const cb = el('input', { type: 'checkbox', checked: sel.has(p.id) });
           cb.addEventListener('change', () => { cb.checked ? sel.add(p.id) : sel.delete(p.id); draw(); });

@@ -142,6 +142,7 @@ class LocalFilesTab {
     this.moveBtn.title = none ? '먼저 옮길 파일을 고르세요. Shift 를 누른 채 반대쪽으로 끌어다 놓아도 됩니다' : `고른 파일을 ${where} 패널의 폴더로 옮기기 (${Keys.label('local.move')}). 원래 자리에서는 없어집니다.`;
     this.a.el.classList.toggle('pc-active', this._active === this.a);
     this.b.el.classList.toggle('pc-active', this._active === this.b);
+    for (const p of [this.a, this.b]) p.el.classList.toggle('cur', p === this._active);
     if (this.side) { this.side.classList.toggle('to-a', this._active === this.a); this.side.classList.toggle('to-b', this._active === this.b); }
     const op = this.lastOp;
     this.undoBtn.disabled = !op;

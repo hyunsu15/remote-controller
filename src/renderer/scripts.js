@@ -69,11 +69,14 @@ class ScriptsTab {
       this.importScripts(api.pathForFile(f));
     });
     this.editor = el('div.sc-editor');
+    // 고칠 때마다 저장 안 한 내용이 있는지 확인해 목록에 ● 를 붙인다 (✕·규칙 추가처럼 누르는 것도 있어 click 까지)
+    for (const ev of ['input', 'change', 'click']) this.editor.addEventListener(ev, () => this.markDirty());
     this.runInfo = el('span.muted.small');
     this.stopBtn = el('button.btn.small.danger.hidden', { onclick: () => this.runId && api.call('local:stop', this.runId) }, '■ 중지');
     this.out = el('div.sc-out');
     this.outHead = el('div.sc-run-head', el('b', '실행 결과'), this.runInfo, el('span.spacer'), this.stopBtn,
-      el('button.btn.small', { onclick: () => this.term && this.term.clear() }, '지우기'));
+      el('button.btn.small', { onclick: () => { if (this.term) this.term.clear(); if (!this.runId) this.showOut(false); } }, '지우기'));
+    this.showOut(false);
     this.el = el('div.tabview.scripts-view',
       el('div.sc-left',
         el('div.batch-left-head', el('b', '스크립트'), el('span.spacer'),
@@ -89,6 +92,17 @@ class ScriptsTab {
           el('button.btn.small', { title: '스크립트 가져오기 (묶음 .json 또는 .cmd .bat .ps1 .py .sh … 파일). 목록에 끌어다 놓아도 됩니다', onclick: () => this.importScripts() }, '📥 가져오기'),
           el('button.btn.small', { title: '스크립트 내보내기 (골라서 .json 하나로)', onclick: () => this.exportScripts() }, '📤 내보내기'))),
       el('div.sc-right', this.editor, this.outHead, this.out));
+  }
+
+  /** 실행 결과 칸. 내 PC 스크립트를 실행한 뒤에만 보이고, 그 전에는 접어서 편집 칸을 넓게 쓴다 */
+  showOut(on) {
+    this.hasOut = on;
+    const show = on && !!this.cur && this.cur.kind === 'local';
+    this.outHead.classList.toggle('hidden', !show);
+    this.out.classList.toggle('hidden', !show);
+    if (!show) return;
+    this.initTerm();
+    try { this.fit.fit(); } catch (_) {}
   }
 
   initTerm() {
@@ -122,27 +136,59 @@ class ScriptsTab {
     try { this.fit.fit(); } catch (_) {}
   }
 
-  onShow() { setTimeout(() => { this.initTerm(); try { this.fit.fit(); } catch (_) {} }, 0); }
+  onShow() { setTimeout(() => this.showOut(this.hasOut), 0); }
 
   renderList() {
     this.list.innerHTML = '';
     for (const sc of this.items) {
       this.list.append(el('div.sc-item' + (this.cur && this.cur.id === sc.id ? '.active' : ''), {
-        onclick: () => this.select(sc),
+        dataset: { id: sc.id },
+        onclick: () => this.pick(sc),
         oncontextmenu: (e) => {
           e.preventDefault();
           showMenu(e.clientX, e.clientY, [
-            { label: '▶ 실행', action: () => { this.select(sc); this.run(); } },
+            { label: '▶ 실행', action: async () => { if (await this.pick(sc)) this.run(); } },
             { label: '📤 내보내기 (.json)…', action: () => this.exportScripts([sc.id]) },
             { label: `💾 ${sc.kind === 'local' ? '원본 스크립트 파일' : '텍스트 파일'}로 저장…`, action: () => this.saveRaw(sc) },
-            { label: '복제', action: async () => { const { id, ...rest } = sc; const n = await api.call('scripts:save', { ...rest, name: sc.name + ' (복사)' }); this.reload(n.id); } },
+            { label: '복제', action: async () => { if (!(await this.leave())) return; const { id, ...rest } = this.items.find((x) => x.id === sc.id) || sc; const n = await api.call('scripts:save', { ...rest, name: sc.name + ' (복사)' }); this.reload(n.id); } },
             '-',
             { label: '삭제', danger: true, action: () => this.remove(sc) },
           ]);
         },
-      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '내 PC' : '서버'), el('span.sc-name', sc.name),
+      }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '내 PC' : '서버'), el('span.sc-dirty', { title: '저장하지 않은 내용이 있습니다' }, '●'), el('span.sc-name', sc.name),
       sc.schedule && sc.schedule.enabled ? el('span.sc-sched', { title: Schedule.describe(sc.schedule) + (Schedule.next[sc.id] ? '\n다음 실행: ' + fmtDate(Schedule.next[sc.id]) : '') }, '⏰') : null));
     }
+    this.markDirty();
+  }
+
+  /* ---------- 저장하지 않은 내용 ---------- */
+  get dirty() { return !!this.collect && JSON.stringify(this.collect()) !== this.opened; }
+
+  markDirty() {
+    const on = this.dirty;
+    for (const r of this.list.children) r.classList.toggle('dirty', on && !!this.cur && r.dataset.id === this.cur.id);
+    if (this.saveBtn) this.saveBtn.textContent = (on ? '● ' : '💾 ') + '저장 (Ctrl+S)';
+  }
+
+  /** 다른 스크립트로 옮기거나 탭을 닫기 전에: 고친 내용이 있으면 묻는다. false = 그대로 머문다 */
+  async leave(go = '이동') {
+    if (!this.dirty) return true;
+    const r = await modal({
+      title: '저장하지 않은 스크립트',
+      body: el('div.pre', `"${this.collect().name}" 에 고친 내용이 있습니다. 저장할까요?`),
+      buttons: [{ label: '계속 편집', value: null }, { label: '버리기', danger: true, value: 'drop' }, { label: `저장하고 ${go}`, primary: true, focus: true, value: 'save' }],
+    });
+    if (!r) return false;
+    if (r === 'drop') return true;
+    try { await this.save(true); return true; } catch (e) { toast('저장 실패: ' + e.message, 'error'); return false; }
+  }
+
+  /** 목록에서 고르기. 이미 보고 있는 것이면 고치던 내용을 그대로 둔다 */
+  async pick(sc) {
+    if (this.cur && sc.id && this.cur.id === sc.id) return true;
+    if (!(await this.leave())) return false;
+    this.select(this.items.find((x) => x.id === sc.id) || sc);
+    return true;
   }
 
   /* ---------- 내보내기 / 가져오기 ---------- */
@@ -183,6 +229,7 @@ class ScriptsTab {
   }
 
   async importScripts(file) {
+    if (!(await this.leave())) return;
     let peek;
     try {
       peek = await api.call('scripts:pickImport', file || null);
@@ -241,7 +288,8 @@ class ScriptsTab {
     } catch (e) { toast('저장 실패: ' + e.message, 'error'); }
   }
 
-  newScript(kind) {
+  async newScript(kind) {
+    if (!(await this.leave())) return;
     this.select(kind === 'local'
       ? { name: '새 내 PC 스크립트', kind: 'local', interp: State.info.defaultInterp, content: PC.win ? '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n' : 'echo "$RM_USER@$RM_HOST"\n', useDefault: true, responders: [] }
       : { name: '새 서버 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });
@@ -249,8 +297,11 @@ class ScriptsTab {
 
   select(sc) {
     this.cur = JSON.parse(JSON.stringify(sc));
+    this.collect = null;
     this.renderList();
     this.renderEditor();
+    this.opened = JSON.stringify(this.collect());
+    this.markDirty();
   }
 
   renderEditor() {
@@ -270,7 +321,7 @@ class ScriptsTab {
 
     // 대상 프로파일
     const targets = new Set(sc.targets || []);
-    const profs = State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p));
+    const profs = Profiles.grouped(State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p))).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
     const tlist = el('div.target-list');
     if (sc.kind === 'local') {
       f.target = el('select.input', el('option', { value: '' }, '(없음 — 환경변수 RM_* 미제공)'),
@@ -347,9 +398,9 @@ class ScriptsTab {
     }
     const sched = Schedule.editor(sc, () => this.save(true));
     parts.push(fold('⏰ 예약 실행 · 실행 기록', Schedule.describe(sc.schedule), sc.schedule && sc.schedule.enabled, row('', sched.el)));
-    parts.push(el('div.inline', { style: { marginTop: '10px' } },
+    parts.push(el('div.inline.sc-actions',
       el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행'),
-      el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),
+      this.saveBtn = el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),
       el('span.spacer'),
       sc.id ? el('button.btn.danger', { onclick: () => this.remove(sc) }, '삭제') : null));
     ed.append(...parts);
@@ -361,15 +412,16 @@ class ScriptsTab {
       else o.targets = [...targets];
       return o;
     };
-    this.outHead.style.display = sc.kind === 'local' ? '' : 'none';
-    this.out.style.display = sc.kind === 'local' ? '' : 'none';
-    if (sc.kind === 'local') setTimeout(() => { this.initTerm(); try { this.fit.fit(); } catch (_) {} }, 0);
+    this.showOut(this.hasOut);
   }
 
   async save(silent) {
     const o = this.collect();
+    const now = JSON.stringify(o);
+    if (this.cur && this.cur.id) o.id = this.cur.id; // 새로 만든 것을 저장한 뒤 또 저장해도 하나로
     const saved = await api.call('scripts:save', o);
     this.cur = saved;
+    this.opened = now; // 저장하는 사이에 더 고친 것은 아직 저장 안 된 내용
     this.items = await api.call('scripts:list');
     this.renderList();
     if (!silent) toast('저장했습니다.', 'ok', 1200);
@@ -380,7 +432,8 @@ class ScriptsTab {
     if (!sc.id) return;
     if (!(await confirmBox('스크립트 삭제', `"${sc.name}" 을(를) 삭제할까요?`, { ok: '삭제', danger: true }))) return;
     await api.call('scripts:delete', sc.id);
-    this.cur = null;
+    if (this.cur && this.cur.id !== sc.id) { this.items = await api.call('scripts:list'); return this.renderList(); } // 고치던 것은 그대로
+    this.cur = this.collect = null; // 지운 것의 고친 내용은 묻지 않는다
     this.reload();
   }
 
@@ -392,8 +445,10 @@ class ScriptsTab {
     if (targets.length > 1 && !(await confirmBox('스크립트 실행', `${targets.length}개 서버에서 "${sc.name}" 을(를) 실행합니다. 계속할까요?`, { ok: '실행' }))) return;
     for (const p of targets) {
       const tab = App.openTerminal(p);
+      tab.scriptName = sc.name;
       this.runWhenOpen(tab, sc);
     }
+    App.numberTabs(); // 탭 설명에 스크립트 이름
   }
 
   /** 터미널이 연결되면 스크립트 실행 */
@@ -406,11 +461,11 @@ class ScriptsTab {
   }
 
   async runLocal(sc) {
-    this.initTerm();
     if (this.runId) {
       if (!(await confirmBox('실행 중', '이미 실행 중인 스크립트가 있습니다. 중지하고 새로 실행할까요?', { ok: '새로 실행' }))) return;
       await api.call('local:stop', this.runId);
     }
+    this.showOut(true);
     const runId = 'lr' + ++localRunSeq + '_' + Date.now();
     this.term.reset();
     this.term.write(`\x1b[90m── ${sc.name} ── ${new Date().toLocaleTimeString()}\x1b[0m\r\n`);
@@ -440,6 +495,7 @@ class ScriptsTab {
   }
 
   async onClose() {
+    if (this.dirty) { App.activate(this); if (!(await this.leave('닫기'))) return false; }
     if (this.runId) await api.call('local:stop', this.runId);
     return true;
   }
