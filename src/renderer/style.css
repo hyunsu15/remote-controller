@@ -574,6 +574,8 @@ body:has(#modalRoot > *) #toasts { top: 16px; bottom: auto; } /* 창이 떠 있�
 .sc-item { padding: 6px 8px; border-radius: 5px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
 .sc-item:hover { background: var(--bg3); }
 .sc-item.active { background: var(--sel); }
+.sc-dirty { display: none; color: var(--warn); flex: none; }
+.sc-item.dirty .sc-dirty { display: inline; }
 .sc-item .sc-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-kind { font-size: .77rem; padding: 0 5px; border-radius: 3px; background: var(--badge-ssh-bg); color: var(--badge-ssh-fg); }
 .sc-kind.local { background: var(--badge-ftps-bg); color: var(--badge-ftps-fg); }
