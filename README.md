@@ -359,6 +359,8 @@ python test/ftp-server.py         # 테스트용 FTP 서버 (2121: UTF-8, 2122: 
 npm test                          # 통합 테스트 (63개)
 node test/integration2.js         # 비밀번호 목록/내용 변환/파일 찾기/스크립트 (18개)
 node test/integration3.js         # 미리보기/내용 검색/이어받기/예약 실행 (24개)
+npx electron test/gui-safe.js out # 이름 바꾸기·옮기기 때 같은 이름, 전체 취소, 저장 안 한 스크립트, 서버 구분, 사용자 이름 묻기, 도움말에서 설정 찾기 (시험 서버는 스스로 띄움)
+npx electron test/gui-polish.js out # 주소를 따라가는 서버 이름, 틀린 사용자 이름 고치기, Ctrl+Z, 넘친 탭, 탭 번호, 미리보기에서 찾기, 그룹 옮기기, 일괄 명령 순서 (시험 서버는 스스로 띄움)
 node test/integration4.js         # 비밀번호 변경/로그 실시간 보기/서버 간 전송 (19개, 변경 시험 서버는 스스로 띄움)
 npx electron test/gui-main.js out # 화면 자동 점검 + 스크린샷
 npx electron test/gui-open.js out # 한 번에 열기·켜기/끄기 점검 (SSH 시험 서버는 스스로 띄움, gui-main 과 동시에 실행 가능)
