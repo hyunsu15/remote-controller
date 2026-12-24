@@ -25,9 +25,9 @@ const J = JSON.stringify;
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
 /** 디버깅 포트로 화면에 붙는다 */
-async function attach(port, ms = 60000) {
+async function attach(port, child, ms = 120000) {
   const t = Date.now();
-  while (Date.now() - t < ms) {
+  while (Date.now() - t < ms && !child.exitCode && !child.signalCode) { // 윈도우 실행기는 앱을 띄우고 0 으로 먼저 끝난다
     try {
       const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page' && /index\.html/.test(x.url));
       if (page) {
@@ -41,12 +41,13 @@ async function attach(port, ms = 60000) {
           if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text);
           return r.result.value;
         };
+        console.log(`화면이 뜨기까지 ${((Date.now() - t) / 1000).toFixed(1)}초`);
         return { js, cdp };
       }
     } catch (_) { /* 아직 안 떴음 */ }
     await sleep(200);
   }
-  throw new Error('앱 화면이 뜨지 않음');
+  throw new Error(`앱 화면이 뜨지 않음 (${Math.round((Date.now() - t) / 1000)}초, ${child.exitCode === null && !child.signalCode ? '프로그램은 떠 있음' : '프로그램이 끝남: ' + (child.signalCode || child.exitCode)})`);
 }
 
 (async () => {
@@ -58,7 +59,7 @@ async function attach(port, ms = 60000) {
   child.on('error', (e) => { err += e.message; });
   let page;
   try {
-    page = await attach(port);
+    page = await attach(port, child);
     const { js } = page;
     const until = async (c, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await js(`!!(${c})`)) return true; await sleep(80); } return false; };
     await until(`typeof State !== 'undefined' && State.info && document.querySelector('#btnLocalFiles')`);

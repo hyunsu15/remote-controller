@@ -22,7 +22,8 @@ jobs:
       matrix:
         include:
           - { name: windows, os: windows-latest }
-          - { name: mac, os: macos-latest }
+          - { name: mac-arm64, os: macos-latest, arch: arm64, dir: mac-arm64 }
+          - { name: mac-x64, os: macos-15-intel, arch: x64, dir: mac } # 인텔용은 인텔 맥에서 켜 봐야 확인이 된다
           - { name: linux, os: ubuntu-22.04 } # 오래된 배포판에서도 켜지도록 낮은 버전에서 빌드
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -55,17 +56,14 @@ jobs:
           node test/smoke.js "$(ls "$PWD"/dist/*-portable.exe)"
 
       - name: 맥 빌드와 실행 확인
-        if: matrix.name == 'mac'
+        if: startsWith(matrix.name, 'mac')
         run: |
-          npx electron-builder --mac --publish never
-          for app in dist/mac*/RemoteManager.app; do codesign --verify --deep --strict "$app"; done
-          node test/smoke.js "$PWD/dist/mac-arm64/RemoteManager.app/Contents/MacOS/RemoteManager" --use-mock-keychain
-          # 인텔용은 이 컴퓨터에서 인텔 프로그램을 돌릴 수 있을 때만 켜 본다
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            node test/smoke.js "$PWD/dist/mac/RemoteManager.app/Contents/MacOS/RemoteManager" --use-mock-keychain
-          else
-            echo "::warning::인텔 맥용 파일은 켜 보지 못했습니다."
-          fi
+          uname -m
+          npx electron-builder --mac dmg --${{ matrix.arch }} --publish never
+          APP="$PWD/dist/${{ matrix.dir }}/RemoteManager.app"
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$APP/Contents/MacOS/RemoteManager"
+          node test/smoke.js "$APP/Contents/MacOS/RemoteManager" --use-mock-keychain
 
       - name: 리눅스 빌드와 실행 확인
         if: matrix.name == 'linux'
