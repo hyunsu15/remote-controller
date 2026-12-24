@@ -501,7 +501,10 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pw-row .pw-ok { color: var(--ok); font-size: .85rem; width: 3.4rem; flex: none; text-align: center; white-space: nowrap; }
 .vault-row .vpw { font-family: var(--mono); color: var(--fg2); min-width: 120px; user-select: text; }
 .settings-grid .form-label { width: 150px; }
-.settings-grid { min-height: min(34rem, 62vh); } /* 탭을 바꿔도 창 크기가 덜 흔들리게 */
+.settings-grid { height: min(36rem, 62vh); display: flex; flex-direction: column; } /* 탭을 바꿔도 창 크기가 그대로: 넘치면 안에서 스크롤 */
+.set-page { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.set-tabs { flex: none; align-self: flex-start; }
+.form-row.found { outline: 2px solid var(--accent); outline-offset: -2px; padding: 4px 6px; border-radius: 4px; }
 .set-tabs { margin-bottom: 14px; }
 .set-page > .form-sep:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 .font-preview { margin-top: 6px; padding: 5px 10px; background: var(--term-bg); border: 1px solid var(--line); border-radius: 4px; font-size: 14px; white-space: pre; overflow: hidden; }
@@ -608,6 +611,9 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .pv-enc { width: auto; padding: 2px 4px; }
 .pv-content { flex: 1; min-height: 0; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 .pv-textbox { display: flex; position: relative; min-width: max-content; }
+.pv-content:focus { outline: none; }
+.help-set { border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; margin-bottom: 10px; background: var(--bg3); }
+.help-set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
 .pv-content.wrap .pv-textbox { min-width: 0; }
 .pv-gutter, .pv-text { margin: 0; padding: 6px 8px; font-family: var(--mono, Consolas, monospace); font-size: .88rem; line-height: 1.45; }
 .pv-gutter { color: var(--fg2); text-align: right; user-select: none; border-right: 1px solid var(--line); background: var(--bg2); position: sticky; left: 0; z-index: 2; }

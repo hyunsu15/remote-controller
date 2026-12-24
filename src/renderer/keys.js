@@ -193,9 +193,20 @@ const Help = {
     const NAME = { guide: '사용법', keys: '단축키' };
     const pages = { guide: this.guide(), keys: this.keysPage(() => find()) };
     const content = el('div.help-body');
-    const q = el('input.input.help-find', { type: 'search', spellcheck: false, placeholder: '도움말에서 찾기 — 예) 업로드, 인코딩, 붙여넣기', oninput: () => find() });
+    const q = el('input.input.help-find', { type: 'search', spellcheck: false, placeholder: '도움말·설정에서 찾기 — 예) 업로드, 글자 크게, 다크 모드', oninput: () => find() });
     const none = el('div.empty.hidden');
-    /** 친 말이 모두 들어 있는 줄만 남긴다. 반환: 남은 줄 수 */
+    const inSettings = el('div.help-set.hidden');
+    let closeHelp = null, setPages = null;
+    /** 친 말이 설정 항목에 있으면 맨 위에 [설정 열기] 와 함께 보인다 */
+    const findSettings = () => {
+      const hits = q.value.trim() ? Settings.search(q.value, setPages = setPages || Settings.form().pages) : [];
+      inSettings.classList.toggle('hidden', !hits.length);
+      inSettings.replaceChildren(el('b', '⚙ 환경 설정에 있는 항목'), ...hits.slice(0, 4).map((h) => el('div.help-set-row', el('span', `${h.tabLabel} › ${h.label}`),
+        el('button.btn.small', { type: 'button', onclick: () => { closeHelp(null); Settings.open(h); } }, '설정 열기'))),
+      hits.length > 4 ? el('div.muted.small', `그 밖에 ${hits.length - 4}개`) : '');
+      return hits.length;
+    };
+    /** 친 말(비슷한 말도)이 모두 들어 있는 줄만 남긴다. 반환: 남은 줄 수 */
     const filter = (page) => {
       const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
       let n = 0;
@@ -205,7 +216,7 @@ const Help = {
         for (const x of box.querySelectorAll('h3, li, .keys-group, .keys-row')) {
           if (x.matches('h3, .keys-group')) { close(); title = x; continue; }
           const text = ((title ? title.textContent : '') + ' ' + x.textContent).toLowerCase();
-          const hit = words.every((w) => text.includes(w));
+          const hit = words.every((w) => hasWord(text, w));
           x.classList.toggle('hidden', !hit);
           if (hit) { shown++; n++; }
         }
@@ -215,6 +226,7 @@ const Help = {
       return n;
     };
     const find = () => {
+      findSettings();
       const n = filter(pages[tab]);
       none.classList.toggle('hidden', n > 0);
       if (n) return;
@@ -225,13 +237,13 @@ const Help = {
       tab = k;
       [...tabs.children].forEach((b) => b.classList.toggle('on', b.dataset.k === k));
       content.innerHTML = '';
-      content.append(none, pages[k]);
+      content.append(inSettings, none, pages[k]);
       find();
     };
     for (const [k, label] of [['guide', '사용법'], ['keys', '단축키 (변경 가능)']]) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
     show(tab);
     if (at) setTimeout(() => pages.guide.children[at - 1].scrollIntoView({ block: 'start' }), 0);
-    return modal({ title: '도움말', width: 760, body: el('div', el('div.help-top', tabs, q), content), buttons: [{ label: '닫기', primary: true, value: true }] });
+    return modal({ title: '도움말', width: 760, body: el('div', el('div.help-top', tabs, q), content), buttons: [{ label: '닫기', primary: true, value: true }], onOpen: (_b, close) => { closeHelp = close; } });
   },
 
   guide() {
