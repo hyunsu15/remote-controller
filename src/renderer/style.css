@@ -927,3 +927,23 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .sync-row.del .sync-name { color: var(--danger-fg); text-decoration: line-through; }
 .sync-new { color: var(--ok); font-weight: 600; }
 .modal .btn:disabled { opacity: .5; cursor: default; }
+
+/* ===== 비교 창 · CodeMirror 공통 ===== */
+.CodeMirror { font-family: var(--mono); font-size: var(--fs); }
+.cm-s-rm-dark.CodeMirror { background: var(--term-bg); color: var(--fg); }
+.cm-s-rm-dark .CodeMirror-gutters { background: var(--bg2); border-right: 1px solid var(--line2); }
+.cm-s-rm-dark .CodeMirror-linenumber { color: var(--fg2); }
+.cm-s-rm-dark .CodeMirror-cursor { border-left-color: var(--fg); }
+.cm-s-rm-dark .CodeMirror-selected { background: var(--sel); }
+.cm-s-rm-dark .cm-keyword { color: #c678dd; } .cm-s-rm-dark .cm-string, .cm-s-rm-dark .cm-string-2 { color: #98c379; }
+.cm-s-rm-dark .cm-comment { color: #7f8794; } .cm-s-rm-dark .cm-number, .cm-s-rm-dark .cm-atom { color: #d19a66; }
+.cm-s-rm-dark .cm-def, .cm-s-rm-dark .cm-property, .cm-s-rm-dark .cm-attribute { color: #61afef; }
+.cm-s-rm-dark .cm-tag, .cm-s-rm-dark .cm-variable-2 { color: #e06c75; } .cm-s-rm-dark .cm-variable-3, .cm-s-rm-dark .cm-builtin, .cm-s-rm-dark .cm-type { color: #e5c07b; }
+.cm-s-rm-dark .cm-meta, .cm-s-rm-dark .cm-qualifier { color: #56b6c2; }
+.diff-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.diff-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-head .diff-label:last-child { text-align: right; }
+.diff-nav { display: flex; gap: 4px; flex: none; }
+.diff-host .CodeMirror-merge, .diff-host .CodeMirror-merge .CodeMirror { height: 60vh; }
+.diff-host .CodeMirror-merge { border-color: var(--line); }
+.diff-host .CodeMirror-merge-gap { background: var(--bg2); border-color: var(--line); }

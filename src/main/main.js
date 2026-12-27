@@ -21,9 +21,10 @@ const { Scheduler } = require('./scheduler');
 const opener = require('./opener');
 const { withHint } = require('./errors');
 const { RemoteEdits } = require('./editor');
+const { BackupStore } = require('./backups');
 
 let win = null;
-let store, knownHosts, transfers, scriptStore, scheduler;
+let store, knownHosts, transfers, scriptStore, scheduler, backups;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
@@ -639,6 +640,10 @@ if (!gotLock) {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     transfers = new TransferManager(send);
+    backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
+    const prune = () => { try { backups.prune(); } catch (_) {} };
+    prune();
+    setInterval(prune, 6 * 60 * 60 * 1000).unref();
     scriptStore = new ScriptStore(path.join(app.getPath('userData'), 'scripts.json'));
     scheduler = new Scheduler({
       scriptStore, store, send, sshCtx,
