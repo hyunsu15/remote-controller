@@ -7,6 +7,7 @@
  *  3) 앱 폴더를 압축해 실행기 뒤에 붙인다
  */
 const { spawnSync } = require('child_process');
+const { createHash } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { version } = require('../package.json');
@@ -37,7 +38,10 @@ run(path.join(tmp, 'icon.exe'), [path.join(app, 'RemoteManager.exe'), ico]);
 compile('pack.exe', ['Pack.cs', 'Payload.cs']);
 compile('launcher.exe', ['Launcher.cs', 'Payload.cs', 'Remover.cs', info],
   ['/target:winexe', '/win32icon:' + ico, '/win32manifest:' + path.join(src, 'app.manifest'), '/r:Microsoft.VisualBasic.dll']);
-console.log('압축하는 중… (1~3분)');
-run(path.join(tmp, 'pack.exe'), [path.join(tmp, 'launcher.exe'), app, version, out]);
+// 압축 방법이 바뀌면 모아 둔 것을 쓰지 않도록 폴더 이름에 압축 코드의 해시를 넣는다. GitHub 에서는 늘 처음부터
+const keep = path.join(dist, 'pack-cache'), code = createHash('sha256').update(fs.readFileSync(path.join(src, 'Payload.cs'))).digest('hex').slice(0, 12);
+if (fs.existsSync(keep)) for (const n of fs.readdirSync(keep)) if (n !== code) fs.rmSync(path.join(keep, n), { recursive: true, force: true });
+console.log('압축하는 중… (처음에는 1~3분, 다음부터는 바뀐 것만)');
+run(path.join(tmp, 'pack.exe'), [path.join(tmp, 'launcher.exe'), app, version, out, path.join(keep, code)]);
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('만들었습니다: ' + path.relative(root, out));
