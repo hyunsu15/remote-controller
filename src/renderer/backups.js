@@ -95,7 +95,7 @@ const Backups = {
     const filter = el('input.filter-input', { placeholder: '이름으로 거르기', oninput: () => draw() });
     const all = el('button.btn.small', { type: 'button', onclick: () => (busy ? (stop = true) : restoreAll()) });
     const sum = el('div.sync-sum'), list = el('div.bak-list.bak-files', { tabIndex: 0 });
-    const rel = (p) => (scope.value === '/' ? p : p.slice(scope.value.length + 1));
+    const rel = (p) => (scope.value !== '/' ? p.slice(scope.value.length + 1) : dir === '/' ? p.slice(1) : p);
     const visible = () => { const q = filter.value.trim().toLowerCase(); return rows.filter((g) => (!only.checked || g.there !== true) && (!q || rel(g.path).toLowerCase().includes(q))); };
     const goneOf = (v) => v.filter((g) => g.there === false);
     const one = async (g) => { if (await this.restore(tab, g.last)) load(); };

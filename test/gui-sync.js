@@ -120,8 +120,8 @@ app.on('browser-window-created', (_e, win) => {
 
       // 우클릭 메뉴
       await ctx('remote', '서버만.log'); m = await items();
-      const want = ['미리보기', '열기 / 편집', '실시간 보기', '다운로드', '이름 바꾸기', '삭제', '경로 복사', '터미널에서 이 폴더로', '더보기'];
-      check('서버 파일 우클릭 9개', m.length === 9 && want.every((w, i) => m[i].includes(w)), m);
+      const want = ['미리보기', '열기 / 편집', '실시간 보기', '다운로드', '이름 바꾸기', '삭제', '이전 버전', '경로 복사', '터미널에서 이 폴더로', '더보기'];
+      check('서버 파일 우클릭 10개', m.length === 10 && want.every((w, i) => m[i].includes(w)), m);
       const pos = await js(`(() => { const r = document.querySelector('#ctxMenu .has-sub').getBoundingClientRect(); return [r.left + 20, r.top + 8]; })()`);
       win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(pos[0]), y: Math.round(pos[1]) }); await until(`document.querySelector('.ctx-sub')`, 2000);
       m = await items(true);
@@ -155,7 +155,7 @@ app.on('browser-window-created', (_e, win) => {
       await sync(); await js(`document.querySelector('.sync .seg [data-v=up]').click(); document.querySelector('.sync label.check input').click(); true`); r = await rows();
       check('삭제를 켜면 서버에만 있는 것이 삭제로', r['서버만.log'] === 'del' && Object.keys(r).length === 1, r);
       await btn('동기화 시작'); await until(`document.querySelectorAll('.modal-back').length === 2`, 3000); await shot('08-sync-confirm');
-      check('지우기 전에 다시 물음', await js(`/서버에만 있는 1개를 영구 삭제/.test(document.querySelector('.modal-back:last-child').textContent)`));
+      check('지우기 전에 다시 물음', await js(`/서버에만 있는 1개를 영구 삭제.*30일 동안 보관/s.test(document.querySelector('.modal-back:last-child').textContent)`));
       await btn('취소'); await sleep(200); check('취소하면 지우지 않고 창은 그대로', read(root, '서버만.log') === 'server' && await js(`!!document.querySelector('.sync')`));
       await btn('동기화 시작'); await until(`document.querySelectorAll('.modal-back').length === 2`, 3000); await btn('삭제하고'); await jobsDone(3);
       check('확인하면 지움', read(root, '서버만.log') === null && read(root, '같음.txt') === 'same', await js(`[...Transfers.jobs.values()].map(j => j.name + j.status + j.error)`));
