@@ -360,6 +360,7 @@ class TerminalSession {
 
   close() {
     this.closed = true;
+    if (this.automation) this.automation.stop(); // 탭을 닫았는데 배포가 혼자 이어지지 않게
     try { this.stream && this.stream.close(); } catch (_) {}
     try { this.conn && this.conn.end(); } catch (_) {}
   }

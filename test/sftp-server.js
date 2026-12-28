@@ -40,6 +40,7 @@ const hostKey = utils.generateKeyPairSync('ed25519').private;
  *              'kbd'   = keyboard-interactive 인증 중에 새 비밀번호를 물음
  * opts.warn: 만료 예고 일수 (로그인 배너에 "will expire in N days")
  * opts.noShell: 'reject' = 셸 요청 거부, 'exit' = 안내만 찍고 바로 종료 (SFTP 전용 계정)
+ * opts.onCmd(cmd): 셸에 친 명령을 시험 쪽에 알려 준다
  * opts.watch: { ok, bad, clients:Set, size } 를 주면 로그인 성공/실패 횟수, 접속 목록, 터미널 크기를 기록
  * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
  */
@@ -268,6 +269,7 @@ function startServer(port, enc, root, opts = {}) {
                 if (cmd === 'drop') { client.end(); return; }
                 const cd = /^\s*cd\s+(?:--\s+)?(.+)$/.exec(cmd);
                 if (cd) { const d = cd[1].replace(/^'(.*)'$/, '$1').replace(/^~\/'(.*)'$/, '~/$1'); prompt = `test@srv:${d}$ `; w(prompt); continue; }
+                if (opts.onCmd) opts.onCmd(cmd); // 시험이 명령의 효과(로그 쓰기 등)를 흉내 낼 때
                 if (cmd) w(`입력한 명령: ${cmd}\r\n한글 출력 테스트: 가나다라마바사 ㄱㄴㄷ 뷁\r\n`);
                 w(prompt);
               } else if (b === 127) {

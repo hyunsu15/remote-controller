@@ -9,6 +9,7 @@
 const fs = require('fs');
 const { TerminalSession } = require('./ssh');
 const { Automation, LocalRun, makeResolver, stripAnsi } = require('./scripts');
+const { redactor } = require('./deploy');
 
 const LATE_MS = 60 * 60 * 1000;
 const OUT_MAX = 20000;
@@ -52,7 +53,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Scheduler {
   /**
-   * opts: { scriptStore, store, logFile, send(channel, ...), notify(title, body), sshCtx() }
+   * opts: { scriptStore, store, logFile, send(channel, ...), notify(title, body), sshCtx(), deploys?: DeployRuns }
    */
   constructor(opts) {
     Object.assign(this, opts);
@@ -125,7 +126,7 @@ class Scheduler {
       else {
         const targets = sc.targets || [];
         if (!targets.length) entry.runs.push({ target: '-', status: 'error', message: '대상 서버가 없습니다.', output: '' });
-        entry.runs.push(...(await Promise.all(targets.map((pid) => this.runRemote(sc, pid, timeoutMs, trigger)))));
+        else entry.runs.push(...(await this.runTargets(sc, targets, timeoutMs, trigger, entry)));
       }
     } finally {
       this.running.delete(sc.id);
@@ -150,7 +151,32 @@ class Scheduler {
     return { ...e, runs: e.runs.map((r) => ({ target: r.target, status: r.status, message: r.message, code: r.code })) };
   }
 
-  async runRemote(sc, pid, timeoutMs, trigger) {
+  /** 대상 서버 모두. 배포 단계가 있거나 "한 서버씩" 이면 차례로 실행하고, 실패하면 남은 서버는 시작하지 않는다 */
+  async runTargets(sc, targets, timeoutMs, trigger, entry) {
+    if (!this.deploys) return Promise.all(targets.map((pid) => this.runRemote(sc, pid, timeoutMs, trigger)));
+    const profiles = targets.map((id) => { try { return this.store.getFull(id); } catch (_) { return { id, name: id }; } });
+    let chk, run = null;
+    try {
+      chk = await this.deploys.check(sc, profiles.filter((p) => p.host));
+      if (chk.deploy || (chk.oneByOne && targets.length > 1)) run = this.deploys.begin({ script: sc, profiles, trigger });
+    } catch (e) { return [{ target: '-', status: 'error', message: e.message + '\n(서버에는 접속하지 않았습니다)', output: '' }]; }
+    if (run) entry.deployId = run.id;
+    const one = async (pid) => {
+      const r = await this.runRemote(sc, pid, timeoutMs, trigger, run);
+      if (run && r.status !== 'ok') this.deploys.fail(run.id, pid, r.message);
+      return r;
+    };
+    try {
+      if (!chk.oneByOne) return await Promise.all(targets.map(one));
+      const out = [];
+      for (const [i, pid] of targets.entries()) {
+        out.push(out.some((r) => r.status !== 'ok') ? { target: profiles[i].name || profiles[i].host, status: 'skipped', message: '앞 서버가 실패해 시작하지 않음', output: '' } : await one(pid));
+      }
+      return out;
+    } finally { if (run) this.deploys.finish(run.id); }
+  }
+
+  async runRemote(sc, pid, timeoutMs, trigger, run) {
     let prof;
     try { prof = this.store.getFull(pid); } catch (_) { return { target: pid, status: 'error', message: '서버가 목록에서 삭제되었습니다.', output: '' }; }
     const target = `${prof.name || prof.host} (${prof.username ? prof.username + '@' : ''}${prof.host})`;
@@ -170,7 +196,12 @@ class Scheduler {
     let final = null;
     let timedOut = false;
     const resolve = makeResolver({ profile: prof, password: session.password, store: this.store });
-    const auto = new Automation(session, sc, resolve, (state, info) => { if (['done', 'error', 'stopped'].includes(state)) final = { state, ...info }; });
+    const onState = (state, info) => { if (['done', 'error', 'stopped'].includes(state)) final = { state, ...info }; };
+    let auto;
+    try {
+      const dep = run ? this.deploys.target({ script: sc, runId: run.id, profile: prof, session, resolve, ctx }) : null;
+      auto = new Automation(session, sc, resolve, dep ? dep.report(onState) : onState, dep);
+    } catch (e) { session.close(); return { target, status: 'error', message: e.message, output: '' }; }
     const timer = setTimeout(() => { timedOut = true; auto.stop(); }, timeoutMs);
     try { await session.runAutomation(auto); } catch (e) { final = { state: 'error', message: e.message }; }
     clearTimeout(timer);
@@ -180,7 +211,7 @@ class Scheduler {
     return {
       target, status: ok ? 'ok' : 'error',
       message: timedOut ? `시간 초과 (${Math.round(timeoutMs / 60000)}분)` : ok ? '완료' : (final ? final.message : '알 수 없는 오류'),
-      output: tail(stripAnsi(out).replace(/\r\n/g, '\n').replace(/\r/g, '')),
+      output: tail(redactor(prof, session.password)(stripAnsi(out).replace(/\r\n/g, '\n').replace(/\r/g, ''))),
     };
   }
 
