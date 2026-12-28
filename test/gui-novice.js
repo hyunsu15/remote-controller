@@ -14,7 +14,7 @@ require('./sftp-server').startServer(2530, 'utf8', root);
 const P = (id, name, group, color) => ({ id, name, group, color, protocol: 'ssh', host: '127.0.0.1', port: 2530, username: 'test', encoding: 'utf8', passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') });
 const file = path.join(T.ud, 'profiles.json');
 
-T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, menu, click, press, type, check, shot }) => {
+T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, menu, click, clickXY, press, type, check, shot }) => {
   win.setSize(1296, 839); await quiet();
 
   /* ---------- 서버가 하나도 없을 때 ---------- */
@@ -45,6 +45,43 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, men
   // 폴더가 안 나오는 프롬프트("$ ")도 바로 알아보고 파일 창을 연결한다. 비밀번호를 묻는 줄은 프롬프트가 아니다
   const seen = await js(`(async () => { const see = App.active.dock.term.constructor.prototype.seePrompt, out = []; for (const s of ['$ ', '\\x1b[32mroot#\\x1b[0m ', 'New password: ', 'Last login: Mon']) { const o = { markReady() { this.hit = true; } }; see.call(o, s); await new Promise((r) => setTimeout(r, 300)); out.push(!!o.hit); } return out; })()`);
   check('프롬프트가 뜨면 더 기다리지 않고 파일 창을 연결', seen.join() === 'true,true,false,false', seen);
+
+  /* ---------- 터미널의 흐린 글씨: 어떤 키로 채우는지 ---------- */
+  const TT = `App.active.dock.term`, tip = () => js(`${TT}.el.querySelector('.ts-tip')?.textContent || ''`), ghost = (t = '') => until(`${TT}.suggest.ghost === ${JSON.stringify(t)}`);
+  const line = () => js(`${TT}.suggest.read(true)`), endLine = async () => { await press('C', ['control'], false); await until(`!${TT}.suggest.anchor`); await quiet(); };
+  const long = 'echo ' + '아주긴명령/'.repeat(30);
+  await js(`TermHistory.add(${TT}.profile, 'echo 한글 로그 보기'); TermHistory.add(${TT}.profile, 'zz ' + ${JSON.stringify(long)}); ${TT}.term.focus(); true`);
+  await type('echo'); await ghost(' 한글 로그 보기'); await quiet();
+  check('흐린 글씨 끝에 → 채우기', await tip() === '→ 채우기', await tip()); await shot('02a-suggest');
+  await press('Tab', [], false); await ghost(' 한글 로그 보기'); await until(async () => /Tab 말고/.test(await tip()));
+  check('Tab 을 누르면 → 로 채운다고 알려 줌', /Tab 말고 → /.test(await tip()), await tip()); await shot('02b-suggest-tab');
+  await press('Right', [], false); await until(async () => /한글 로그 보기$/.test((await line()) || ''));
+  check('→ 로 채워지고 안내는 사라짐', /echo\s*한글 로그 보기$/.test(await line()) && await tip() === '', await line()); await endLine();
+  await type('zz'); await until(`${TT}.suggest.ghost.length > 50`); await quiet();
+  const over = await js(`(() => { const t = ${TT}.el.querySelector('.ts-tip').getBoundingClientRect(), s = ${TT}.el.querySelector('.xterm-screen').getBoundingClientRect(), g = ${TT}.el.querySelector('.term-suggest').getBoundingClientRect(); return { inside: t.right <= s.right + 1 && t.top >= s.top - 1 && t.bottom <= s.bottom + 1, off: t.bottom <= g.top + 1 || t.top >= g.bottom - 1 }; })()`);
+  check('명령이 길면 안내가 명령을 가리지 않고 화면 안에', over.inside && over.off, over); await shot('02c-suggest-long'); await endLine();
+  // 후보 목록
+  await js(`for (const c of ['git pull', 'git push origin main', 'git log --oneline', 'git status']) TermHistory.add(${TT}.profile, c); true`);
+  const rows = () => js(`[...document.querySelectorAll('.ts-row')].map((r) => (r.classList.contains('on') ? '>' : '') + r.textContent)`), sent = () => js(`(() => { const b = ${TT}.term.buffer.active; let s = ''; for (let y = 0; y < b.length; y++) s += b.getLine(y).translateToString(true) + '\\n'; return s; })()`);
+  await type('git'); await ghost(' status'); await quiet();
+  check('후보가 더 있으면 여는 키와 개수를 안내', await tip() === '→ 채우기 · Ctrl+↓ 3개 더', await tip()); await shot('02d-suggest-more');
+  await press('Down', ['control'], false); await until(`document.querySelector('.ts-list')`); await quiet();
+  check('Ctrl+↓ 로 최근 것부터 목록', (await rows()).join() === '>git status,git log --oneline,git push origin main,git pull', await rows());
+  const at = await js(`(() => { const l = document.querySelector('.ts-list').getBoundingClientRect(), g = ${TT}.el.querySelector('.term-suggest').getBoundingClientRect(); return { inside: l.top >= 0 && l.bottom <= innerHeight && l.right <= innerWidth, off: l.top >= g.bottom - 1 || l.bottom <= g.top + 1 }; })()`);
+  check('목록이 화면 안에 있고 치는 줄을 가리지 않음', at.inside && at.off, at); check('목록에 쓰는 키를 안내', /고르기.*Enter.*채우기.*Esc.*닫기/.test(await js(`document.querySelector('.ts-foot').textContent`)));
+  await press('Down', [], false); await press('Down', [], false); await ghost(' push origin main'); await quiet(); check('↑↓ 로 고르면 흐린 글씨도 바뀜', (await rows())[2] === '>git push origin main', await rows()); await shot('02e-suggest-list');
+  await press('Escape', [], false); await ghost(' status'); check('Esc 는 닫기만', !(await rows()).length && await line() === 'git', await line());
+  await press('Down', ['control'], false); await type(' p'); await until(async () => (await rows()).length === 2); check('더 치면 목록이 좁혀짐', (await rows()).join() === '>git push origin main,git pull', await rows());
+  await press('Up', [], false); await press('Return'); await until(async () => /pull$/.test((await line()) || '')); await quiet();
+  check('Enter 는 채우기만 하고 실행하지 않음', await line() === 'git pull' && !(await rows()).length && !/입력한 명령: git/.test(await sent()), await line());
+  await press('Return'); check('한 번 더 누르면 실행', await until(async () => /입력한 명령: git pull/.test(await sent())));
+  await type('git'); await ghost(' pull'); await press('Down', ['control'], false); await until(`document.querySelector('.ts-row')`); await click('.ts-row:nth-child(3)'); await until(async () => /oneline$/.test((await line()) || ''));
+  check('마우스로 눌러도 채워지고 바로 이어서 칠 수 있음', await line() === 'git log --oneline' && await js(`document.activeElement === ${TT}.term.textarea`), await line()); await endLine();
+  await type('git'); await ghost(' pull'); await press('Down', ['control'], false); await until(`document.querySelector('.ts-list')`); const [ex, ey] = await js(`(() => { const r = ${TT}.el.querySelector('.xterm-screen').getBoundingClientRect(); return [r.right - 60, r.bottom - 20]; })()`); await clickXY(ex, ey);
+  check('목록 바깥(터미널 안쪽이라도)을 누르면 닫힘', await until(`!document.querySelector('.ts-list')`)); await js(`${TT}.term.focus(); true`); await endLine();
+  await js(`localStorage.setItem('termSugUsed', '4'); true`); await type('echo'); await ghost(' 한글 로그 보기'); await press('Right', [], false); await endLine();
+  await type('echo'); await ghost(' 한글 로그 보기'); await quiet(); const known = await tip(); await press('Tab', [], false); await quiet();
+  check('다섯 번 채워 보면 안내를 그만둠', known === '' && await tip() === '', known); await endLine();
 
   /* ---------- 삭제와 되돌리기 ---------- */
   const del = async (...names) => { await clear(); await js(`(() => { const p = ${F}.remote; p.sel.clear(); for (const n of ${JSON.stringify(names)}) p.sel.add(p.view.find((x) => x.name === n).path); p.paintSel(); p.remove(); return true; })()`); await until(`document.querySelector('.modal-back')`); };

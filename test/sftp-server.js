@@ -254,6 +254,8 @@ function startServer(port, enc, root, opts = {}) {
           s.on('data', (d) => {
             for (const b of d) {
               if (b === 3 && mode === 'pw') { w('^C\r\n'); line = Buffer.alloc(0); endPw(false); continue; }
+              if (b === 3 && mode === 'sh') { w('^C\r\n' + prompt); line = Buffer.alloc(0); continue; }
+              if (b === 9 && mode === 'sh') { s.write('\x07'); continue; } // Tab: 완성할 것이 없을 때의 셸처럼 소리만
               if (b === 13) {
                 const cmd = iconv.decode(line, cenc);
                 line = Buffer.alloc(0);
