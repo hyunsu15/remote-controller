@@ -156,7 +156,7 @@ T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, ch
     for (const n of ODD) {
       const d = path.join(left, n);
       await js(`T.dock.termCd(${J(d)})`);
-      check(`${name}: "${n}" 폴더로 이동`, await cwdIs(d), await js(`T.dock.panel.cwd`));
+      check(`${name}: "${n}" 폴더로 이동`, await cwdIs(d), await js(`[T.dock.panel.cwd, ${text}.trim().split('\\n').slice(-6)]`));
     }
     check(`${name}: 폴더 이름이 명령으로 실행되지 않음`, !(await js(`${text}.split('\\n').some(l => l.trim() === '뚫림')`)));
   };

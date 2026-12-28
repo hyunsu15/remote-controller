@@ -13,10 +13,20 @@ const port = (n) => n + SHIFT;
 /** 서버 폴더. 예: dir('root-utf8', 'a.log') */
 const dir = (...names) => path.join(BASE, ...names);
 
+/** fs.cpSync 는 쓰지 않는다: 영문 윈도우의 Node 22 에서 한글 이름을 만나면 아무 말 없이 꺼지는 것으로 보인다 (GitHub 자동 테스트) */
+function copy(from, to) {
+  if (!fs.statSync(from).isDirectory()) return fs.copyFileSync(from, to);
+  fs.mkdirSync(to, { recursive: true });
+  for (const n of fs.readdirSync(from)) copy(path.join(from, n), path.join(to, n));
+}
+
 /** 저장소에 있는 처음 파일들(보고서, 한글폴더)로 새 서버 폴더를 만든다 */
 function fresh(to) {
   fs.rmSync(to, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  for (const d of DIRS) for (const n of ['보고서_2026.txt', '한글폴더']) fs.cpSync(path.join(__dirname, '..', d, n), path.join(to, d, n), { recursive: true });
+  for (const d of DIRS) {
+    fs.mkdirSync(path.join(to, d), { recursive: true });
+    for (const n of ['보고서_2026.txt', '한글폴더']) copy(path.join(__dirname, '..', d, n), path.join(to, d, n));
+  }
 }
 
 module.exports = { port, dir, fresh };
