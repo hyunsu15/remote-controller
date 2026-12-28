@@ -6,8 +6,9 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/integration.js",
-    "test:gui": "electron test/gui-main.js",
+    "test": "node test/run.js",
+    "test:changed": "node test/run.js --changed",
+    "test:gui": "node test/run.js --gui",
     "predist": "node scripts/clean-dist.js",
     "dist": "node scripts/dist.js",
     "postinstall": "node scripts/postinstall.js"

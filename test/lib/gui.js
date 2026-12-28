@@ -1,0 +1,139 @@
+'use strict';
+/**
+ * 화면 테스트 공통 코드. 앱을 임시 폴더로 띄우고, 화면 조작·확인 도우미를 준다.
+ *
+ *   const T = require('./lib/gui')('edit');          // 이름은 파일 이름 gui-edit.js 의 뒷부분
+ *   fs.writeFileSync(path.join(T.ud, 'profiles.json'), …); startServer(…);
+ *   T.run(async ({ js, until, check, quiet, shot, key, btn }) => { … });
+ *
+ * 기다리기: 시간을 정해 기다리는 sleep 대신 until(조건) 이나 quiet() 를 쓴다.
+ *   quiet() 는 앱이 하던 일(화면 ↔ 메인 요청)이 끝나고 화면이 더 바뀌지 않을 때까지 기다린다.
+ *   "아무 일도 일어나지 않는다" 를 볼 때처럼 시간이 꼭 필요할 때만 sleep 을 쓴다.
+ */
+const { app, ipcMain, nativeImage } = require('electron');
+const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+const { compare, crop } = require('./shots');
+
+const REPO = path.join(__dirname, '..', '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 진행 중인 화면 → 메인 요청 수. main.js 를 읽기 전에 감싸 둔다 */
+let pending = 0;
+const handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (ch, fn) => handle(ch, async (...a) => { pending++; try { return await fn(...a); } finally { pending--; } });
+
+module.exports = function gui(name, { timeout = 150000 } = {}) {
+  const arg = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
+  const OUT = arg ? path.resolve(arg) : path.join(REPO, 'test', 'out', 'gui-' + name);
+  const BASE = path.join(REPO, 'test', 'out', 'shots', 'gui-' + name);
+  const accept = !!process.env.RM_ACCEPT_SHOTS;
+  fs.rmSync(OUT, { recursive: true, force: true });
+  fs.mkdirSync(OUT, { recursive: true });
+  // 폴더 이름이 늘 같아야 화면 비교에서 경로가 달라 보이지 않는다. 작업 폴더마다 따로 두어 동시에 돌려도 섞이지 않게
+  const tmp = path.join(fs.realpathSync.native(os.tmpdir()), 'rm-test-' + crypto.createHash('md5').update(REPO).digest('hex').slice(0, 6), name);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  const mk = (n) => { const d = path.join(tmp, n); fs.mkdirSync(d, { recursive: true }); return d; };
+  const ud = mk('userdata');
+  app.setPath('userData', ud);
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // 다른 창에 가려도 화면을 그리게
+
+  const log = []; let failed = 0, passed = 0, started = false, ended = false;
+  const check = (label, ok, info) => {
+    if (ok) passed++; else failed++;
+    log.push(`${ok ? 'PASS' : 'FAIL'} ${label}${ok || info === undefined ? '' : '  → ' + JSON.stringify(info)}`);
+    return !!ok;
+  };
+  const wait = async (fn, ms = 9000) => { const t = Date.now(); for (;;) { if (await fn()) return true; if (Date.now() - t > ms) return false; await sleep(40); } };
+
+  const finish = (win, code) => {
+    if (ended) return; ended = true;
+    log.push(failed ? `실패 ${failed}개, 통과 ${passed}개` : `모두 통과 (${passed}개)`);
+    fs.writeFileSync(path.join(OUT, 'result.txt'), log.join('\n') + '\n');
+    console.log(log.join('\n'));
+    if (win && !win.isDestroyed()) win.destroy();
+    process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} });
+    app.exit(code ?? (failed ? 1 : 0));
+  };
+
+  function helpers(win) {
+    const wc = win.webContents;
+    const js = (c) => wc.executeJavaScript(c);
+    const until = (c, ms) => wait(() => js(`!!(${c})`), ms);
+    /** 앱이 조용해질 때까지: 요청이 없고 화면이 calm ms 동안 그대로면 끝. 길어도 max 까지 */
+    const quiet = async (max = 3000, calm = 90) => {
+      const t = Date.now();
+      await wait(async () => pending === 0 && await js(`performance.now() - (window.__changed || 0) > ${calm}`), max);
+      return Date.now() - t;
+    };
+    const press = async (keyCode, modifiers = [], char = keyCode === 'Return') => {
+      wc.focus();
+      for (const type of ['rawKeyDown', ...(char ? ['char'] : []), 'keyUp']) wc.sendInputEvent({ type, keyCode, modifiers });
+      await quiet();
+    };
+    const type = async (s) => { wc.focus(); for (const ch of s) wc.sendInputEvent({ type: 'char', keyCode: ch }); await quiet(); };
+    const clickXY = async (x, y, { button = 'left', count = 1 } = {}) => {
+      for (let i = 1; i <= count; i++) for (const t of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type: t, x: Math.round(x), y: Math.round(y), button, clickCount: i });
+      await quiet();
+    };
+    const click = async (sel, opts) => {
+      const p = await js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + Math.min(50, r.width / 2), r.y + r.height / 2]; })()`);
+      if (!p) throw new Error('누를 것이 없음: ' + sel);
+      await clickXY(p[0], p[1], opts);
+    };
+    const TOP = `document.querySelector('.modal-back:last-child')`;
+    const btn = async (t) => { const ok = await js(`(() => { const b = [...(${TOP}?.querySelectorAll('.modal-btns button') || [])].find((b) => b.textContent === ${JSON.stringify(t)}); if (b) b.click(); return !!b; })()`); await quiet(); return ok; };
+    const title = () => js(`${TOP}?.querySelector('.modal-title')?.textContent || ''`);
+    const body = () => js(`${TOP}?.querySelector('.modal-body')?.textContent || ''`);
+    const toasts = () => js(`[...document.querySelectorAll('.toast')].map((x) => x.textContent).join('|')`);
+    const clear = () => js(`document.querySelector('#toasts').innerHTML = ''; true`);
+    const menu = () => js(`[...document.querySelectorAll('#ctxMenu > .ctx-item > span:first-child')].map((x) => x.textContent)`);
+
+    /** 화면을 찍고 지난번 기준과 비교한다. mask: 매번 달라지는 곳의 선택자 (가리고 찍음) */
+    const shot = async (n, { mask = [] } = {}) => {
+      await quiet(1500);
+      const hide = ['.c-date', '.c-mtime', '.xterm-cursor', ...mask].join(',');
+      const css = await wc.insertCSS(`${hide}{visibility:hidden!important} *{caret-color:transparent!important;animation:none!important;transition:none!important}`);
+      let img = null;
+      try { for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } } finally { await wc.removeInsertedCSS(css); }
+      if (!img) { log.push('(화면을 찍지 못함: ' + n + ')'); return; }
+      const file = path.join(OUT, n + '.png'), base = path.join(BASE, n + '.png');
+      fs.writeFileSync(file, img.toPNG());
+      if (accept || !fs.existsSync(base)) { fs.mkdirSync(BASE, { recursive: true }); fs.copyFileSync(file, base); return; }
+      const raw = (i) => ({ ...i.getSize(), data: i.toBitmap() });
+      const old = nativeImage.createFromPath(base), now = nativeImage.createFromPath(file);
+      const r = compare(raw(old), raw(now));
+      if (!r.changed) return;
+      if (r.box) {
+        const c = crop(r.box, now.getSize().width, now.getSize().height);
+        fs.writeFileSync(path.join(OUT, n + '.before.png'), old.crop(c).toPNG());
+        fs.writeFileSync(path.join(OUT, n + '.after.png'), now.crop(c).toPNG());
+      }
+      log.push(`SHOT ${n} ${r.size ? '크기가 다름' : (r.ratio * 100).toFixed(2) + '% 다름'}`);
+    };
+    return { win, js, until, wait, quiet, sleep, press, key: press, type, click, clickXY, btn, title, body, toasts, clear, menu, shot, check };
+  }
+
+  /** fn 을 실행하고 결과를 남긴 뒤 끝낸다. after: 정리할 것 */
+  function run(fn, { after, noErrors = true } = {}) {
+    app.on('browser-window-created', (_e, win) => {
+      if (started) return; started = true;
+      const h = helpers(win);
+      const timer = setTimeout(() => { failed++; log.push(`FAIL 시간 초과 (${timeout / 1000}초)`); finish(win, 2); }, timeout);
+      win.webContents.on('dom-ready', () => h.js(`window.__errors = []; window.__changed = performance.now();
+        addEventListener('error', (e) => __errors.push(e.message)); addEventListener('unhandledrejection', (e) => __errors.push('rejection: ' + (e.reason && e.reason.message || e.reason)));
+        new MutationObserver(() => { window.__changed = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); true`));
+      win.webContents.once('did-finish-load', async () => {
+        try {
+          await fn(h);
+          if (noErrors && !win.isDestroyed()) { const e = await h.js('window.__errors'); check('화면 오류 없음', !e.length, e); }
+        } catch (e) { failed++; log.push('ERROR ' + e.stack); try { await h.shot('99-error'); } catch (_) {} }
+        try { if (after) await after(h); } catch (e) { failed++; log.push('ERROR 정리: ' + e.stack); }
+        clearTimeout(timer);
+        finish(win);
+      });
+    });
+    require('../../src/main/main.js');
+  }
+
+  return { OUT, tmp, ud, mk, log, check, sleep, wait, run };
+};

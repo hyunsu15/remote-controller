@@ -1,0 +1,49 @@
+# 올릴 때마다 전체 테스트를 돌린다. 실패한 것과 요약만 로그에 나오고, 자세한 출력과 화면은 실행 화면 아래에서 받는다.
+name: Test
+
+on:
+  push:
+    branches: ['**', '!build-test/**']
+    paths-ignore: ['README.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: node, args: '--node --strict' }
+          # 화면 테스트는 초점을 다투므로 한 컴퓨터에서 하나씩만 돌린다. 컴퓨터를 나눠 시간을 줄인다
+          - { name: gui-1, args: '--gui --shard 1/3' }
+          - { name: gui-2, args: '--gui --shard 2/3' }
+          - { name: gui-3, args: '--gui --shard 3/3' }
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyftpdlib
+      - run: npm ci
+      - run: node test/run.js ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-${{ matrix.name }}
+          path: test/out
+          retention-days: 7

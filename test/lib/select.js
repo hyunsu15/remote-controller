@@ -1,0 +1,61 @@
+'use strict';
+/**
+ * 바뀐 파일과 관련된 테스트 고르기.
+ * - Node 테스트: 그 테스트가 (건너건너) require 하는 파일이 바뀌면 고른다.
+ * - 화면 테스트: 아래 표를 따른다. 표에 없는 파일이 바뀌면 화면 테스트를 모두 고른다 (빠뜨리는 것보다 낫다).
+ */
+const fs = require('fs'), path = require('path');
+
+const SRC = {
+  'renderer/address.js': ['edit', 'ux'], 'renderer/batch.js': ['polish'], 'renderer/bookmarks.js': ['main', 'local'],
+  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['edit', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
+  'renderer/keys.js': ['term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main'], 'renderer/localterm.js': ['local', 'localterms'],
+  'renderer/openwith.js': ['edit', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
+  'renderer/profiles.js': ['connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
+  'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['safe', 'connect', 'main'], 'renderer/search.js': ['main'],
+  'renderer/settings.js': ['dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync'], 'renderer/tail.js': ['main'],
+  'renderer/terminal.js': ['term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'],
+  'renderer/transfers.js': ['xfer', 'connect', 'first'],
+  'main/convert.js': ['main'], 'main/editor.js': ['edit'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
+  'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['connect', 'main', 'term'], 'main/scheduler.js': ['main'], 'main/scripts.js': ['safe', 'main'],
+  'main/search.js': ['main'], 'main/sync.js': ['sync'], 'main/tail.js': ['main'], 'main/transfer.js': ['xfer', 'sync', 'main', 'connect'],
+};
+
+/** 파일이 require 하는 프로젝트 안의 파일들 (건너건너) */
+function deps(file, seen = new Set()) {
+  file = path.resolve(file);
+  if (seen.has(file) || !fs.existsSync(file)) return seen;
+  seen.add(file);
+  if (!file.endsWith('.js')) return seen;
+  for (const m of fs.readFileSync(file, 'utf8').matchAll(/(?:require|fork)\(\s*(?:path\.join\(__dirname,\s*)?['"]([^'"]+)['"]/g)) {
+    if (!/^\.|\.js$/.test(m[1])) continue;
+    const p = path.resolve(path.dirname(file), m[1]);
+    deps(fs.existsSync(p + '.js') ? p + '.js' : p, seen);
+  }
+  return seen;
+}
+
+/** 실행 결과에 영향이 없는 파일 */
+const ignore = (f) => /\.(md|txt|pdf)$/i.test(f) && !f.startsWith('test/') || /^(scripts|\.github|\.claude)\//.test(f) || f === '.gitignore';
+
+/**
+ * tests: [{ name, file, gui }], changed: 저장소 기준 경로들. 반환: 고른 테스트 이름 Set
+ */
+function select(root, tests, changed) {
+  const out = new Set();
+  const list = changed.map((f) => f.replace(/\\/g, '/')).filter((f) => !ignore(f));
+  const all = (pred) => tests.filter(pred).forEach((t) => out.add(t.name));
+  for (const f of list) {
+    if (/^package(-lock)?\.json$/.test(f) || f === 'test/run.js') { all(() => true); break; }
+    const abs = path.join(root, f);
+    for (const t of tests) if (t.file === abs || (!t.gui || !f.startsWith('src/')) && t.deps.has(abs)) out.add(t.name);
+    if (!f.startsWith('src/')) continue;
+    const key = f.slice(4);
+    const same = 'gui-' + path.basename(f, '.js');
+    if (SRC[key]) { const want = new Set(SRC[key].map((n) => 'gui-' + n).concat(same)); all((t) => t.gui && want.has(t.name)); }
+    else all((t) => t.gui);
+  }
+  return out;
+}
+
+module.exports = { select, deps, SRC };

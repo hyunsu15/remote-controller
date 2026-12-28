@@ -21,6 +21,7 @@ desktop.ini
 *.swp
 
 # 테스트가 실행 중에 만드는 파일
+test/out/
 test/root-utf8/conv/
 test/root-euckr/conv/
 test/ftp-utf8/conv/
