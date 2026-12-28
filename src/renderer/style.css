@@ -947,3 +947,14 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .diff-host .CodeMirror-merge, .diff-host .CodeMirror-merge .CodeMirror { height: 60vh; }
 .diff-host .CodeMirror-merge { border-color: var(--line); }
 .diff-host .CodeMirror-merge-gap { background: var(--bg2); border-color: var(--line); }
+
+/* 서버 파일의 이전 버전 */
+.bak { display: flex; flex-direction: column; gap: 8px; }
+.bak-list { height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
+.bak-list > .hint { padding: 8px; }
+.bak-row { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) 5rem 7rem auto; gap: 10px; align-items: center; padding: 4px 8px; }
+.bak-files .bak-row { grid-template-columns: minmax(0, 1.6fr) 5.5rem minmax(0, 1.4fr) 5rem 6.5rem 11rem; }
+.bak-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bak-row:hover { background: var(--row-hover); }
+.bak-act { display: flex; gap: 4px; justify-content: flex-end; }
+.bak-gone { color: var(--danger-fg); }

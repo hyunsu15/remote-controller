@@ -809,7 +809,16 @@ class FtpFS extends BaseFS {
         return { size, mtime };
       } catch (_) {
         // SIZE 를 모르는 서버이거나 파일이 없음 → 목록에서 찾는다
-        const e = (await this._list(c, posix.dirname(normRemote(p)))).find((x) => x.path === normRemote(p));
+        const dir = posix.dirname(normRemote(p));
+        // 폴더째 없어졌으면 목록도 오류가 난다. 권한 문제와 구분하려고 상위 폴더에서 이름을 찾아본다
+        const gone = async (d) => {
+          if (d === '/') return false;
+          const up = posix.dirname(d);
+          try { return !(await this._list(c, up)).some((x) => x.path === d); } catch (_) { return gone(up); }
+        };
+        let kids;
+        try { kids = await this._list(c, dir); } catch (err) { if (!c.closed && await gone(dir)) return null; throw err; }
+        const e = kids.find((x) => x.path === normRemote(p));
         return e ? { size: e.size, mtime: 0 } : null;
       }
     });

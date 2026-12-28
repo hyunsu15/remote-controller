@@ -15,6 +15,7 @@ const { withHint } = require('./errors');
 
 const WAIT = 700; // 저장이 끝나기를 기다리는 시간 (한 번 저장에 여러 번 알림이 온다)
 const FAIL_MS = 12000;
+const HALF_MAX = 20 * 1024 * 1024; // 올리다 끊긴 내용을 기억해 두는 크기
 
 const sig = (p) => { try { const s = fs.statSync(p); return s.size + ':' + s.mtimeMs; } catch (_) { return null; } };
 const PORTS = { ftp: 21, ftps: 21 };
@@ -23,7 +24,10 @@ const serverKey = (p) => [p.protocol || 'ssh', String(p.host || '').toLowerCase(
 const differs = (a, b) => (!a || !b ? a !== b : a.size !== b.size || !!(a.mtime && b.mtime && a.mtime !== b.mtime));
 
 class RemoteEdits {
-  /** opts: { sessions: Map(id → RemoteFS), send(channel, ...), ask({name, path, gone}) → Promise<bool>, alert() } */
+  /**
+   * opts: { sessions: Map(id → RemoteFS), send(channel, ...), ask({name, path, gone} | {name, path, backup: 까닭}) → Promise<bool>, alert(),
+   *         backups?: BackupStore (올리기 전 내용을 보관) }
+   */
   constructor(opts) {
     Object.assign(this, opts);
     this.map = new Map(); // 임시 파일 경로 → 편집
@@ -124,6 +128,7 @@ class RemoteEdits {
         if (!on) return this.offline(ed);
         on[1].remember(ed.remote, ed.raw);
       }
+      if (this.backups && now !== null && !(await this.keepOld(on, ed, now))) return;
       ed.tried = sig(ed.local);
       const s = ed.tried;
       let src = ed.local, tmp = null;
@@ -132,14 +137,15 @@ class RemoteEdits {
         if (r.changed) { tmp = ed.local + '.rmconv'; fs.writeFileSync(tmp, r.buf); src = tmp; }
       }
       writing = true;
-      try { await this.guard(on[0], on[1].upload(src, ed.remote, null)); }
+      try { await this.guard(on[0], on[1].upload(src, ed.remote, null)); ed.half = null; }
+      catch (e) { try { if (fs.statSync(src).size <= HALF_MAX) ed.half = fs.readFileSync(src); } catch (_) {} throw e; }
       finally { if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} } }
       writing = false;
       ed.sent = s;
       ed.failed = false;
       ed.fsId = on[0];
       ed.base = await this.guard(on[0], this.stat(on[1], ed.remote)).catch(() => undefined);
-      this.send('notify', { type: 'ok', text: `저장된 내용을 업로드했습니다${tmp ? ` (${ed.convert.local.toUpperCase()}→${ed.convert.remote.toUpperCase()} 변환)` : ''}: ${ed.remote}`, refreshFs: on[0] });
+      this.send('notify', { type: 'ok', text: `저장된 내용을 업로드했습니다${tmp ? ` (${ed.convert.local.toUpperCase()}→${ed.convert.remote.toUpperCase()} 변환)` : ''}: ${ed.remote}${this.bigNote(ed)}`, refreshFs: on[0] });
     } catch (e) {
       ed.failed = true;
       const lost = !on || on[1].closed || this.sessions.get(on[0]) !== on[1];
@@ -149,6 +155,38 @@ class RemoteEdits {
       this.alert();
       this.send('notify', { type: 'error', ms: FAIL_MS, text: withHint(`자동 업로드 실패 (${ed.remote}): ${e.message}`) });
     }
+  }
+
+  /**
+   * 덮어쓰기 전에 서버의 지금 내용을 보관한다 (backups.js). 보관하지 못하면 그래도 올릴지 묻는다.
+   * 반환: 이어서 올려도 되는지
+   */
+  async keepOld(on, ed, now) {
+    const [id, f] = on;
+    try {
+      if (ed.half && now && now.size < ed.half.length) { // 지난번에 우리가 올리다 끊긴 조각이면 보관할 내용이 아니다
+        const b = now.size ? await this.guard(id, f.readRange(ed.remote, 0, now.size)) : Buffer.alloc(0);
+        if (b.equals(ed.half.subarray(0, now.size))) return true;
+      }
+      const r = await this.guard(id, this.backups.capture(f, ed.remote, { reason: 'edit', cancelled: () => f.closed }));
+      if (r.skipped === 'size') ed.big = ed.big || 1;
+      return true;
+    } catch (e) {
+      if (f.closed || this.sessions.get(id) !== f) throw e; // 보관이 아니라 연결 문제
+      this.alert();
+      const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, backup: e.message });
+      if (ed.dead) return false;
+      if (!yes) { ed.failed = false; ed.tried = sig(ed.local); return false; }
+      if (f.closed || this.sessions.get(id) !== f) throw new Error('연결이 끊겼습니다'); // 묻는 동안 끊김
+      return true;
+    }
+  }
+
+  /** 너무 커서 보관하지 않은 파일이면 한 번만 알린다 */
+  bigNote(ed) {
+    if (ed.big !== 1) return '';
+    ed.big = 2;
+    return '\n파일이 커서 고치기 전 내용은 보관하지 않았습니다.';
   }
 
   offline(ed) {

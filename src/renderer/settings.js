@@ -153,6 +153,7 @@ const Settings = {
     const before = { ...this.data };
     const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
     const ow = OpenWith.settingsSection(d);
+    const bak = Backups.settingsSection(row);
 
     const pages = {
       view: ['화면', el('div.set-page',
@@ -168,6 +169,7 @@ const Settings = {
       row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP 포함 모두'], ['off', '끄기']]),
         'IDE처럼 하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여주고, 더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP는 느려질 수 있습니다.'),
       row('', el('label.check', remember, ' 서버마다 마지막으로 본 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),
+      bak.node,
       ow.node)],
       term: ['연결 · 터미널', el('div.set-page',
       row('서버를 열 때', seg('openMode', [['both', '터미널 + 파일'], ['term', '터미널만'], ['files', '파일만']]),
@@ -185,7 +187,7 @@ const Settings = {
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 서버마다 다른 고유 키(호스트 키)입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
-    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe };
+    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak };
   },
 
   /** 찾는 말이 모두 들어 있는 설정 항목 (비슷한 말도, hasWord). 이름에 그대로 있는 것 먼저. 반환 [{ tab, tabLabel, i, label }] */
@@ -208,7 +210,7 @@ const Settings = {
 
   /** at: 도움말에서 찾은 항목 { tab, i } — 그 탭을 열고 그 줄을 보여 준다 */
   async open(at) {
-    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe } = this.form();
+    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak } = this.form();
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
@@ -218,7 +220,7 @@ const Settings = {
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
-    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect()]);
+    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed()]);
     const opened = snap();
 
     const ok = await modal({
@@ -249,6 +251,7 @@ const Settings = {
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
+    try { await bak.save(); } catch (e) { return toast('이전 버전 보관 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
     toast('설정을 저장했습니다.', 'ok', 1500);
   },
 };

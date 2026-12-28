@@ -6,7 +6,7 @@ const { createRemoteFS } = require('../src/main/remotefs');
 const { RemoteEdits } = require('../src/main/editor');
 const { KnownHosts } = require('../src/main/ssh');
 const iconv = require('iconv-lite');
-const PASS = '테스트pw';
+const PASS = '테스트pw', FTP = +process.env.RM_FTP_PORT || 2121;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-edit-'));
 const ctx = { knownHosts: new KnownHosts(path.join(root, '..', path.basename(root) + '-kh.json')), askHostKey: async () => true };
@@ -75,7 +75,7 @@ const up = (port) => new Promise((r) => { const s = net.connect(port, '127.0.0.1
   startServer(2421, 'utf8', root, {});
   const ftpDir = path.join(__dirname, 'ftp-utf8', 'edit-test');
   const jobs = [suite('SFTP', { protocol: 'ssh', host: '127.0.0.1', port: 2421, username: 'test', encoding: 'auto' }, root, '')];
-  if (await up(2121)) { fs.mkdirSync(ftpDir, { recursive: true }); jobs.push(suite('FTP', { protocol: 'ftp', host: '127.0.0.1', port: 2121, username: 'test', encoding: 'auto' }, ftpDir, '/edit-test')); } else console.log('FTP: 시험 서버가 없어 건너뜀');
+  if (await up(FTP)) { fs.mkdirSync(ftpDir, { recursive: true }); jobs.push(suite('FTP', { protocol: 'ftp', host: '127.0.0.1', port: FTP, username: 'test', encoding: 'auto' }, ftpDir, '/edit-test')); } else console.log('FTP: 시험 서버가 없어 건너뜀');
   try { await Promise.all(jobs); } finally { fs.rmSync(ftpDir, { recursive: true, force: true }); }
   fs.rmSync(root, { recursive: true, force: true });
   console.log(`\n통과 ${pass}, 실패 ${fail}`); process.exit(fail ? 1 : 0);

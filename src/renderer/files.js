@@ -510,7 +510,7 @@ class Pane {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
       if (this.tab.onPaneKey && this.tab.onPaneKey(e, this)) run(() => {});
-      else if (M('local.undo')) run(() => toast(this.isRemote ? '서버에서 지우거나 바꾼 것은 되돌릴 수 없습니다.' : '이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
+      else if (M('local.undo')) run(() => toast(this.isRemote ? '서버 파일은 우클릭 → 이전 버전…, 지운 파일은 빈 곳 우클릭 → 지운 파일 · 이전 버전… 에서 되돌립니다.' : '이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
       else if (M('files.newFile')) run(() => this.create('file'));
       else if (M('files.newFolder')) run(() => this.create('dir'));
       else if (M('files.rename')) run(() => this.rename());
@@ -557,6 +557,7 @@ class Pane {
       one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
       { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
+      one && !one.isDir && { label: '🕘 이전 버전…', action: () => Backups.versions(this.tab, one.path) },
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
@@ -565,6 +566,7 @@ class Pane {
         { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
         { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
         { label: '권한 변경 (chmod)', action: () => this.chmod() },
+        one && one.isDir && { label: '🕘 이 폴더의 지운 파일 · 이전 버전…', action: () => Backups.folder(this.tab, dir) },
         one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, dir) },
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
@@ -576,6 +578,7 @@ class Pane {
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
+      { label: '🕘 지운 파일 · 이전 버전…', action: () => Backups.folder(this.tab, this.cwd) },
       { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
@@ -706,22 +709,29 @@ class Pane {
   }
 
   /** over: 같은 이름의 파일을 덮어쓴다 (없으면 오류) */
-  renameTo(from, to, over) { return this.isRemote ? api.call('fs:rename', this.tab.fsId, from, to, over) : api.call('local:rename', from, to, over); }
+  renameTo(from, to, over) { return this.isRemote ? Backups.rename(this.tab, from, to, over) : api.call('local:rename', from, to, over); }
 
   async remove() {
     const s = this.selected();
-    if (!s.length || this.cwd === '::drives') return;
+    if (!s.length || this.cwd === '::drives' || this.removing) return;
+    // 서버: 지우기 전에 보관할 것과 못 할 것을 먼저 세어 확인 창에 보인다 (폴더는 안까지 읽느라 조금 걸릴 수 있다)
+    let plan = null;
+    if (this.isRemote) {
+      this.removing = true;
+      this.setBusy('지울 것을 확인하는 중…');
+      try { plan = await Backups.planDelete(this.tab, s); } catch (e) { return toast('삭제 실패: ' + e.message, 'error', 6000); } finally { this.removing = false; this.setBusy(null); }
+    }
     const names = s.slice(0, 12).map((x) => (x.isDir ? '📁 ' : '   ') + x.name).join('\n') + (s.length > 12 ? `\n… 외 ${s.length - 12}개` : '');
     const dirs = s.filter((x) => x.isDir && !x.isLink).length;
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n되돌릴 수 없습니다.\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : '되돌릴 수 없습니다.'}\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
     if (!(await confirmBox(this.isRemote ? '서버에서 영구 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net || this.isRemote ? '영구 삭제' : '휴지통으로 이동', danger: true }))) return;
     this.setBusy('삭제 중…');
     try {
-      if (this.isRemote) await api.call('fs:remove', this.tab.fsId, s.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink })));
+      if (this.isRemote) await Backups.remove(this.tab, s, plan.opts);
       else if (net) await api.call('local:rmPermanent', s.map((x) => x.path));
       else await api.call('local:trash', s.map((x) => x.path));
     } catch (e) { toast('삭제 실패: ' + e.message, 'error', 6000); }
@@ -1006,6 +1016,7 @@ class FilesTab {
     return [
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
+      { label: '🕘 지운 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',
       { label: '내 PC 패널', sub: this.local.moreItems() },

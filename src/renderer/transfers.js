@@ -3,6 +3,7 @@
 
 const LIVE = ['queued', 'running'];
 
+const NOBAK_TIP = '이전 내용을 보관하지 못한 파일을 보관하지 않고 덮어쓰거나 지웁니다. 그 파일은 되돌릴 수 없습니다';
 const RETRY_TIP = '받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다. 서버 연결이 끊겼으면 먼저 다시 연결합니다';
 
 /** 새 이름으로 저장했으면 "todo.txt → todo (1).txt" */
@@ -36,6 +37,7 @@ const Transfers = {
     $('#xferPolicyNow').addEventListener('click', () => { this.byUser(true); $('#xferPolicy').focus(); });
     $('#btnXferCancel').addEventListener('click', () => { const a = this.activeJobs; if (a.length === 1) api.call('xfer:cancel', a[0].id); });
     $('#btnXferRetry').addEventListener('click', () => this.retry(this.failed));
+    $('#btnXferRetry').after(el('button.btn.small.hidden#btnXferNoBak', { type: 'button', title: NOBAK_TIP, onclick: () => this.retry(this.failed.filter((j) => j.bakFailed), { noBackup: true }) }, '보관하지 않고 다시 시도'));
     $('#btnXferDismiss').addEventListener('click', () => { for (const j of this.failed) this.seen.add(j.id); this.summary(); });
     // 한 줄 아니면 펼친 목록, 둘 중 하나. 사용자가 누를 때만 바뀐다 (전송이나 오류 때문에 화면이 밀리지 않게)
     this.setHeight();
@@ -131,7 +133,7 @@ const Transfers = {
     const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : (j.status === 'done' ? 100 : 0);
     const local = isLocalJob(j);
     const statusText = j.undone ? '되돌림' : {
-      queued: '대기', running: local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '실패', cancelled: '취소됨', skipped: '건너뜀',
+      queued: '대기', running: j.backing ? '보관 중' : local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '실패', cancelled: '취소됨', skipped: '건너뜀',
     }[j.status];
     const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], relay: ['⇄', '서버 간 전송 (내 PC 를 거치지 않음)'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
     const s = this.speed.get(j.id);
@@ -158,11 +160,12 @@ const Transfers = {
           (j.convert ? `  (${j.convert.remote.toUpperCase()}⇄${j.convert.local.toUpperCase()})` : ''))),
       el('div.xspeed.muted', j.status === 'running' ? `${fmtSize(bps)}/s ${eta ? '· ' + eta : ''}` : (j.status === 'done' && avg ? `평균 ${fmtSize(avg)}/s` : '')),
       el('div.xstatus', statusText));
-    const act = LIVE.includes(j.status) ? 'cancel' : ['error', 'cancelled'].includes(j.status) ? 'retry' : '';
+    const act = LIVE.includes(j.status) ? 'cancel' : ['error', 'cancelled'].includes(j.status) ? (j.bakFailed ? 'retry nobak' : 'retry') : '';
     if (row.dataset.act !== act) {
       row.dataset.act = act;
       row.lastChild.replaceChildren(...(act === 'cancel' ? [el('button.icon-btn.tiny', { type: 'button', title: '취소', onclick: () => api.call('xfer:cancel', j.id) }, '✕')]
-        : act === 'retry' ? [el('button.btn.small', { type: 'button', title: RETRY_TIP, onclick: () => this.retry([this.jobs.get(j.id)]) }, '다시 시도')] : []));
+        : act ? [el('button.btn.small', { type: 'button', title: RETRY_TIP, onclick: () => this.retry([this.jobs.get(j.id)]) }, '다시 시도'),
+          act === 'retry nobak' && el('button.btn.small', { type: 'button', title: NOBAK_TIP, onclick: () => this.retry([this.jobs.get(j.id)], { noBackup: true }) }, '보관하지 않고')].filter(Boolean) : []));
     }
     if (j.status !== 'running') this.speed.delete(j.id);
     if (!local) this.tellDone(j);
@@ -195,8 +198,8 @@ const Transfers = {
     if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
   },
 
-  /** 실패·취소한 것들을 다시. 서버 연결이 끊겼으면 연결부터 한다. 못 한 것은 그대로 남기고 이유를 한 번만 알린다 */
-  async retry(jobs) {
+  /** 실패·취소한 것들을 다시 (opts.noBackup: 이전 내용을 보관하지 못한 파일은 보관하지 않고). 서버 연결이 끊겼으면 연결부터 한다. 못 한 것은 그대로 남기고 이유를 한 번만 알린다 */
+  async retry(jobs, opts) {
     if (this.retrying || !jobs.length) return;
     this.retrying = true;
     this.summary();
@@ -211,7 +214,7 @@ const Transfers = {
         let fsId = null;
         try { if (uid !== '') fsId = await this.connected(uid); } catch (e) { bad.push(...list.map(() => e.message)); return; }
         for (const j of list) {
-          try { await api.call('xfer:retry', j.id, fsId); this.drop(j.id); } catch (e) { bad.push(e.message); }
+          try { await api.call('xfer:retry', j.id, fsId, opts); this.drop(j.id); } catch (e) { bad.push(e.message); }
         }
       }));
     } finally { this.retrying = false; this.summary(); }
@@ -245,6 +248,7 @@ const Transfers = {
     show('#btnXferDismiss', line && alarm);
     const re = $('#btnXferRetry'), off = failed.some((j) => { const t = !isLocalJob(j) && FilesTabs.get(j.tabUid); return t && !t.fsId; });
     show('#btnXferRetry', alarm && (line || failed.length > 1));
+    show('#btnXferNoBak', alarm && !this.retrying && failed.some((j) => j.bakFailed));
     re.disabled = !!this.retrying;
     re.title = RETRY_TIP;
     re.textContent = this.retrying ? (off ? '연결 중…' : '다시 시도 중…') : '⟳ ' + (off ? '연결 후 ' : '') + (failed.length > 1 ? '모두 ' : '') + '다시 시도';
@@ -274,7 +278,7 @@ const Transfers = {
     return [
       el('span.xn-name', j.name),
       el('span.bar', el('span.fill', { style: { width: pct.toFixed(1) + '%' } })),
-      el('span.xn-num', `${Math.floor(pct)}%${bps ? `  ·  ${fmtSize(bps)}/s` : ''}${left ? `  ·  ${left}` : ''}${a.length > 1 ? `  ·  외 ${a.length - 1}개` : ''}`),
+      el('span.xn-num', `${j.backing ? '이전 내용 보관 중  ·  ' : ''}${Math.floor(pct)}%${bps ? `  ·  ${fmtSize(bps)}/s` : ''}${left ? `  ·  ${left}` : ''}${a.length > 1 ? `  ·  외 ${a.length - 1}개` : ''}`),
       ...(failed ? [el('span.err.xn-num', `실패 ${failed}개`)] : []),
     ];
   },
