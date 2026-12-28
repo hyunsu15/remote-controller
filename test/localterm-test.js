@@ -57,6 +57,9 @@ async function closing() {
   await sleep(Math.max(0, 7000 - (Date.now() - t0)));
   check('닫은 뒤 늦게 PID 로 죽이지 않음', kills.length === 0, kills);
   check('다른 터미널은 그대로', !idle.ended && alive(idle.pty.pid));
+  let threw = null; const w = idle.pty._agent && idle.pty._agent._conoutSocketWorker;
+  if (w) { try { w._worker.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })); } catch (e) { threw = e.message; } }
+  check('출력을 읽는 스레드의 오류가 앱 오류가 되지 않음', (process.platform !== 'win32' || !!w) && !threw, threw);
   idle.close();
 }
 

@@ -98,6 +98,15 @@ function noLateKill(p) {
   if (a && typeof a._getConsoleProcessList === 'function') a._getConsoleProcessList = () => Promise.resolve([]);
 }
 
+/**
+ * node-pty 는 출력을 따로 도는 스레드(worker)로 읽는데, 출력이 나오는 중에 터미널이 닫히면 그 스레드가 드물게 EPIPE 로 끝난다.
+ * 아무도 받지 않으면 앱 전체의 오류가 되어 오류 창이 뜬다. 이미 닫는 중이라 할 일은 없다. (test/localterm-test.js)
+ */
+function quietWorker(p) {
+  const w = p._agent && p._agent._conoutSocketWorker && p._agent._conoutSocketWorker._worker;
+  if (w && typeof w.on === 'function') w.on('error', () => {});
+}
+
 const EXIT_WAIT = 10000; // 입력한 지 이 안에 끝나면 그 입력(exit)으로 끝낸 것으로 본다
 
 class LocalTerminal {
@@ -134,6 +143,7 @@ class LocalTerminal {
       });
     } catch (e) { throw new Error(`${sh.label} 을(를) 실행하지 못했습니다: ${e.message}`); }
     noLateKill(this.pty);
+    quietWorker(this.pty);
     this.shell = sh;
     let tail = '';
     this.pty.onData((s) => {
