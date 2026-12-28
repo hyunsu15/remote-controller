@@ -31,6 +31,8 @@ const Settings = {
     uiFontSize: 13,
     termFontSize: 14,
     termFont: '"D2Coding", "D2Coding ligature", Consolas, "Malgun Gothic", "맑은 고딕", monospace',
+    termScrollback: 3000,   // 터미널마다 기억하는 지나간 줄 수 (1,000줄에 약 2MB)
+    cursorBlink: 'rest',    // 터미널 커서: rest(입력이 없으면 멈춤) | on(늘 깜빡임) | off
     downloadMode: 'pane',   // pane(로컬 패널 현재 폴더) | fixed(지정 폴더) | ask(매번 묻기)
     downloadDir: '',
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
@@ -156,6 +158,7 @@ const Settings = {
     const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
     const ow = OpenWith.settingsSection(d);
     const bak = Backups.settingsSection(row);
+    const boot = this.startupSection(row);
 
     const pages = {
       view: ['화면', el('div.set-page',
@@ -185,11 +188,36 @@ const Settings = {
       row('', el('label.check', confirmPaste, ' 터미널에 여러 줄을 붙여넣기 전에 내용을 보여 주고 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
+      perf: ['성능', el('div.set-page',
+      row('기억할 줄 수', seg('termScrollback', [[1000, '1천'], [3000, '3천 (기본)'], [5000, '5천'], [10000, '1만'], [30000, '3만']]),
+        '터미널에서 위로 올려 볼 수 있는 지나간 출력입니다. 많을수록 메모리를 더 씁니다: 가득 찬 터미널 하나에 1천 줄마다 약 2MB. 줄이면 넘치는 줄은 지워집니다.'),
+      row('커서 깜빡임', seg('cursorBlink', [['rest', '쉬면 멈춤 (기본)'], ['on', '늘 깜빡임'], ['off', '깜빡이지 않음']]),
+        '깜빡이는 동안 CPU 를 조금씩 씁니다. "쉬면 멈춤"은 10초 동안 입력이 없으면 켜진 채로 멈추고, 키를 누르면 다시 깜빡입니다.'),
+      boot.nodes)],
       security: ['보안', el('div.set-page',
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 서버마다 다른 고유 키(호스트 키)입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
-    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak };
+    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
+  },
+
+  /** 켜지기 전에 정해야 해서 설정 파일이 따로인 것들 (main/startup.js). 다시 켜면 적용된다 */
+  startupSection(row) {
+    const gpu = el('input', { type: 'checkbox', disabled: true });
+    const threads = el('select.input', { disabled: true, style: { width: 'auto' } }, [[2, '2개 (기본)'], [4, '4개'], [8, '8개']].map(([v, t]) => el('option', { value: v }, t)));
+    let was = null;
+    const now = () => ({ gpu: gpu.checked, threads: +threads.value });
+    api.call('app:startup').then((s) => { gpu.checked = s.gpu; threads.value = String(s.threads); was = JSON.stringify(now()); gpu.disabled = threads.disabled = false; }).catch(() => {});
+    const changed = () => was !== null && JSON.stringify(now()) !== was;
+    return {
+      nodes: [
+        row('파일 작업 스레드', threads, PC.win ? '한꺼번에 처리하는 파일 작업 수입니다. 느린 네트워크 드라이브를 여러 개 쓰면 늘려 보세요. 하나에 메모리를 8MB쯤 씁니다. 프로그램을 다시 켜면 적용됩니다.'
+          : 'Windows 에서만 적용됩니다.'),
+        row('그래픽 가속', el('label.check', gpu, ' 그래픽 카드로 화면 그리기'), '화면이 느리거나 끊길 때 켜 보세요. 메모리를 40MB쯤 더 씁니다. 프로그램을 다시 켜면 적용됩니다.'),
+      ],
+      changed,
+      save: async () => { if (!changed()) return false; await api.call('app:setStartup', now()); return true; },
+    };
   },
 
   /** 찾는 말이 모두 들어 있는 설정 항목 (비슷한 말도, hasWord). 이름에 그대로 있는 것 먼저. 반환 [{ tab, tabLabel, i, label }] */
@@ -212,7 +240,7 @@ const Settings = {
 
   /** at: 도움말에서 찾은 항목 { tab, i } — 그 탭을 열고 그 줄을 보여 준다 */
   async open(at) {
-    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak } = this.form();
+    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot } = this.form();
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
@@ -222,7 +250,7 @@ const Settings = {
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
-    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed()]);
+    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
     const opened = snap();
 
     const ok = await modal({
@@ -249,11 +277,14 @@ const Settings = {
     d.autoReconnect = autoRe.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['editorDefault', 'editorDiff', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of ['editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
     try { await bak.save(); } catch (e) { return toast('이전 버전 보관 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
-    toast('설정을 저장했습니다.', 'ok', 1500);
+    let restart = false;
+    try { restart = await boot.save(); } catch (e) { return toast('성능 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
+    if (restart) toast('설정을 저장했습니다. 스레드 수와 그래픽 가속은 프로그램을 다시 켜면 적용됩니다.', 'ok', 5000);
+    else toast('설정을 저장했습니다.', 'ok', 1500);
   },
 };

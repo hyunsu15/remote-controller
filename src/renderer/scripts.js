@@ -111,11 +111,12 @@ class ScriptsTab {
     if (this.term) return;
     this.term = new Terminal({
       fontFamily: Settings.get('termFont'), fontSize: Math.max(10, (Settings.get('termFontSize') || 14) - 1),
-      theme: Settings.termTheme(), convertEol: true, scrollback: 5000, cursorBlink: true,
+      theme: Settings.termTheme(), convertEol: true, scrollback: Settings.get('termScrollback'), cursorBlink: true,
     });
     this.fit = new FitAddon.FitAddon();
     this.term.loadAddon(this.fit);
     this.term.open(this.out);
+    TermLight.attach(this.term);
     // 입력: 로컬 에코 후 줄 단위로 전송 (stdin 이 파이프라서 직접 에코해야 함)
     let line = '';
     this.term.onData((d) => {
@@ -133,6 +134,8 @@ class ScriptsTab {
   applySettings() {
     if (!this.term) return;
     this.term.options.theme = Settings.termTheme();
+    this.term.options.scrollback = Settings.get('termScrollback');
+    if (this.term.wakeCursor) this.term.wakeCursor();
     this.term.options.fontFamily = Settings.get('termFont');
     this.term.options.fontSize = Math.max(10, (Settings.get('termFontSize') || 14) - 1);
     try { this.fit.fit(); } catch (_) {}

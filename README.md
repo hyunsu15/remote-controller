@@ -134,6 +134,7 @@ git push origin main v1.5.0-beta.1
 
 ### SSH 터미널
 - **끊기면 자동으로 다시 연결** (터미널·파일 탭, 환경 설정에서 끌 수 있음)
+- **성능 설정** (⚙ 환경 설정 → 성능): 터미널이 기억하는 줄 수(기본 3천), 커서 깜빡임(기본: 10초 동안 입력이 없으면 멈춤), 파일 작업 스레드(기본 2개), 그래픽 가속(기본 끔). 기본값은 메모리를 적게 쓰는 쪽입니다. 화면이 끊기면 그래픽 가속을 켜 보세요
   - 3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 기다리는 동안 `Enter` 지금 연결, `Esc`(또는 툴바 "자동 연결 취소")로 멈춤
   - 안 보이는 탭은 바로 붙지 않고, 그 탭을 열 때 연결합니다
   - `exit`/`logout` 으로 직접 끝낸 셸, 비밀번호가 틀린 경우는 다시 연결하지 않습니다 (계속 틀리면 서버가 IP 를 막을 수 있어서)
@@ -429,6 +430,7 @@ npm test -- polish --show   # 화면 테스트의 창을 보면서
 - GitHub 에 올리면 `.github/workflows/test.yml` 이 같은 테스트를 돌립니다
 - 새 화면 테스트는 `test/lib/gui.js` 를 쓰고, 화면 파일을 새로 만들면 `test/lib/select.js` 의 표에 관련 테스트를 적습니다. 시간을 정해 기다리는 `sleep` 대신 `until(조건)` 이나 `quiet()` 를 씁니다
 - 빌드에서 가장 오래 걸리는 압축은 바뀐 부분만 다시 합니다 (`dist/pack-cache`, 지워도 됩니다)
+- `gui-light` 는 메모리와 CPU 의 한도를 봅니다. 넘으면 한도를 올리기 전에 무엇이 늘었는지 먼저 봅니다
 - 따로 하는 점검: `node test/smoke.js <실행 파일>` (빌드한 앱이 도는지), `powershell -ExecutionPolicy Bypass -File test/launcher-test.ps1 <포터블 exe>` (Windows 실행기와 지우기 프로그램, RemoteManager 를 끄고)
 - `node test/sftp-server.js`, `python test/ftp-server.py` 로 시험 서버만 띄울 수도 있습니다
 
@@ -460,6 +462,8 @@ src/main/search.js      내용 검색 (grep 명령/출력 처리, 내 PC 검색)
 src/main/ssh2-patch.js  ssh2 SFTP 파일명 바이트 모드 패치
 src/renderer/dock.js    터미널 ↔ 파일 결합 패널 (위치, 폴더 맞추기, 따라가기)
 src/renderer/localterm.js 내 PC 탭의 터미널 패널 (여러 개: 탭·나란히)
+src/main/startup.js     켜질 때 정하는 것 (그래픽 가속, 파일 작업 스레드)
+src/renderer/termlight.js  터미널이 CPU 를 덜 쓰게 (가려진 탭, 커서)
 src/renderer/editor.js  내장 편집기 탭 · diffview.js 두 내용 비교 창
 src/renderer/backups.js 이전 버전·지운 파일 창 · deploy.js 배포 도우미
 src/renderer/*          화면 (서버·비밀번호 목록, 설정, 터미널, 파일 관리자, 파일 찾기, 전송, 일괄 명령, 스크립트, 비밀번호 변경, 로그 보기)

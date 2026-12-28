@@ -359,7 +359,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .filter-input { width: 110px; flex: 0 1 110px; min-width: 60px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
 .ftable { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .flist { flex: 1; overflow: auto; outline: none; }
-.frow { display: flex; align-items: center; height: 1.85rem; padding: 0 4px; border-bottom: 1px solid transparent; white-space: nowrap; cursor: default; }
+.frow { display: flex; align-items: center; height: 1.85rem; padding: 0 4px; border-bottom: 1px solid transparent; white-space: nowrap; cursor: default;
+  content-visibility: auto; contain-intrinsic-size: auto 1.85rem; /* 안 보이는 줄은 그리지 않는다: 파일 3천 개에 60MB 쯤 준다 */ }
 .frow:hover { background: var(--row-hover); }
 .frow.sel { background: var(--sel); }
 .list-empty { padding: 28px 16px; text-align: center; color: var(--fg2); overflow-wrap: anywhere; }

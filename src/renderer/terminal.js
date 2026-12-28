@@ -87,7 +87,7 @@ class TerminalTab {
       fontFamily: Settings.get('termFont'),
       fontSize: this.fontSize,
       cursorBlink: true,
-      scrollback: 10000,
+      scrollback: Settings.get('termScrollback'),
       allowProposedApi: true,
       theme: Settings.termTheme(),
       rightClickSelectsWord: false,
@@ -320,6 +320,8 @@ class TerminalTab {
     this.term.options.fontSize = this.fontSize;
     this.term.options.fontFamily = Settings.get('termFont');
     this.term.options.theme = this.find.theme();
+    this.term.options.scrollback = Settings.get('termScrollback');
+    if (this.term.wakeCursor) this.term.wakeCursor();
     this.doFit();
     if (this.files) this.files.applySettings();
   }
@@ -388,6 +390,7 @@ class TerminalTab {
   mount() {
     if (!this.opened) {
       this.term.open(this.box);
+      TermLight.attach(this.term);
       this.opened = true;
       this.doFit();
       this.connect();

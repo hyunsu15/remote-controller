@@ -1,4 +1,6 @@
 'use strict';
+const startup = require('./startup');
+startup.init(); // 앱이 준비되기 전에
 require('./ssh2-patch'); // ssh2 보다 먼저 로드되어야 함
 
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, Notification } = require('electron');
@@ -114,7 +116,9 @@ function sshCtx() {
 
 /** IPC 핸들러: 결과를 {ok,data}|{ok:false,error} 로 감싸 깔끔한 오류 메시지를 전달 */
 function handle(channel, fn) {
+  const files = /^(local|fs):/.test(channel); // 파일 작업 스레드를 쓰는 요청
   ipcMain.handle(channel, async (_e, ...args) => {
+    if (files) startup.smallPool();
     try { return { ok: true, data: await fn(...args) }; }
     catch (err) { return { ok: false, error: withHint((err && err.message) || String(err)) }; }
   });
@@ -189,6 +193,8 @@ function registerIpc() {
     userData: app.getPath('userData'),
     canRemove: !!removerPath(),
   }));
+  handle('app:startup', () => startup.get());
+  handle('app:setStartup', (patch) => startup.set(patch));
   /** 지우기 창을 열고 앱은 끈다 (켜져 있으면 지울 수 없다) */
   handle('app:remove', async () => {
     await opener.launch(removerPath(), []);
