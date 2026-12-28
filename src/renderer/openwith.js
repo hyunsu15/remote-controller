@@ -1,9 +1,9 @@
 'use strict';
 /*
  * 열기 프로그램 지정
- * 우선순위: 파일별 지정 > 확장자별 규칙 > 기본 편집 프로그램 > Windows 기본 연결 프로그램
- * opener: null | {kind:'system'} | {program, args, name}
- * 설정(Settings): openDefault, openScope('text'|'all'), openRules [{exts, opener}], openFiles {key: {opener, label}}
+ * 우선순위: 파일별 지정 > 확장자별 규칙 > 기본 편집 프로그램 > 내장 편집기(서버의 글자 파일) > Windows 기본 연결 프로그램
+ * opener: null | {kind:'system'} | {kind:'builtin'} | {program, args, name}
+ * 설정(Settings): editorDefault, editorDiff, openDefault, openScope('text'|'all'), openRules [{exts, opener}], openFiles {key: {opener, label}}
  */
 
 /** "기본 편집 프로그램"을 텍스트 파일에만 쓸 때 제외할 확장자 (Windows 기본 프로그램으로 엶) */
@@ -44,11 +44,13 @@ const OpenWith = {
 
   name(o) {
     if (!o || o.kind === 'system') return `${PC.os} 기본 프로그램`;
+    if (o.kind === 'builtin') return '내장 편집기';
     if (o.kind === 'ask') return 'Windows 연결 프로그램 창';
     return o.name || String(o.program || '').split(/[\\/]/).pop().replace(/\.exe$/i, '');
   },
 
-  resolve(pane, entry) {
+  /** external: 내장 편집기는 빼고 외부 프로그램 중에서만 */
+  resolve(pane, entry, external) {
     const f = (Settings.get('openFiles') || {})[this.fileKey(pane, entry.path)];
     if (f && f.opener) return { opener: f.opener, source: 'file' };
     for (const r of Settings.get('openRules') || []) {
@@ -56,11 +58,30 @@ const OpenWith = {
     }
     const d = Settings.get('openDefault');
     if (d && d.program && (Settings.get('openScope') === 'all' || !OPEN_BINARY_EXTS.has(this.ext(entry.name)))) return { opener: d, source: 'default' };
-    return { opener: null, source: 'system' };
+    if (external || !pane.isRemote || Settings.get('editorDefault') === 'external') return { opener: null, source: 'system' };
+    const why = this.notBuiltin(entry);
+    return why ? { opener: null, source: 'system', why } : { opener: { kind: 'builtin' }, source: 'builtin' };
+  },
+
+  /** 내장 편집기로 열지 않는 까닭 (열 수 있으면 '') */
+  notBuiltin(entry) {
+    if (OPEN_BINARY_EXTS.has(this.ext(entry.name))) return '글자 파일이 아니어서 외부 프로그램으로 엽니다.\n';
+    if (entry.size > EDITOR_MAX) return `내장 편집기로 열기에는 커서(${fmtSize(entry.size)}) 외부 프로그램으로 엽니다.\n`;
+    return '';
+  },
+
+  /** 우클릭 → 더보기: 더블클릭했을 때와 다른 쪽(내장 편집기 ↔ 외부 프로그램)으로 열기 */
+  otherItem(pane, entry) {
+    const cur = this.resolve(pane, entry).opener;
+    if (cur && cur.kind === 'builtin') {
+      const ext = this.resolve(pane, entry, true).opener || { kind: 'system' };
+      return { label: `외부 프로그램으로 열기 — ${this.name(ext)}`, action: () => pane.tab.editRemote(entry, ext) };
+    }
+    return this.notBuiltin(entry) ? null : { label: '✎ 내장 편집기로 열기', action: () => pane.tab.editRemote(entry, { kind: 'builtin' }) };
   },
 
   sourceText(r) {
-    return { file: '이 파일만 지정', ext: `확장자 규칙 (${r.rule ? r.rule.exts : ''})`, default: '기본 편집 프로그램', system: `${PC.os} 기본 연결` }[r.source];
+    return { file: '이 파일만 지정', ext: `확장자 규칙 (${r.rule ? r.rule.exts : ''})`, default: '기본 편집 프로그램', builtin: '⚙ 설정 → 파일', system: `${PC.os} 기본 연결` }[r.source];
   },
 
   /** 등록된 프로그램 후보: 설치된 편집기 + 설정에 쓰인 프로그램 (중복 제거) */
@@ -120,7 +141,7 @@ const OpenWith = {
     let options = [...cands, { system: true, name: `${PC.os} 기본 프로그램` }];
     let sel = cur.opener && cur.opener.program
       ? options.findIndex((o) => o.program && o.program.toLowerCase() === cur.opener.program.toLowerCase())
-      : (cur.source === 'system' ? -1 : options.length - 1);
+      : (['system', 'builtin'].includes(cur.source) ? -1 : options.length - 1);
     if (sel < 0) sel = cands.length ? 0 : options.length - 1;
 
     const list = el('div.ow-list');
@@ -198,6 +219,7 @@ const OpenWith = {
       toast(`${this.ext(entry.name) ? '.' + tok + ' 파일' : '"' + entry.name + '"'}은(는) 앞으로 ${this.name(opener)}(으)로 엽니다.`, 'ok', 2500);
     } else if (scope === 'default') {
       Settings.set('openDefault', opener);
+      if (!opener) Settings.set('editorDefault', 'external');
       toast(opener ? `기본 편집 프로그램: ${this.name(opener)}` : `기본 편집 프로그램을 쓰지 않습니다 (${PC.os} 기본).`, 'ok', 2500);
     }
   },
@@ -213,6 +235,13 @@ const OpenWith = {
 
   /* ---------- 설정 창 구역 ---------- */
   settingsSection(data) {
+    let editor = data.editorDefault || 'builtin';
+    const editorSeg = el('div.seg', [['builtin', '내장 편집기'], ['external', '외부 프로그램']].map(([v, label]) => {
+      const b = el('button' + (editor === v ? '.on' : ''), { type: 'button' }, label);
+      b.addEventListener('click', () => { editor = v; [...b.parentNode.children].forEach((x) => x.classList.toggle('on', x === b)); });
+      return b;
+    }));
+    const diff = el('input', { type: 'checkbox', checked: data.editorDiff !== false });
     const defPick = this.picker(data.openDefault, { systemLabel: `지정 안 함 (${PC.os} 기본)` });
     let scope = data.openScope || 'text';
     const scopeSeg = el('div.seg', [['text', '텍스트 파일만'], ['all', '모든 파일']].map(([v, label]) => {
@@ -262,16 +291,20 @@ const OpenWith = {
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
     const node = el('div',
       el('div.form-sep', '열기 프로그램'),
+      row('서버 글자 파일', editorSeg, '서버 파일을 더블클릭했을 때 엽니다. 아래에서 프로그램을 정해 둔 파일은 그 프로그램으로 엽니다. 글자 파일이 아니거나 5MB 가 넘으면 늘 외부 프로그램으로 엽니다. 다른 쪽으로 한 번만 열려면 파일 우클릭 → 더보기.'),
+      row('', el('label.check', diff, ' 내장 편집기에서 저장하기 전에 바뀐 줄을 보여 주고 확인')),
       row('기본 편집 프로그램', defPick, '파일을 열 때(서버 파일 편집 포함) 쓸 프로그램. Windows 에서 확장자가 브라우저 등에 연결되어 편집할 수 없을 때 지정하세요.'),
       row('적용 대상', scopeSeg, `"텍스트 파일만"이면 그림·PDF·오피스·압축 파일 등은 그대로 ${PC.os} 기본 프로그램으로 엽니다.`),
       row('확장자별', el('div', rulesBox, addRule), '여러 확장자는 띄어쓰기로 구분 (html htm). 확장자 없는 파일은 이름 그대로 (Makefile, .bashrc). 위에 있는 규칙이 먼저 적용됩니다.'),
-      row('파일별 지정', filesBox, `우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > ${PC.os} 기본.`));
+      row('파일별 지정', filesBox, `우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > 내장 편집기 > ${PC.os} 기본.`));
 
     return {
       node,
       collect: () => {
         collectRules();
         return {
+          editorDefault: editor,
+          editorDiff: diff.checked,
           openDefault: defPick.get(),
           openScope: scope,
           openRules: rules.filter((r) => this.tokens(r.exts).length),

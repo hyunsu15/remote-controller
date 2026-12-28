@@ -41,6 +41,8 @@ const Settings = {
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
     filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
+    editorDefault: 'builtin', // 서버 글자 파일을 열 때: builtin(내장 편집기) | external(외부 프로그램)
+    editorDiff: true,       // 내장 편집기에서 저장하기 전에 바뀐 줄을 보여 줌
     openDefault: null,      // 기본 편집 프로그램 {program, args, name} | null(Windows 기본)
     openScope: 'text',      // 기본 편집 프로그램 적용 대상: text(텍스트 파일만) | all
     openRules: [],          // 확장자별 [{exts: 'html htm', opener}]
@@ -245,7 +247,7 @@ const Settings = {
     d.autoReconnect = autoRe.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of ['editorDefault', 'editorDiff', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);

@@ -46,9 +46,7 @@ class RemoteEdits {
   async open(id, remotePath, mtime, convert, force) {
     const f = this.sessions.get(id);
     const key = serverKey(f.profile);
-    const h = crypto.createHash('md5').update([this.salt, key, remotePath].join('\n')).digest('hex').slice(0, 10);
-    const dir = localfs.tempDir(h);
-    const local = path.join(dir, localfs.safeLocalName(path.posix.basename(remotePath)));
+    const local = this.localPath(key, remotePath);
     const old = this.map.get(local);
     if (old && !force && this.unsent(old)) return { local, unsent: true };
 
@@ -71,15 +69,27 @@ class RemoteEdits {
     } finally { try { fs.unlinkSync(tmp); } catch (_) {} }
     if (this.map.has(local)) this.stop(this.map.get(local));
 
-    const s = sig(local);
-    const ed = { local, key, fsId: id, remote: remotePath, raw: f.toRaw(remotePath), base, convert: useConv && !keep ? convert : null, sent: s, tried: s, failed: false, busy: false, again: false, dead: false, timer: null };
+    const ed = this.track(local, id, f, remotePath, base, { convert: useConv && !keep ? convert : null });
     ed.w = fs.watch(local, () => {
       clearTimeout(ed.timer);
       ed.timer = setTimeout(() => { if (sig(local) !== ed.tried) this.flush(ed); }, WAIT);
     });
     ed.w.on('error', () => {});
-    this.map.set(local, ed);
     return { local, converted };
+  }
+
+  /** 받아 둘 자리. kind: 외부 프로그램과 내장 편집기가 같은 파일을 열어도 서로 덮어쓰지 않게 */
+  localPath(key, remotePath, kind) {
+    const h = crypto.createHash('md5').update([this.salt, key, remotePath, ...(kind ? [kind] : [])].join('\n')).digest('hex').slice(0, 10);
+    return path.join(localfs.tempDir(h), localfs.safeLocalName(path.posix.basename(remotePath)));
+  }
+
+  /** 받아 둔 파일을 편집으로 등록한다. extra.text 가 있으면 내장 편집기 (texteditor.js) */
+  track(local, id, f, remotePath, base, extra) {
+    const s = sig(local);
+    const ed = { local, key: serverKey(f.profile), fsId: id, remote: remotePath, raw: f.toRaw(remotePath), base, convert: null, sent: s, tried: s, failed: false, busy: false, again: false, dead: false, timer: null, ...extra };
+    this.map.set(local, ed);
+    return ed;
   }
 
   stop(ed) {
@@ -98,7 +108,7 @@ class RemoteEdits {
     ed.busy = true;
     try {
       do { ed.again = false; await this.upload(ed); } while (ed.again && !ed.dead && sig(ed.local) !== ed.tried);
-    } finally { ed.busy = false; }
+    } finally { ed.busy = false; if (ed.onDone && !ed.dead) ed.onDone(); }
   }
 
   async upload(ed) {
@@ -181,13 +191,13 @@ class RemoteEdits {
     return [...this.map.values()].filter((ed) => ed.key === key && !this.live(ed, id)).map((ed) => path.posix.basename(ed.remote));
   }
 
-  /** 프로그램 종료 확인용 */
+  /** 프로그램 종료 확인용. unsaved: 내장 편집기에서 고치고 서버에 올리지 않은 파일 이름 */
   summary() {
-    const all = [...this.map.values()];
-    return { open: all.filter((ed) => this.live(ed)).length, unsent: all.filter((ed) => this.unsent(ed)).map((ed) => path.posix.basename(ed.remote)) };
+    const all = [...this.map.values()].filter((ed) => !ed.text);
+    return { unsaved: this.unsaved || [], open: all.filter((ed) => this.live(ed)).length, unsent: all.filter((ed) => this.unsent(ed)).map((ed) => path.posix.basename(ed.remote)) };
   }
 
   stopAll() { for (const ed of [...this.map.values()]) this.stop(ed); }
 }
 
-module.exports = { RemoteEdits, serverKey, differs };
+module.exports = { RemoteEdits, serverKey, differs, sig };

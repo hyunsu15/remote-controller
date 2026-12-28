@@ -561,6 +561,7 @@ class Pane {
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
       { label: '더보기', sub: [
+        one && !one.isDir && OpenWith.otherItem(this, one),
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
         { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
         { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
@@ -1372,18 +1373,21 @@ class FilesTab {
     return dst.relayFrom(this, items, dst.remote.cwd);
   }
 
-  async editRemote(e, opener, force) {
+  /** why: 내장 편집기로 열 수 없어 외부 프로그램으로 여는 까닭 (알림에 함께 보인다) */
+  async editRemote(e, opener, force, why = '') {
+    if (!opener) ({ opener, why = '' } = OpenWith.resolve(this.remote, e));
+    if (opener && opener.kind === 'builtin') return Editors.open(this, e);
     if (e.size > 50 * 1024 * 1024 && !(await confirmBox('큰 파일 열기', `${e.name} (${fmtSize(e.size)}) 은 큰 파일입니다. 내려받아 열까요?`))) return;
     this.remote.setBusy(`${e.name} 내려받는 중…`);
     try {
-      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt(), opener || OpenWith.resolve(this.remote, e).opener, force);
+      const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt(), opener, force);
       if (r.unsent) {
         this.remote.setBusy(null);
-        if (await confirmBox('올리지 않은 수정이 있습니다', `${e.name} 을(를) 고친 내용이 아직 서버에 올라가지 않았습니다.\n서버 파일을 새로 받아 열면 고친 내용은 사라집니다.`, { ok: '버리고 새로 열기', danger: true })) await this.editRemote(e, opener, true);
+        if (await confirmBox('올리지 않은 수정이 있습니다', `${e.name} 을(를) 고친 내용이 아직 서버에 올라가지 않았습니다.\n서버 파일을 새로 받아 열면 고친 내용은 사라집니다.`, { ok: '버리고 새로 열기', danger: true })) await this.editRemote(e, opener || { kind: 'system' }, true, why);
         return;
       }
-      if (VIEW_ONLY_EXTS.has(OpenWith.ext(e.name))) toast(`${e.name} 을(를) 열었습니다. 내 PC 에 두려면 ◀ 다운로드 를 누르세요.`, 'info', 3500);
-      else toast(`${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
+      if (VIEW_ONLY_EXTS.has(OpenWith.ext(e.name))) toast(`${why}${e.name} 을(를) 열었습니다. 내 PC 에 두려면 ◀ 다운로드 를 누르세요.`, 'info', 3500);
+      else toast(`${why}${e.name} 을(를) 열었습니다${r.converted ? ` (${this.conv.remote.toUpperCase()}→${this.conv.local.toUpperCase()} 변환됨)` : ''}. 편집 후 저장하면 자동으로 업로드됩니다.`, 'info', 4500);
     } catch (err) { toast('열기 실패: ' + err.message, 'error'); }
     this.remote.setBusy(null);
   }

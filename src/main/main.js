@@ -21,6 +21,7 @@ const { Scheduler } = require('./scheduler');
 const opener = require('./opener');
 const { withHint } = require('./errors');
 const { RemoteEdits } = require('./editor');
+const { registerTextEditor } = require('./texteditor');
 const { BackupStore } = require('./backups');
 
 let win = null;
@@ -150,13 +151,14 @@ function createWindow() {
     const running = local.filter((t) => t.busy).length; // 그냥 떠 있는 내 PC 터미널은 묻지 않는다
     const busy = transfers.list().filter((j) => j.status === 'running' || j.status === 'queued').length;
     const ed = edits.summary();
-    if (active === 0 && busy === 0 && !running && !ed.unsent.length) return;
+    if (active === 0 && busy === 0 && !running && !ed.unsent.length && !ed.unsaved.length) return;
     const open = [active && `열린 연결 ${active}개`, busy && `진행 중인 전송 ${busy}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
     const head = open.length ? `${open.join(', ')}${/건$/.test(open[open.length - 1]) ? '이' : '가'} 있습니다. ` : '';
-    const detail = ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`
-      : ed.open ? `편집하려고 연 서버 파일 ${ed.open}개는 종료한 뒤 저장하면 서버에 올라가지 않습니다.` : undefined;
+    const lost = ed.unsaved.length ? `내장 편집기에 서버로 저장하지 않은 내용이 있습니다: ${ed.unsaved.join(', ')}\n종료하면 사라집니다.\n` : '';
+    const detail = lost + (ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`
+      : ed.open ? `편집하려고 연 서버 파일 ${ed.open}개는 종료한 뒤 저장하면 서버에 올라가지 않습니다.` : '') || undefined;
     const r = dialog.showMessageBoxSync(win, {
-      type: ed.unsent.length ? 'warning' : 'question', buttons: ['종료', '취소'], defaultId: 1, cancelId: 1, noLink: true,
+      type: ed.unsent.length || lost ? 'warning' : 'question', buttons: ['종료', '취소'], defaultId: 1, cancelId: 1, noLink: true,
       message: `${head}종료할까요?`, detail,
     });
     if (r === 1) e.preventDefault();
@@ -499,6 +501,7 @@ function registerIpc() {
     if (!r.unsent) await opener.openWith(r.local, how);
     return r;
   });
+  registerTextEditor({ handle, edits, send, getFs });
   handle('edit:answer', (id, yes) => { const r = editAsks.get(id); if (r) { editAsks.delete(id); r(!!yes); } });
   handle('edit:affected', (id, profile) => edits.affected(id, profile));
 

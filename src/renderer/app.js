@@ -247,12 +247,14 @@ const App = {
     const live = list.filter((t) => t.kind === 'term' && t.state === 'open').length;
     const pc = list.find((t) => t.kind === 'local' && t.dock.panel); // 실행 중인 내 PC 명령은 따로 확인
     if (pc && !(await pc.dock.panel.okToKill('탭 닫기', '닫기'))) return;
+    let files = [];
     if (live && Settings.get('confirmCloseTerm')) {
-      const files = list.map((t) => (t instanceof FilesTab ? t : t.kind === 'term' && t.dock && t.dock.files)).filter(Boolean);
+      files = list.map((t) => (t instanceof FilesTab ? t : t.kind === 'term' && t.dock && t.dock.files)).filter(Boolean);
       const note = await Edits.note(files, true);
       const ok = await confirmBox('탭 닫기', `탭 ${list.length}개를 닫습니다${live ? ` (연결된 터미널 ${live}개 포함)` : ''}. 계속할까요?${note ? '\n\n' + note : ''}`, { ok: '닫기' });
       if (!ok) { for (const f of files) f.editsTold = false; return; }
     }
+    if (!(await Editors.okToClose(list))) { for (const f of files) f.editsTold = false; return; }
     for (const t of list) await this.closeTab(t, { noConfirm: true });
     if (skipped) toast(`고정된 탭 ${skipped}개는 남겨 두었습니다.`, 'info', 1800);
   },
@@ -331,8 +333,8 @@ const App = {
 
   updateTab(tab) {
     if (!tab.btn) return;
-    // 점은 서버 연결 상태만 뜻한다. 스크립트·일괄 명령 탭은 연결이 아니므로 점이 없음
-    tab.dotEl.className = 'tab-dot ' + (['scripts', 'batch'].includes(tab.kind) ? 'hidden' : tab.state || '');
+    // 점은 서버 연결 상태만 뜻한다. 스크립트·일괄 명령·편집기 탭은 연결이 아니므로 점이 없음
+    tab.dotEl.className = 'tab-dot ' + (['scripts', 'batch', 'edit'].includes(tab.kind) ? 'hidden' : tab.state || '');
     if (tab.dock) tab.dock.syncView();
     Profiles.syncConn();
   },
