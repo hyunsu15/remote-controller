@@ -92,6 +92,8 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, menu, shot, check 
   await btn('계속 고치기'); await modalGone(); check('계속 고치기: 올리지 않고 그대로', String(get('deploy.sh')).includes('/srv/app') && await dirty());
   await key('S', ['control']); await modalUp(4000); await quiet(); await key('Return');
   check('Enter 로 저장: 서버에 올라가고 ● 가 사라짐', await wait(() => String(get('deploy.sh')).includes('/opt/app')) && await until(`!${T}.btn.classList.contains('dirty')`, 4000) && String(get('deploy.sh')).includes('단계 스물'), await toasts());
+  const kept = await js(`api.call('backup:list', ${F}.fsId, '/deploy.sh').then(r => (r.items || r).map(x => x.reason + ':' + x.size))`);
+  check('저장하기 전 내용이 이전 버전으로 남음', kept.length === 1 && kept[0] === 'edit:' + Buffer.byteLength(SH + Array.from({ length: 40 }, (_, i) => `echo "단계 ${i + 1}"\n`).join('') + 'exit 0\n'), kept);
   await clear(); await js(`${T}.save()`); check('바뀐 것이 없으면 알리고 끝', /바뀐 내용이 없습니다/.test(await toasts()), await toasts());
 
   // 찾기 / 바꾸기 / 줄로 가기

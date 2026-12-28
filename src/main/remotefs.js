@@ -929,7 +929,9 @@ function humanizeFtpError(e) {
 
 function createRemoteFS(profile, ctx) {
   if (profile.protocol === 'ftp' || profile.protocol === 'ftps') return new FtpFS(profile, ctx);
+  if (profile.protocol === 's3') return new (require('./s3fs').S3FS)(profile, ctx);
+  if (profile.protocol === 'webdav') return new (require('./webdavfs').WebDavFS)(profile, ctx);
   return new SftpFS(profile, ctx);
 }
 
-module.exports = { createRemoteFS, normRemote, permString };
+module.exports = { createRemoteFS, normRemote, permString, BaseFS, SKIP_DIRS };

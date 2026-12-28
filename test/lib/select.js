@@ -7,18 +7,18 @@
 const fs = require('fs'), path = require('path');
 
 const SRC = {
-  'renderer/address.js': ['edit', 'ux'], 'renderer/batch.js': ['polish'], 'renderer/bookmarks.js': ['main', 'local'],
-  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
+  'renderer/address.js': ['cloud', 'edit', 'ux'], 'renderer/batch.js': ['polish'], 'renderer/bookmarks.js': ['main', 'local'],
+  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['cloud', 'edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
   'renderer/editor.js': ['editor'], 'renderer/diffview.js': ['editor', 'backups'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['backups', 'xfer', 'sync'],
   'renderer/keys.js': ['term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main'], 'renderer/localterm.js': ['local', 'localterms'],
   'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
-  'renderer/profiles.js': ['connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
+  'renderer/profiles.js': ['cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
   'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
   'renderer/settings.js': ['editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'],
   'renderer/transfers.js': ['backups', 'xfer', 'connect', 'first'],
   'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
-  'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
+  'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/s3fs.js': ['cloud'], 'main/webdavfs.js': ['cloud'], 'main/cloudhttp.js': ['cloud'], 'main/sigv4.js': ['cloud'], 'main/xml.js': ['cloud'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
   'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['connect', 'main', 'term'], 'main/scheduler.js': ['deploy', 'main'], 'main/scripts.js': ['deploy', 'safe', 'main'],
   'main/search.js': ['main'], 'main/sync.js': ['sync'], 'main/tail.js': ['main'], 'main/transfer.js': ['backups', 'deploy', 'xfer', 'sync', 'main', 'connect'],
 };

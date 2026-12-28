@@ -106,11 +106,13 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     const clear = () => js(`document.querySelector('#toasts').innerHTML = ''; true`);
     const menu = () => js(`[...document.querySelectorAll('#ctxMenu > .ctx-item > span:first-child')].map((x) => x.textContent)`);
 
-    /** 화면을 찍고 지난번 기준과 비교한다. mask: 매번 달라지는 곳의 선택자 (가리고 찍음) */
-    const shot = async (n, { mask = [] } = {}) => {
+    /** 화면을 찍고 지난번 기준과 비교한다. 매번 달라지는 날짜·속도·알림은 가린다. mask: 더 가릴 곳, see: 가리지 않을 곳 (선택자) */
+    const shot = async (n, { mask = [], see = [] } = {}) => {
       await quiet(1500);
-      const hide = ['.c-date', '.c-mtime', '.xterm-cursor', ...mask].join(',');
+      const hide = ['.c-mtime', '.xspeed', '.xterm-cursor', '#toasts', ...mask].filter((x) => !see.includes(x)).join(',');
       const css = await wc.insertCSS(`${hide}{visibility:hidden!important} *{caret-color:transparent!important;animation:none!important;transition:none!important}`);
+      // 바꾼 스타일이 그려진 다음에 찍는다 (안 그러면 그 전 화면이 찍힘)
+      await Promise.race([js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'), sleep(300)]); await sleep(40);
       let img = null;
       try { for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } } finally { await wc.removeInsertedCSS(css); }
       if (!img) { log.push('(화면을 찍지 못함: ' + n + ')'); return; }

@@ -64,7 +64,7 @@ const Sync = {
     if (!tab.fsId || tab.state !== 'open') return toast('서버에 연결된 뒤에 쓸 수 있습니다.', 'error');
     const ldir = tab.local.cwd, rdir = tab.remote.cwd;
     if (!ldir || ldir === '::drives' || /^\\\\[^\\]+\\?$/.test(ldir)) return toast('내 PC 쪽에서 비교할 폴더를 먼저 여세요.', 'error', 4000);
-    const isFtp = !tab.isSSH;
+    const isFtp = !tab.isSSH, only = isCloud(tab.profile) ? `${Profiles.protoLabel(tab.profile)} 는 수정 시간이 올린 시각이라` : 'FTP 는 수정 시간이 정확하지 않아';
     const conv = tab.convertOpt();
     let dir = tab.activePane === tab.remote ? 'down' : 'up';
     let res = null, acts = [], token = null, ready = false, done = false;
@@ -75,7 +75,7 @@ const Sync = {
     const delWrap = el('label.check', del, el('span'));
     const by = el('select.enc-select', { onchange: () => compare() }, el('option', { value: 'time' }, '크기 + 수정 시간'), el('option', { value: 'size' }, '크기만'), isFtp ? null : el('option', { value: 'hash' }, '체크섬 (내용 확인)'));
     by.title = '크기 + 수정 시간: 빠름. 평소에 쓰세요\n체크섬: 크기가 같은 파일의 내용이 정말 같은지 확인합니다. 큰 파일이 많으면 오래 걸립니다';
-    if (isFtp) { by.value = 'size'; by.disabled = true; by.title = 'FTP 는 수정 시간이 정확하지 않아 크기만 비교합니다'; }
+    if (isFtp) { by.value = 'size'; by.disabled = true; by.title = `${only} 크기만 비교합니다`; }
     const onEnter = (fn) => (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); fn(); } };
     const ex = el('input.input.sync-ex', { value: localStorage.getItem('syncExclude') ?? State.info.syncExclude, title: '비교하지 않을 이름. 쉼표로 구분, * 사용 가능 (예: *.log, tmp)', onkeydown: onEnter(() => compare()) });
     const filter = el('input.filter-input', { placeholder: '이름으로 거르기', oninput: () => draw() });
@@ -129,7 +129,7 @@ const Sync = {
       const notes = [
         res.errors.length && `⚠ 읽지 못해 비교에서 뺀 폴더 ${res.errors.length}개: ${res.errors.slice(0, 3).join(' / ')}`,
         res.truncated && '⚠ 파일이 너무 많아 일부 폴더는 비교하지 못했습니다. 하위 폴더를 열고 나눠서 하세요.',
-        isFtp && 'FTP 는 수정 시간이 정확하지 않아 크기만 비교합니다. 크기가 같고 내용만 바뀐 파일은 찾지 못합니다.',
+        isFtp && `${only} 크기만 비교합니다. 크기가 같고 내용만 바뀐 파일은 찾지 못합니다.`,
         res.by === 'time' && '크기와 수정 시간이 모두 같으면 같은 파일로 봅니다. 내용까지 확인하려면 비교 기준을 "체크섬"으로 바꾸세요.',
         res.by === 'hash' && '크기가 같은 파일은 체크섬으로 내용을 확인했습니다. 수정 시간만 다른 파일은 같은 파일로 봅니다.',
         !isFtp && by.value === 'size' && '크기가 같고 내용만 바뀐 파일은 찾지 못합니다.',

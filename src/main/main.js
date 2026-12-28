@@ -321,7 +321,7 @@ function registerIpc() {
   };
   handle('term:open', async (profileId, cols, rows, override, opts) => {
     const prof = profileFor(profileId, override);
-    if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 서버는 터미널을 지원하지 않습니다.');
+    if (prof.protocol && prof.protocol !== 'ssh') throw new Error('SSH 서버가 아니라 터미널을 쓸 수 없습니다.');
     const id = newId('t');
     const t = new TerminalSession(id, prof, send);
     await t.open(sshCtx(), cols, rows, opts && opts.cwd);
@@ -383,7 +383,7 @@ function registerIpc() {
   /** 따로 접속해서(보이지 않는 셸) passwd 실행 — 프로파일 메뉴, 터미널 메뉴 */
   handle('pw:change', async (profileId, ans) => {
     const prof = store.getFull(profileId);
-    if (prof.protocol === 'ftp' || prof.protocol === 'ftps') throw new Error('FTP 는 서버에서 명령을 실행할 수 없어 비밀번호를 바꿀 수 없습니다. 서버 관리자에게 요청하거나 SSH 로 접속하세요.');
+    if (prof.protocol && prof.protocol !== 'ssh') throw new Error('SSH 서버가 아니면 명령을 실행할 수 없어 비밀번호를 바꿀 수 없습니다. 서버 관리자에게 요청하거나 SSH 로 접속하세요.');
     const conn = await connectSSH(prof, sshCtx());
     try {
       const current = ans.current || (conn.authCandidate && conn.authCandidate.password) || prof.password;

@@ -19,9 +19,11 @@ const HALF_MAX = 20 * 1024 * 1024; // 올리다 끊긴 내용을 기억해 두�
 
 const sig = (p) => { try { const s = fs.statSync(p); return s.size + ':' + s.mtimeMs; } catch (_) { return null; } };
 const PORTS = { ftp: 21, ftps: 21 };
-const serverKey = (p) => [p.protocol || 'ssh', String(p.host || '').toLowerCase(), +p.port || PORTS[p.protocol] || 22, p.username || ''].join('|');
-/** 서버 파일이 달라졌는지. null = 없음, 수정 시간을 모르면(0) 크기만 */
-const differs = (a, b) => (!a || !b ? a !== b : a.size !== b.size || !!(a.mtime && b.mtime && a.mtime !== b.mtime));
+/** 클라우드 저장소는 같은 주소라도 버킷·시작 주소가 다르면 다른 곳이다 */
+const cloudKey = (p) => (p.protocol === 's3' || p.protocol === 'webdav' ? [p.secure === false ? 'http' : 'https', p.bucket || '', p.basePath || ''] : []);
+const serverKey = (p) => [p.protocol || 'ssh', String(p.host || '').toLowerCase(), +p.port || PORTS[p.protocol] || 22, p.username || '', ...cloudKey(p)].join('|');
+/** 서버 파일이 달라졌는지. null = 없음, 수정 시간을 모르면(0) 크기만. 클라우드 저장소는 내용 표시(etag)도 본다 */
+const differs = (a, b) => (!a || !b ? a !== b : a.size !== b.size || !!(a.mtime && b.mtime && a.mtime !== b.mtime) || !!(a.etag && b.etag && a.etag !== b.etag));
 
 class RemoteEdits {
   /**

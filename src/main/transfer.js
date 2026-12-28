@@ -249,6 +249,8 @@ class TransferManager {
     const smaller = !job.local && (existing.size || 0) > 0 && existing.size < src.size;
     // 끊긴 파일인지: 필요할 때 한 번만 확인. 내용을 변환해 보내는 파일은 원본과 견줄 수 없고 어차피 처음부터 다시 보낸다
     const converts = !!job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts));
+    // 클라우드 저장소는 올리던 파일에 이어 쓸 수 없다: 끊긴 것이어도 처음부터 다시 올린다
+    const noAppend = job.direction !== 'down' && !!job.fsys.noAppend;
     let partial = converts ? false : null;
     if (pol === 'newer') {
       const differs = existing.size !== src.size || (src.mtime && existing.mtime && Math.abs(existing.mtime - src.mtime) > 2000 && src.mtime > existing.mtime);
@@ -260,13 +262,14 @@ class TransferManager {
       if (existing.size === src.size) return 'skip';
       if (!smaller || converts) return 'overwrite';
       partial = await this.isPartial(job, src, dst, existing.size);
-      if (partial) return 'resume';
+      if (partial) return noAppend ? 'overwrite' : 'resume';
       pol = this.policy === 'resume' ? 'ask' : this.policy; // 이름만 같은 다른 파일
       if (pol === 'newer') return 'overwrite'; // 크기가 다르다
     }
     if (pol === 'overwrite' || pol === 'skip') return pol;
     if (pol === 'rename') return 'rename';
     // ask
+    if (noAppend) partial = false;
     if (partial === null) partial = smaller && await this.isPartial(job, src, dst, existing.size);
     const waiting = job.group.jobs.filter((j) => j.status === 'queued').length; // 같이 고른 것 중 아직 시작하지 않은 것
     const askId = 'a' + (++this.askSeq);
@@ -475,7 +478,7 @@ class TransferManager {
       job.relayAbort = () => { try { rs.destroy(new Error('cancelled')); } catch (_) {} };
       pipeline(rs, counter, () => {});
       try {
-        await this.writeRemote(job, dstPath, () => dst.writeFrom(counter, dstPath, item.mtime, offset));
+        await this.writeRemote(job, dstPath, () => dst.writeFrom(counter, dstPath, item.mtime, offset, item.size));
       } catch (e) {
         if (job.cancelled) throw new Error('cancelled');
         throw new Error(`${item.src}: ${e.message}`);

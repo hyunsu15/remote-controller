@@ -138,7 +138,7 @@ const PwChange = {
 
   /** 프로파일 메뉴 등: 따로 접속해서 passwd 실행 */
   async forProfile(p, { termId = null, reason = 'manual', warnDays } = {}) {
-    if (!Profiles.isSSH(p)) return toast('FTP 는 서버에서 명령을 실행할 수 없어 비밀번호를 바꿀 수 없습니다.', 'error');
+    if (!Profiles.isSSH(p)) return toast('SSH 서버가 아니면 명령을 실행할 수 없어 비밀번호를 바꿀 수 없습니다.', 'error');
     if (this.busy) return toast('다른 비밀번호 변경이 진행 중입니다.', 'info');
     const peers = p.temp ? [] : await api.call('pw:peers', p.id, termId).catch(() => []);
     const ans = await this.dialog(p, { reason, peers, warnDays });

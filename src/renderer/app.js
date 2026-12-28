@@ -392,7 +392,7 @@ const App = {
       '-',
       tab.profile && tab.profile.temp && { label: '💾 서버 목록에 저장…', action: () => saveTempProfile(tab.profile) },
       tab.profile && !tab.profile.temp && { label: '서버 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
-      tab.profile && { label: '주소 복사', action: () => { const p = tab.profile; api.call('clip:write', `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`); toast('복사됨', 'info', 900); } },
+      tab.profile && { label: '주소 복사', action: () => { const p = tab.profile; api.call('clip:write', isCloud(p) ? cloudUrl(p) + (p.bucket ? '/' + p.bucket : '') : `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`); toast('복사됨', 'info', 900); } },
       tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
       ssh && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
       ssh && tab.kind === 'files' && { label: '터미널 새 탭으로 열기', action: () => this.openTerminal(tab.profile) },
@@ -416,7 +416,7 @@ const App = {
    * 저장한 서버끼리는 주소가 같아도 따로 본다 (이름·비밀번호·시작 명령이 다를 수 있음)
    */
   tabsOf(p) {
-    const key = (x) => [x.protocol || 'ssh', String(x.host).toLowerCase(), +x.port || 0, x.username || ''].join('|');
+    const key = (x) => [x.protocol || 'ssh', String(x.host).toLowerCase(), +x.port || 0, x.username || '', x.bucket || '', x.basePath || ''].join('|');
     return this.tabs.filter((t) => t.profile && (t.kind === 'term' || t.kind === 'files') && key(t.profile) === key(p) && (!p.id || t.profile.id === p.id))
       .sort((a, b) => (b.seen || 0) - (a.seen || 0));
   },
@@ -424,7 +424,7 @@ const App = {
   /** 직접 친 주소로 열어 둔 탭 (비밀번호나 폴더까지 적었으면 새로 연결하려는 것으로 본다) */
   tabAt(a, protocol = a.protocol || 'ssh') {
     if (a.password || (a.path && a.path !== '/')) return null;
-    return this.tabsOf({ protocol, host: a.host, port: a.port || (protocol === 'ssh' ? 22 : 21), username: a.username })[0] || null;
+    return this.tabsOf({ protocol, host: a.host, port: a.port || defaultPortOf(protocol, a.secure), username: a.username, basePath: a.basePath })[0] || null;
   },
 
   /** 서버 열기: 열린 탭이 있으면 그 탭으로, 없으면 새로 연결. mode 를 주면 그쪽(파일/터미널)을 켜서 보여 준다 */
@@ -509,9 +509,9 @@ const App = {
 /* ---------- 빠른 연결 ---------- */
 async function quickConnect(mode, str, proto) {
   const a = parseAddress(str);
-  if (!a) return toast('형식: user@host:port  (예: root@192.168.0.10:22, ftp://user@host)', 'error');
+  if (!a) return toast('형식: user@host:port  (예: root@192.168.0.10:22, ftp://user@host, WebDAV 는 https://user@host/폴더)', 'error');
   const protocol = a.protocol || proto || 'ssh';
-  const port = a.port || (protocol === 'ssh' ? 22 : 21);
+  const port = a.port || defaultPortOf(protocol, a.secure);
   const open = App.tabAt(a, protocol);
   if (open) {
     $('#profileSearch').value = '';
@@ -521,10 +521,11 @@ async function quickConnect(mode, str, proto) {
   const prof = await api.call('profiles:temp', {
     protocol, host: a.host, port, username: a.username || '',
     password: a.password, encoding: 'auto', remoteDir: a.path || '',
+    ...(protocol === 'webdav' && { secure: a.secure !== false, basePath: a.basePath || '' }),
   });
   Profiles.temps.set(prof.id, prof);
   // 최근 기록 (비밀번호 제외)
-  const key = `${protocol === 'ssh' ? '' : protocol + '://'}${a.username ? a.username + '@' : ''}${a.host}${a.port ? ':' + a.port : ''}`;
+  const key = protocol === 'webdav' ? cloudUrl({ ...a, protocol }, a.username) : `${protocol === 'ssh' ? '' : protocol + '://'}${a.username ? a.username + '@' : ''}${a.host}${a.port ? ':' + a.port : ''}`;
   const hist = [key, ...JSON.parse(localStorage.getItem('quickHistory') || '[]').filter((h) => h !== key)].slice(0, 20);
   localStorage.setItem('quickHistory', JSON.stringify(hist));
   $('#profileSearch').value = '';
