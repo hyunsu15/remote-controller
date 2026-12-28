@@ -981,3 +981,46 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .diff-host .CodeMirror-merge, .diff-host .CodeMirror-merge .CodeMirror { height: 60vh; }
 .diff-host .CodeMirror-merge { border-color: var(--line); }
 .diff-host .CodeMirror-merge-gap { background: var(--bg2); border-color: var(--line); }
+
+/* 비교 창의 바뀐 줄: CodeMirror 기본색은 밝은 배경용이라 두 테마에 맞춰 다시 정한다. 왼쪽(원래)과 오른쪽(바뀐 뒤)의 달라진 글자는 빨강·초록 */
+.diff-host .CodeMirror-merge-l-chunk { background: color-mix(in srgb, var(--accent) 17%, transparent); }
+.diff-host .CodeMirror-merge-l-chunk-start { border-top: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+.diff-host .CodeMirror-merge-l-chunk-end { border-bottom: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+.diff-host .CodeMirror-merge-l-connect { fill: color-mix(in srgb, var(--accent) 17%, transparent); stroke: color-mix(in srgb, var(--accent) 60%, transparent); }
+.diff-host .CodeMirror-merge-l-deleted { background: color-mix(in srgb, var(--err) 34%, transparent); }
+.diff-host .CodeMirror-merge-l-inserted { background: color-mix(in srgb, var(--ok) 34%, transparent); }
+.diff-host .CodeMirror-merge-collapsed-widget { background: var(--bg3); border-color: var(--line); color: var(--fg2); padding: 0 8px; }
+.diff-host .CodeMirror-merge-collapsed-widget:hover { background: var(--bg4); color: var(--strong); }
+.diff-host .CodeMirror-merge-collapsed-widget::before { content: '⋯ 같은 줄 펼치기'; }
+.diff-host .CodeMirror-merge-scrolllock-wrap { bottom: 6px; }
+.diff-host .CodeMirror-merge-scrolllock { background: var(--btn); border: 1px solid var(--btn-line); border-radius: 4px; color: var(--fg2); padding: 3px 5px; }
+.diff-host .CodeMirror-merge-scrolllock:hover { background: var(--btn-h); color: var(--strong); }
+.diff-host .CodeMirror-merge-scrolllock.CodeMirror-merge-scrolllock-enabled { color: var(--accent); }
+
+/* ===== 내장 편집기 ===== */
+.edit-view .ed-host { flex: 1; min-height: 0; position: relative; }
+.edit-view .CodeMirror { position: absolute; inset: 0; height: auto; line-height: 1.5; }
+.edit-view .CodeMirror-readonly .CodeMirror-cursor { display: none; }
+html.light .edit-view .cm-s-default.CodeMirror { background: var(--term-bg); }
+/* CodeMirror 기본 테마에서 밝은 배경에 흐린 것들을 진하게 */
+html.light .CodeMirror-linenumber { color: var(--fg2); }
+.cm-s-default .cm-variable-3, .cm-s-default .cm-type { color: #00703f; }
+.cm-s-default .cm-string-2 { color: #a84300; }
+.cm-s-default .cm-bracket { color: #6b6b45; }
+.cm-s-default .cm-quote { color: #007500; }
+.cm-s-default .cm-error, .cm-s-default .cm-invalidchar { color: #c80000; }
+.cm-searching { background: var(--mark); border-radius: 2px; }
+.tab.dirty .tab-title::before { content: '● '; color: var(--warn); }
+.ed-status { white-space: nowrap; color: var(--fg2); font-size: .92rem; }
+.ed-status.dirty { color: var(--warn); }
+.ed-status.err { color: var(--err); }
+.ed-eol { color: var(--fg2); font-size: .92rem; white-space: nowrap; }
+.ed-find { padding: 4px 8px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.ed-find .input { width: 200px; }
+.ed-repl { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; }
+.ed-warn { flex: none; padding: 5px 10px; background: color-mix(in srgb, var(--warn) 18%, var(--bg)); border-bottom: 1px solid var(--line); }
+.ed-foot { display: flex; align-items: center; gap: 14px; font-size: .88rem; }
+.ed-path { font-family: var(--mono); color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; user-select: text; }
+.ed-pos { cursor: pointer; white-space: nowrap; color: var(--fg2); }
+.ed-pos:hover { color: var(--strong); }
+.ed-list { margin: 8px 0; padding-left: 1.4em; user-select: text; }

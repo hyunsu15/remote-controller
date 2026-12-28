@@ -135,6 +135,7 @@ app.on('browser-window-created', (_e, win) => {
       await js(`document.querySelector('#btnXferClear').click(); Transfers.collapse(true); true`); await clear();
 
       // 여는 파일에 맞는 안내
+      await js(`Settings.set('editorDefault', 'external'); true`); // 내장 편집기는 gui-editor.js 에서
       const edit = async (n) => { await clear(); await js(`(() => { const F = App.active.dock.files; F.editRemote(F.remote.view.find(e => e.name === '${n}')); return true; })()`); await until(`document.querySelector('.toast')`); return (await toasts()).join(); };
       let o = await edit('묶음.tar.gz'); check('압축 파일: 편집 안내 대신 다운로드', /열었습니다/.test(o) && /다운로드/.test(o) && !/편집/.test(o), o);
       o = await edit('설정.conf'); check('글자 파일: 저장하면 업로드 안내', /편집 후 저장하면/.test(o), o); await clear();
