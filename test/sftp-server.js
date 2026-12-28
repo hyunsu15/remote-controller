@@ -84,6 +84,7 @@ function startServer(port, enc, root, opts = {}) {
     // MaxAuthTries 흉내: 비밀번호 3번 틀리면 연결 끊기
     const rejectPw = (ctx) => { if (W) W.bad++; if (++fails >= 3) { ctx.reject(); setTimeout(() => client.end(), 10); } else ctx.reject(); };
     client.on('authentication', (ctx) => {
+      if (fails >= 3) return; // 곧 끊을 연결이다. 그 사이에 온 맞는 비밀번호를 받아 주면 로그인된 뒤에 끊긴다
       if (ctx.method === 'password' && opts.expire !== 'kbd') {
         if (ctx.username === USER && ctx.password === st.pass) return ctx.accept();
         return rejectPw(ctx);
@@ -308,10 +309,10 @@ function startServer(port, enc, root, opts = {}) {
           sftp.on('READDIR', (id, h) => {
             const o = getH(h);
             if (!o || !o.dir) return sftp.status(id, STATUS_CODE.FAILURE);
-            if (o.done) return sftp.status(id, STATUS_CODE.EOF);
+            if (!o.names.length && o.done) return sftp.status(id, STATUS_CODE.EOF);
             o.done = true;
             const list = [];
-            for (const n of o.names) {
+            for (const n of o.names.splice(0, 100)) { // OpenSSH 처럼 100개씩. 한꺼번에 보내면 2천여 개부터 크기 제한에 걸린다
               try {
                 const st = fs.statSync(path.join(o.dir, n));
                 const raw = encd(n);
