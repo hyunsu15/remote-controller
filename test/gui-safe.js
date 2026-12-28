@@ -47,7 +47,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
 
   // 어느 서버인지
   check('머리글에 서버 이름과 주소', await js(`${F}.statusEl.textContent.includes('운영 웹서버 · test@127.0.0.1') && App.active.dock.term.status.textContent.includes('운영 웹서버 · test@127.0.0.1')`), await js(`${F}.statusEl.textContent`));
-  await pick('remote', ['라.txt']); await js(`${F}.remote.remove(); true`); await opened('영구 삭제');
+  await pick('remote', ['라.txt']); await js(`${F}.remote.remove(); true`); await opened('서버에서 삭제');
   check('삭제 창에 서버 이름과 폴더', /"운영 웹서버" 서버의 \/ 에서/.test(await js(`${top}.textContent`)), await js(`${top}.textContent`)); await shot('01-delete'); await btn('취소'); await gone();
 
   // 이름 바꾸기: 같은 이름이면 창이 그대로 있고 아무것도 덮어쓰지 않는다

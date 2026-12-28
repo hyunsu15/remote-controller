@@ -9,8 +9,10 @@ const fs = require('fs'), path = require('path'), { spawn } = require('child_pro
 const T = require('./lib/gui')('light');
 const WIN = process.platform === 'win32';
 const root = T.mk('server'), local = T.mk('local');
-for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(root, `파일${i}.txt`), 'x');
-const server = spawn('node', ['-e', `require(${JSON.stringify(path.join(__dirname, 'sftp-server.js'))}).startServer(2520, 'utf8', ${JSON.stringify(root)})`], { stdio: 'ignore', windowsHide: true });
+// 파일 3천 개는 만들고 지우는 데만 10초가 걸려, 있는 것처럼 답하게 한다
+fs.writeFileSync(path.join(root, '파일.txt'), 'x');
+const many = `const fs = require('fs'), path = require('path'), rd = fs.readdir, st = fs.statSync; fs.readdir = (d, cb) => rd(d, (e, n) => cb(e, e ? n : Array.from({ length: 3000 }, (_, i) => '파일' + i + '.txt'))); fs.statSync = (p, ...a) => st(String(p).replace(/파일\\d+\\.txt$/, '파일.txt'), ...a);`;
+const server = spawn('node', ['-e', `${many} require(${JSON.stringify(path.join(__dirname, 'sftp-server.js'))}).startServer(2520, 'utf8', ${JSON.stringify(root)})`], { stdio: 'ignore', windowsHide: true });
 process.on('exit', () => server.kill());
 fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '서버', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2520, username: 'test', encoding: 'utf8', localDir: local, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') }] }));
 
@@ -35,7 +37,7 @@ T.run(async ({ win, js, until, quiet, btn, check, press, sleep, shot }) => {
   check('입력하는 동안 커서가 깜빡임', await blink());
   await js(`TermLight.idle = 300; true`); await press('a');
   check('입력이 없으면 깜빡임만 멈춤', await until(`!App.active.term.options.cursorBlink`, 3000));
-  check('멈춰도 커서는 보임', await js(`(() => { const c = App.active.el.querySelector('.xterm-cursor'); return !!c && !c.classList.contains('xterm-cursor-blink') && !c.classList.contains('xterm-cursor-outline'); })()`));
+  check('멈춰도 커서는 보임', await until(`(() => { const c = App.active.el.querySelector('.xterm-cursor'); return !!c && !c.classList.contains('xterm-cursor-blink') && !c.classList.contains('xterm-cursor-outline'); })()`));
   await js(`TermLight.idle = 60000; true`); await press('b'); check('키를 누르면 다시 깜빡임', await blink());
 
   // 가려진 터미널: 출력이 쏟아져도 그리지 않고, 다시 보면 끝까지 나와 있음

@@ -4,6 +4,7 @@
  *   npx electron test/gui-main.js <출력폴더>
  * (테스트 서버가 실행 중이어야 함)
  */
+const S = require('./lib/servers');
 const { dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -18,22 +19,22 @@ const P = (id, name, group, protocol, port, encoding, color) => ({
 fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({
   version: 3,
   profiles: [
-    { id: 'p5', name: '비밀번호 목록 SSH', group: '개발', protocol: 'ssh', host: '127.0.0.1', port: 2222, username: 'test', encoding: 'utf8', color: '#61afef', pwMode: 'multi',
+    { id: 'p5', name: '비밀번호 목록 SSH', group: '개발', protocol: 'ssh', host: '127.0.0.1', port: S.port(2222), username: 'test', encoding: 'utf8', color: '#61afef', pwMode: 'multi',
       pwList: [{ id: 'l1', label: '작년 비밀번호', secretEnc: sec('old-pw-2025') }, { id: 'l2', label: '이번 분기', secretEnc: sec('테스트pw') }] },
-    P('p1', '테스트 SSH (UTF-8)', '개발', 'ssh', 2222, 'utf8', '#57c27a'),
-    P('p2', '레거시 SSH (EUC-KR)', '운영', 'ssh', 2223, 'euc-kr', '#e5605f'),
-    P('p3', 'FTP 서버 (UTF-8)', '개발', 'ftp', 2121, 'utf8', '#e5b84f'),
-    P('p4', '레거시 FTP (EUC-KR)', '운영', 'ftp', 2122, 'euc-kr', '#c678dd'),
-    P('p6', '만료 예고 서버', '운영', 'ssh', 2227, 'utf8', '#56b6c2'),
-    P('p7', '비밀번호 만료 서버', '운영', 'ssh', 2225, 'utf8', '#d19a66'),
+    P('p1', '테스트 SSH (UTF-8)', '개발', 'ssh', S.port(2222), 'utf8', '#57c27a'),
+    P('p2', '레거시 SSH (EUC-KR)', '운영', 'ssh', S.port(2223), 'euc-kr', '#e5605f'),
+    P('p3', 'FTP 서버 (UTF-8)', '개발', 'ftp', S.port(2121), 'utf8', '#e5b84f'),
+    P('p4', '레거시 FTP (EUC-KR)', '운영', 'ftp', S.port(2122), 'euc-kr', '#c678dd'),
+    P('p6', '만료 예고 서버', '운영', 'ssh', S.port(2227), 'utf8', '#56b6c2'),
+    P('p7', '비밀번호 만료 서버', '운영', 'ssh', S.port(2225), 'utf8', '#d19a66'),
   ],
 }));
 
 // 이전 실행이 남긴 업로드 흔적 정리
-for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(path.join(__dirname, 'root-euckr', '한글폴더', x), { recursive: true, force: true });
+for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(S.dir('root-euckr', '한글폴더', x), { recursive: true, force: true });
 
 // 깊은 폴더 (IDE 방식 압축 표시 / 빠른 찾기 점검용)
-const DEEP = path.join(__dirname, 'root-utf8', 'deep-proj');
+const DEEP = S.dir('root-utf8', 'deep-proj');
 fs.mkdirSync(path.join(DEEP, 'src', 'main', 'java', 'com', 'example', 'service', 'impl'), { recursive: true });
 fs.writeFileSync(path.join(DEEP, 'src', 'main', 'java', 'com', 'example', 'service', 'impl', 'UserServiceImpl.java'), 'class UserServiceImpl {}');
 fs.writeFileSync(path.join(DEEP, 'src', 'main', 'java', 'com', 'example', 'service', '주문서비스.java'), 'class A {}');
@@ -48,7 +49,7 @@ dialog.showSaveDialog = async (_w, o) => ({ canceled: false, filePath: path.join
 
 T.run(async ({ win, js, until, quiet, shot }) => {
   // 하던 일이 끝나고 화면이 멈출 때까지. 서버 응답을 놓치지 않게 넉넉히 보고, 길어도 ms 까지만
-  const wait = (ms) => quiet(ms, Math.min(400, ms / 2));
+  const wait = (ms) => quiet(ms, Math.min(120, ms / 2));
   // 무엇이 나타날지 알면 그것이 나올 때까지. 컴퓨터가 바쁘면 시간만 재서는 너무 일찍 본다
   const seen = async (cond) => { await until(cond, 20000); await wait(400); };
   const PW = ['.modal input[autocomplete=new-password]']; // 무작위로 만든 비밀번호는 늘 다르다
@@ -116,7 +117,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   await wait(500);
   await js(`(() => { const t = App.active; t.setAll(true); t.cmd.value = 'df -h'; t.run(); })(); true`);
   await wait(600);
-  await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='실행').click(); true`);
+  await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>/서버에서 실행$/.test(b.textContent)).click(); true`);
   await wait(2500);
   await shot('09-batch');
 
@@ -136,7 +137,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   // ===== 2차 기능 =====
   // 비밀번호 모음 자동 시도 (첫 후보 틀림 → 두 번째로 성공)
   await js(`window.__t5 = App.openTerminal(Profiles.byId('p5')); true`);
-  await wait(4500);
+  await seen(`__t5.state === 'open' && Profiles.byId('p5').pwList.some((x) => x.lastOk)`); await wait(600);
   await shot('11-pwlist-rotation-terminal');
   fact('pwlist term state: ' + await js(`__t5.state`) + ' lastOk=' + await js(`JSON.stringify(Profiles.byId('p5').pwList.map(x=>x.lastOk))`));
 
@@ -175,15 +176,15 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   await js(`window.__f3 = App.openFiles(Profiles.byId('p1')); true`);
   await files('__f3');
   await js(`__f3.remote.go('/deep-proj'); true`);
-  await wait(1800);
+  await seen(`__f3.remote.entries.some((e) => e.compact)`);
   fact('compact: ' + await js(`JSON.stringify(__f3.remote.entries.filter(e=>e.compact).map(e=>e.compact))`));
   await shot('14-compact-folders');
 
   // 빠른 찾기 (Ctrl+P)
   await js(`QuickOpen.open(__f3.remote); true`);
-  await wait(1500);
+  await seen(`/\\d/.test(document.querySelector('.qo-status')?.textContent || '')`); await wait(600);
   await js(`(() => { const i = document.querySelector('.qo-input'); i.value = 'usi'; i.dispatchEvent(new Event('input')); })(); true`);
-  await wait(500);
+  await seen(`document.querySelector('.qo-item .qo-name')?.textContent.startsWith('UserServiceImpl') || document.querySelector('.qo-item')?.textContent.includes('UserServiceImpl')`);
   await shot('15-quick-open');
   fact('quickopen first: ' + await js(`document.querySelector('.qo-item .qo-name') && document.querySelector('.qo-item').textContent`));
   await js(`document.querySelector('.qo-input').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); true`);
@@ -264,7 +265,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
     await js(`__t1.files.remote.go('/deep-proj'); true`);
     await wait(800);
     await js(`__t1.files.termCd(__t1.files.remote.cwd); true`);
-    await wait(800);
+    await seen(`__t1.cwd === '/deep-proj'`);
     fact('term files after cd: ' + await js(t1Text));
     await shot('15b2-terminal-files-panel');
     // 파일 패널 툴바를 끌어 위쪽에 놓기 → 자리 바꿈
@@ -301,20 +302,20 @@ T.run(async ({ win, js, until, quiet, shot }) => {
     await wait(300);
     fact('term files ctrl+` hides keeps session: shown=' + await js(`__t1.filesShown`) + ' state=' + await js(`__t1.files.state`));
     // 🔗 터미널→파일 따라가기: 터미널에서 cd 하면 원격 패널이 따라옴
-    await js(`__t1.toggleFiles(true); DockPrefs.follow = 't2f'; for (const d of Dock.all) d.drawFollow(); __t1.sendText("cd /english\\r"); true`);
-    await wait(1500);
+    await js(`__t1.toggleFiles(true); DockPrefs.follow = 't2f'; for (const d of Dock.all) d.drawFollow(); __t1.sendText("cd /한글폴더\\r"); true`);
+    await seen(`__t1.cwd === '/한글폴더' && __t1.files.remote.cwd === '/한글폴더'`);
     fact('follow t2f: term cwd=' + await js(`__t1.cwd`) + ' files remote=' + await js(`__t1.files.remote.cwd`) + ' btn=' + await js(`__t1.dock.followBtn.textContent`));
     await shot('15b5-follow-term-to-files');
     // 파일→터미널: 원격 패널에서 폴더를 옮기면 터미널이 cd
     await js(`DockPrefs.follow = 'f2t'; __t1.files.remote.go('/deep-proj'); true`);
-    await wait(1200);
+    await seen(`__t1.cwd === '/deep-proj'`);
     fact('follow f2t: term cwd=' + await js(`__t1.cwd`));
     await js(`DockPrefs.follow = 'off'; for (const d of Dock.all) d.drawFollow(); __t1.toggleFiles(false); true`);
     // 처음 열 때 먼저 열린 쪽 폴더: 터미널에서 cd 한 뒤 파일 패널을 처음 열면 그 폴더에서 시작
     await js(`window.__t8 = App.openTerminal(Profiles.byId('p1')); true`);
     await opened('__t8');
     await js(`__t8.sendText("cd /deep-proj\\r"); true`);
-    await wait(800);
+    await seen(`__t8.cwd === '/deep-proj'`);
     await js(`__t8.toggleFiles(true); true`);
     await seen(`__t8.files?.state === 'open' && __t8.files.remote.view.length > 0`);
     fact('files opened at term cwd: ' + await js(`__t8.files.remote.cwd`));
@@ -352,14 +353,14 @@ T.run(async ({ win, js, until, quiet, shot }) => {
 
   // ---- 로그 실시간 보기 ----
   {
-    const logF = path.join(__dirname, 'root-utf8', 'gui-앱.log');
+    const logF = S.dir('root-utf8', 'gui-앱.log');
     fs.writeFileSync(logF, Array.from({ length: 30 }, (_, i) => `2026-12-21 10:00:${String(i).padStart(2, '0')} INFO 요청 처리 ${i}`).join('\n') + '\n');
     await js(`App.activate(__f3); __f3.remote.go('/'); true`);
     await wait(800);
     await js(`window.__lt = null; __f3.openTail({ name: 'gui-앱.log', path: '/gui-앱.log' }).then(() => { window.__lt = App.tabs[App.tabs.length - 1]; }); true`);
     await seen(`window.__lt?.lines?.length > 0`);
     fs.appendFileSync(logF, '2026-12-21 10:01:00 ERROR 연결 실패 db\n2026-12-21 10:01:01 WARN 느린 응답\n2026-12-21 10:01:02 INFO 끝\n');
-    await wait(1200);
+    await seen(`__lt.lines.length >= 33`);
     fact('tail: kind=' + await js(`__lt && __lt.kind`) + ' state=' + await js(`__lt.state`) + ' lines=' + await js(`__lt.lines.length`) + ' err=' + await js(`__lt.out.querySelectorAll('.tl.err').length`) + ' warn=' + await js(`__lt.out.querySelectorAll('.tl.warn').length`));
     await js(`__lt.hl.value = '요청, db'; __lt.redraw(); true`);
     await wait(200);
@@ -369,7 +370,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
     fact('tail filter shows: ' + await js(`__lt.out.childElementCount`));
     await js(`__lt.setPaused(true); true`);
     fs.appendFileSync(logF, '2026-12-21 10:02:00 ERROR 멈춘 동안\n');
-    await wait(1200);
+    await seen(`/\\+1/.test(__lt.pauseBtn.textContent)`);
     fact('tail paused btn: ' + await js(`__lt.pauseBtn.textContent`));
     await shot('27b-tail-filter-paused');
     await js(`__lt.setPaused(false); App.closeTab(__lt); true`);
@@ -382,8 +383,8 @@ T.run(async ({ win, js, until, quiet, shot }) => {
 
   // ---- 서버 간 전송 (UTF-8 SSH → EUC-KR SSH) ----
   {
-    const srcF = path.join(__dirname, 'root-utf8', 'gui-보낼파일.txt');
-    const dstF = path.join(__dirname, 'root-euckr', 'gui-보낼파일.txt');
+    const srcF = S.dir('root-utf8', 'gui-보낼파일.txt');
+    const dstF = S.dir('root-euckr', 'gui-보낼파일.txt');
     fs.writeFileSync(srcF, '서버 간 전송 내용\n');
     fs.rmSync(dstF, { force: true });
     await js(`App.activate(__f3); __f3.remote.go('/'); __f1.remote.go('/'); true`);
@@ -491,7 +492,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   await shot('20-scripts-remote');
 
   // 빠른 연결
-  await js(`quickConnect('files', 'test@localhost:2222'); true`);
+  await js(`quickConnect('files', 'test@localhost:${S.port(2222)}'); true`);
   await wait(1000);
   // 빠른 연결은 비밀번호를 물어봄 → 입력 후 연결
   await js(`(() => { const i = [...document.querySelectorAll('.modal .pw-field input')].pop(); i.value = '테스트pw'; [...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='연결').click(); })(); true`);
@@ -531,7 +532,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
 
   // 지정 폴더로 다운로드 + 내용 변환(EUC-KR → UTF-8)
   const tmpDl = mk('dl');
-  const convSrc = path.join(__dirname, 'root-euckr', '변환테스트.txt');
+  const convSrc = S.dir('root-euckr', '변환테스트.txt');
   fs.writeFileSync(convSrc, require('iconv-lite').encode('안녕하세요 변환 테스트\r\n둘째 줄', 'euc-kr'));
   await js(`Settings.set('downloadMode','fixed'); Settings.set('downloadDir', ${JSON.stringify(tmpDl)}); true`);
   await js(`App.activate(__f1); __f1.convOn = true; __f1.conv.remote = 'euc-kr'; __f1.conv.local = 'utf8'; __f1.drawConv(); __f1.remote.go('/'); true`);
@@ -573,6 +574,6 @@ T.run(async ({ win, js, until, quiet, shot }) => {
 
   fs.rmSync(tmpLocal, { recursive: true, force: true });
   // 테스트 서버 폴더 원상복구
-  for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(path.join(__dirname, 'root-euckr', '한글폴더', x), { recursive: true, force: true });
+  for (const x of ['올릴폴더', '단일파일.txt']) fs.rmSync(S.dir('root-euckr', '한글폴더', x), { recursive: true, force: true });
   fs.rmSync(DEEP, { recursive: true, force: true });
 });

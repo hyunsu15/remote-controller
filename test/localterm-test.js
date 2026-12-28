@@ -67,7 +67,7 @@ async function ending(shell, bad) {
   const [a, b, c] = await Promise.all([open(shell), open(shell), open(shell)]);
   a.write(bad + '\r'); await sleep(200); await until(() => !a.busy); a.write('exit\r');
   execFileSync('taskkill', ['/f', '/pid', String(b.pty.pid)]); // 쉬는 중에 밖에서 끝냄
-  c.write('ping -n 60 127.0.0.1\r'); await sleep(300); c.inputAt -= 20 * 60000; // 20분 전에 친 명령이 도는 중
+  c.write('timeout /t 60\r'); /* gui-local 이 PING 을 세므로 다른 것으로 */ await sleep(300); c.inputAt -= 20 * 60000; // 20분 전에 친 명령이 도는 중
   execFileSync('taskkill', ['/f', '/pid', String(c.pty.pid)]);
   // 명령이 도는 채로 셸이 죽으면 윈도우가 콘솔을 닫는 데 하나에 1~12초 걸린다. 여러 개면 차례로 닫혀 더 늦다
   await until(() => a.ended && b.ended && c.ended, 60000);

@@ -5,7 +5,7 @@
   - 127.0.0.1:2121  UTF-8
   - 127.0.0.1:2122  EUC-KR (파일명이 EUC-KR 바이트로 오감)
   계정: test / 테스트pw
-  다른 작업 폴더에서 이미 띄워 두었으면 RM_FTP_PORT=2473 처럼 첫 포트를 바꿔 띄운다 (시험도 같은 환경 변수로)
+  포트와 폴더는 test/lib/servers.js 와 같은 환경 변수를 따른다 (RM_SERVER_SHIFT, RM_SERVER_DIR)
 """
 import os
 import threading
@@ -14,8 +14,8 @@ from pyftpdlib.handlers import FTPHandler
 from pyftpdlib.ioloop import IOLoop
 from pyftpdlib.servers import FTPServer
 
-BASE = os.path.dirname(os.path.abspath(__file__))
-PORT = int(os.environ.get("RM_FTP_PORT", 2121))
+BASE = os.environ.get("RM_SERVER_DIR") or os.path.dirname(os.path.abspath(__file__))
+PORT = 2121 + int(os.environ.get("RM_SERVER_SHIFT") or 0)
 
 
 def run(port, enc, root):

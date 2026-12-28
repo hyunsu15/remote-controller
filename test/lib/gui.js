@@ -7,7 +7,7 @@
  *   T.run(async ({ js, until, check, quiet, shot, key, btn }) => { … });
  *
  * 기다리기: 시간을 정해 기다리는 sleep 대신 until(조건) 이나 quiet() 를 쓴다.
- *   quiet() 는 앱이 하던 일(화면 ↔ 메인 요청)이 끝나고 화면이 더 바뀌지 않을 때까지 기다린다.
+ *   quiet() 는 앱이 하던 일(화면 ↔ 메인 요청, 곧 울릴 타이머)이 끝나고 화면이 더 바뀌지 않을 때까지 기다린다.
  *   "아무 일도 일어나지 않는다" 를 볼 때처럼 시간이 꼭 필요할 때만 sleep 을 쓴다.
  */
 const { app, ipcMain, nativeImage } = require('./quiet').electron;
@@ -18,9 +18,9 @@ const REPO = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 진행 중인 화면 → 메인 요청 수. main.js 를 읽기 전에 감싸 둔다 */
-let pending = 0;
+const pending = new Map(); let calls = 0;
 const handle = ipcMain.handle.bind(ipcMain);
-ipcMain.handle = (ch, fn) => handle(ch, async (...a) => { pending++; try { return await fn(...a); } finally { pending--; } });
+ipcMain.handle = (ch, fn) => handle(ch, async (...a) => { const id = ++calls; pending.set(id, Date.now()); try { return await fn(...a); } finally { pending.delete(id); } });
 
 module.exports = function gui(name, { timeout = 150000 } = {}) {
   const arg = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
@@ -31,11 +31,14 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   fs.mkdirSync(OUT, { recursive: true });
   for (const n of fs.readdirSync(OUT)) fs.rmSync(path.join(OUT, n), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   // 폴더 이름이 늘 같아야 화면 비교에서 경로가 달라 보이지 않는다. 작업 폴더마다 따로 두어 동시에 돌려도 섞이지 않게
-  const tmp = path.join(fs.realpathSync.native(os.tmpdir()), 'rm-test-' + crypto.createHash('md5').update(REPO).digest('hex').slice(0, 6), name);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  let tmp = path.join(fs.realpathSync.native(os.tmpdir()), 'rm-test-' + crypto.createHash('md5').update(path.resolve(REPO)).digest('hex').slice(0, 6), name);
+  // 앞서 돈 것을 백신 등이 아직 잡고 있어 지우지 못하면 옆에 새로 만든다
+  for (const at = tmp, i = [1]; ; tmp = at + ++i[0]) { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); break; } catch (e) { if (i[0] > 5) throw e; } }
   const mk = (n) => { let d = path.join(tmp, n); for (let i = 2; fs.existsSync(d); i++) d = path.join(tmp, n + i); fs.mkdirSync(d, { recursive: true }); return d; };
   const ud = mk('userdata');
   app.setPath('userData', ud);
+  app.setPath('downloads', mk('downloads')); // 처음 여는 내 PC 폴더: 테스트가 진짜 다운로드 폴더를 열지 않게
+  fs.writeFileSync(path.join(app.getPath('downloads'), '받은 파일.txt'), '시험\n');
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // 다른 창에 가려도 화면을 그리게
 
   const log = []; let failed = 0, passed = 0, started = false, ended = false;
@@ -61,7 +64,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     seen[label] = now;
     if (!accept) check(label, now === known[label], { 기준: known[label], 지금: now });
   };
-  const wait = async (fn, ms = 9000) => { const t = Date.now(); for (;;) { if (await fn()) return true; if (Date.now() - t > ms) return false; await sleep(40); } };
+  const wait = async (fn, ms = 15000) => { const t = Date.now(); for (;;) { if (await fn()) return true; if (Date.now() - t > ms) return false; await sleep(Math.min(40, 5 + (Date.now() - t) / 5)); } };
 
   const finish = (win, code) => {
     if (ended) return; ended = true;
@@ -84,11 +87,15 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     const wc = win.webContents;
     const js = (c) => wc.executeJavaScript(c, true);
     const until = (c, ms) => wait(typeof c === 'function' ? c : () => js(`!!(${c})`), ms);
-    /** 앱이 조용해질 때까지: 요청이 없고 화면이 calm ms 동안 그대로면 끝. 길어도 max 까지 */
-    const quiet = async (max = 3000, calm = 90) => {
-      const t = Date.now();
-      await js('window.__changed = performance.now(); true'); // 방금 보낸 키·클릭이 화면에 닿을 틈을 준다
-      await wait(async () => pending === 0 && await js(`performance.now() - (window.__changed || 0) > ${calm}`), max);
+    /** 앱이 조용해질 때까지: 요청이 없고 화면이 calm ms 동안 그대로면 끝. 길어도 max 까지. fresh: 방금 키·클릭을 보냈으면 그것이 화면에 닿을 틈을 준다 */
+    const quiet = async (max = 3000, calm = 25, fresh = true) => {
+      const t = Date.now(), rest = () => js(`window.__timers?.size ? 10 : ${calm} - (performance.now() - (window.__changed || 0))`); // 마지막으로 바뀐 뒤 얼마나 더 기다리면 되는지
+      if (fresh) await js('window.__changed = performance.now(); true');
+      for (let left = fresh ? calm : await rest(); Date.now() - t < max; left = await rest()) {
+        // 요청이 남아 있으면 더 기다린다. 다만 화면도 멈춘 채 1초가 넘은 요청은 사용자의 답을 기다리는 것(확인 창)으로 본다
+        if (left <= 0) { if ([...pending.values()].every((at) => Date.now() - at > 1000)) break; left = 10; }
+        await sleep(left + 2);
+      }
       return Date.now() - t;
     };
     const press = async (keyCode, modifiers = [], char = keyCode === 'Return') => {
@@ -121,22 +128,25 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
 
     /** 화면을 찍고 지난번 기준과 비교한다. 매번 달라지는 날짜·속도·알림은 가린다. mask: 더 가릴 곳, see: 가리지 않을 곳 (선택자) */
     const shot = async (n, { mask = [], see = [] } = {}) => {
-      await quiet(1500);
+      await quiet(1500, 25, false);
       const hide = ['.c-mtime', '.xspeed', '.xterm-cursor', '#toasts', ...mask].filter((x) => !see.includes(x)).join(',');
       const css = await wc.insertCSS(`${hide}{visibility:hidden!important} *{caret-color:transparent!important;animation:none!important;transition:none!important}`);
       await freeze();
       // 바꾼 스타일이 그려진 다음에 찍는다 (안 그러면 그 전 화면이 찍힘)
-      await Promise.race([js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'), sleep(300)]); await sleep(40);
+      await Promise.race([js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'), sleep(300)]);
       let img = null;
       try { for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } } finally { await wc.removeInsertedCSS(css); await thaw(); }
       if (!img) { log.push('(화면을 찍지 못함: ' + n + ')'); return; }
       const file = path.join(OUT, n + '.png'), base = path.join(BASE, n + '.png');
+      // 대부분은 기준과 똑같다: 그림 파일로 만들지 않고 해시만 견준다
+      const sum = crypto.createHash('sha1').update(img.toBitmap()).digest('hex'), mark = base + '.sha1';
+      if (!accept && fs.existsSync(mark) && fs.readFileSync(mark, 'utf8') === sum) return;
       fs.writeFileSync(file, img.toPNG());
-      if (accept || !fs.existsSync(base)) { fs.mkdirSync(BASE, { recursive: true }); fs.copyFileSync(file, base); return; }
+      if (accept || !fs.existsSync(base)) { fs.mkdirSync(BASE, { recursive: true }); fs.copyFileSync(file, base); fs.writeFileSync(mark, sum); return; }
       const raw = (i) => ({ ...i.getSize(), data: i.toBitmap() });
       const old = nativeImage.createFromPath(base), now = nativeImage.createFromPath(file);
       const r = compare(raw(old), raw(now));
-      if (!r.changed) return;
+      if (!r.changed) { fs.writeFileSync(mark, sum); return; }
       if (r.box) {
         const c = crop(r.box, now.getSize().width, now.getSize().height);
         fs.writeFileSync(path.join(OUT, n + '.before.png'), old.crop(c).toPNG());
@@ -159,7 +169,12 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
       if (started) return; started = true; stage = '화면 읽는 중';
       const h = helpers(win);
       const timer = setTimeout(() => { failed++; log.push(`FAIL 시간 초과 (${timeout / 1000}초)`); finish(win, 2); }, timeout);
-      win.webContents.on('dom-ready', () => h.js(`window.__errors = []; window.__changed = performance.now();
+      // __timers: 0.25초 안에 울릴 타이머. 타이머가 타이머를 거는 되풀이(진행률 등)는 세 번째부터 세지 않는다
+      win.webContents.on('dom-ready', () => h.js(`window.__timers = new Set(); { const set = window.setTimeout, clear = window.clearTimeout; let deep = 0;
+        window.setTimeout = (fn, ms, ...a) => { const d = deep + 1; if (typeof fn !== 'function' || ms > 250 || d > 3) return set(fn, ms, ...a);
+          const id = set(() => { const was = deep; deep = d; try { fn(...a); } finally { deep = was; __timers.delete(id); } }, ms); __timers.add(id); return id; };
+        window.clearTimeout = (id) => { __timers.delete(id); clear(id); }; }
+        window.__errors = []; window.__changed = performance.now();
         addEventListener('error', (e) => __errors.push(e.message)); addEventListener('unhandledrejection', (e) => __errors.push('rejection: ' + (e.reason && e.reason.message || e.reason)));
         new MutationObserver(() => { window.__changed = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); true`));
       win.webContents.once('did-finish-load', async () => {

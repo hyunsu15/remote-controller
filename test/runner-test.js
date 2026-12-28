@@ -2,7 +2,7 @@
 /** 테스트 실행기 자체 점검: 관련 테스트 고르기, 실패 줄 뽑기, 화면 비교 */
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { parseArgs, failures, countPass, discover, pool } = require('./run');
-const { select, SRC } = require('./lib/select');
+const { select, stale, SRC } = require('./lib/select');
 const { compare, crop } = require('./lib/shots');
 const ROOT = path.join(__dirname, '..'), tests = discover();
 let pass = 0, fail = 0;
@@ -28,9 +28,15 @@ t('동시에 돌아도 되게 테스트마다 포트가 다름', () => {
   const by = {};
   for (const x of tests) {
     const code = fs.readFileSync(x.file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
-    for (const p of new Set(code.match(/(?<![\d.\-:\/])2[2-6]\d\d(?![\d.\-])/g))) if (!/^222[2-7]$/.test(p)) (by[p] = by[p] || []).push(x.name); // 2222~2227 은 같이 쓰는 시험 서버
+    for (const p of new Set(code.match(/(?<![\d.\-:\/])2[2-6]\d\d(?![\d.\-])/g))) if (!/^222[2-7]$/.test(p)) (by[p] = by[p] || []).push(x.name); // 2222~2227 은 S.port() 로 테스트마다 옮겨 쓴다
   }
   assert.deepEqual(Object.entries(by).filter(([, n]) => n.length > 1), []); assert(Object.keys(by).length > 20);
+});
+t('지난번에 통과한 뒤로 바뀐 것만', () => {
+  const was = { 'src/renderer/sync.js': 'a', 'src/main/xml.js': 'a' }, passed = Object.fromEntries(tests.filter((x) => x.name !== 'gui-term').map((x) => [x.name, was]));
+  assert.deepEqual([...stale(ROOT, tests, passed, was)], ['gui-term']); // 통과한 적이 없는 것
+  const s = stale(ROOT, tests, passed, { ...was, 'src/renderer/sync.js': 'b' }); assert(s.has('gui-sync') && !s.has('gui-cloud') && !s.has('edit-test'));
+  assert.equal(stale(ROOT, tests, passed, { ...was, 'package.json': 'x' }).size, tests.length);
 });
 t('인수', () => { assert.deepEqual(parseArgs(['--changed', 'main', '--shard', '2/3', 'edit']), { names: ['edit'], changed: true, base: 'main', shard: [2, 3] }); assert.throws(() => parseArgs(['--shard', '4/3'])); assert.throws(() => parseArgs(['--모름'])); });
 t('화면 비교: 같음 / 미세한 차이 / 달라진 곳', () => {

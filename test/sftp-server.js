@@ -373,17 +373,17 @@ module.exports = { startServer, USER, PASS };
 // 직접 실행할 때만 기본 서버들을 띄운다 (test/integration4.js 는 따로 띄움)
 if (require.main === module && process.argv[2] === 'pwtest') {
   // test/integration4.js 가 매번 새로 띄우는 비밀번호 변경 시험 서버 (비밀번호가 처음 상태)
-  const base = __dirname;
-  startServer(2235, 'utf8', path.join(base, 'root-utf8'), { expire: 'shell' });
-  startServer(2236, 'utf8', path.join(base, 'root-utf8'), { expire: 'kbd' });
-  startServer(2237, 'utf8', path.join(base, 'root-utf8'), { warn: 5 });
+  const S = require('./lib/servers');
+  startServer(2235, 'utf8', S.dir('root-utf8'), { expire: 'shell' });
+  startServer(2236, 'utf8', S.dir('root-utf8'), { expire: 'kbd' });
+  startServer(2237, 'utf8', S.dir('root-utf8'), { warn: 5 });
 } else if (require.main === module) {
-  const base = __dirname;
-  startServer(2222, 'utf8', path.join(base, 'root-utf8'));
-  startServer(2223, 'euc-kr', path.join(base, 'root-euckr'));
-  startServer(2224, 'mixed', path.join(base, 'root-mixed'));
+  const S = require('./lib/servers');
+  startServer(S.port(2222), 'utf8', S.dir('root-utf8'));
+  startServer(S.port(2223), 'euc-kr', S.dir('root-euckr'));
+  startServer(S.port(2224), 'mixed', S.dir('root-mixed'));
   // 비밀번호 변경 시험용 (비밀번호가 바뀌면 서버를 다시 켤 때까지 새 비밀번호로만 들어감)
-  startServer(2225, 'utf8', path.join(base, 'root-utf8'), { expire: 'shell' });
-  startServer(2226, 'utf8', path.join(base, 'root-utf8'), { expire: 'kbd' });
-  startServer(2227, 'utf8', path.join(base, 'root-utf8'), { warn: 5 });
+  startServer(S.port(2225), 'utf8', S.dir('root-utf8'), { expire: 'shell' });
+  startServer(S.port(2226), 'utf8', S.dir('root-utf8'), { expire: 'kbd' });
+  startServer(S.port(2227), 'utf8', S.dir('root-utf8'), { warn: 5 });
 }

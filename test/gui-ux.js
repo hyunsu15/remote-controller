@@ -229,7 +229,7 @@ T.run(async ({ win, js, until, quiet, sleep, title, shot, check }) => {
   check('파일이 있으면 안내 없음', await note() === '');
   await go('/빈폴더'); check('빈 폴더 안내', await until(async () => await note() === '빈 폴더입니다.'), await note());
   await js(`(() => { const p = ${F}.remote; if (p.showHidden) p.toggleHidden(); })()`);
-  await go('/숨김만'); check('숨김 파일만 있을 때', /숨김 파일만 1개/.test(await note()), await note());
+  await go('/숨김만'); check('숨김 파일만 있을 때', await until(async () => /숨김 파일만 1개/.test(await note())), await note());
   await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent === '숨김 파일 보기').click(); true`); check('버튼으로 숨김 파일 보기', await js(`${F}.remote.view.length === 1`)); await js(`${F}.remote.toggleHidden(); true`);
   await go('/'); await filter('깊은'); check('찾는 이름이 없을 때', /"깊은"/.test(await note()), await note()); await shot('07d-none');
   await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent.includes('하위 폴더까지')).click(); true`);
@@ -247,7 +247,7 @@ T.run(async ({ win, js, until, quiet, sleep, title, shot, check }) => {
   const tabMenu = () => js(`(() => { const t = App.active; App.tabMenu(t, { clientX: 300, clientY: 20 }); const m = document.querySelector('#ctxMenu'); return { items: [...m.querySelectorAll('.ctx-item > span:first-child')].map(x => x.textContent), off: m.querySelectorAll('.disabled').length, scroll: m.scrollHeight > m.clientHeight + 1 }; })()`);
   let tm = await tabMenu(); check('탭 하나일 때 메뉴', tm.items[0] === '같은 연결 새 탭' && tm.items.indexOf('닫기') < 6 && !tm.off && !tm.items.some((x) => /다른 탭|오른쪽 탭|왼쪽 탭|모두 닫기/.test(x)), tm); await js(`hideMenu(); true`);
   await js(`App.openBatch ? App.openBatch() : document.querySelector('#btnBatch').click(); document.querySelector('#btnScripts').click(); App.activate(App.tabs[1]); App.activate(App.tabs[0]); true`); await quiet();
-  tm = await tabMenu(); const at = (x) => tm.items.findIndex((y) => y.startsWith(x)); check('여러 탭: 스크롤 없이, 드문 닫기는 맨 아래', !tm.scroll && !tm.off && at('다른 탭 모두 닫기') === at('닫기') + 1 && at('오른쪽 탭') > at('서버 편집') && at('모두 닫기') === tm.items.length - 1, tm); await shot('07h-tabmenu'); await js(`hideMenu(); true`);
+  tm = await tabMenu(); const at = (x) => tm.items.findIndex((y) => y.startsWith(x)); check('여러 탭: 스크롤 없이, 드문 닫기는 맨 아래', !tm.scroll && !tm.off && at('다른 탭 모두 닫기') === at('⏏ 연결 끊기') + 1 && at('오른쪽 탭') > at('서버 편집') && at('모두 닫기') === tm.items.length - 1, tm); await shot('07h-tabmenu'); await js(`hideMenu(); true`);
   await closeAll();
 
   // 가져오기

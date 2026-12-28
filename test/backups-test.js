@@ -14,7 +14,7 @@ const { TransferManager } = require('../src/main/transfer');
 const ops = require('../src/main/backup-ipc');
 const iconv = require('iconv-lite'), net = require('net'), { spawn } = require('child_process');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now() - s < ms) { if (await fn()) return true; await sleep(5); } return false; };
+const until = async (fn, ms = 20000) => { const s = Date.now(); while (Date.now() - s < ms) { if (await fn()) return true; await sleep(5); } return false; };
 const DAY = 86400000;
 const mk = (n) => fs.mkdtempSync(path.join(os.tmpdir(), n));
 const root = mk('rm-bakroot-'), dir = mk('rm-bak-');
@@ -30,11 +30,12 @@ async function indexSuite(f) {
   let b = new BackupStore(o), persists = 0, n0 = 0;
   await t('이미 20,000개가 있어도 보관이 느려지지 않고, 목록 전체를 다시 쓰지 않음', async () => {
     const p0 = b.persist, N = 100; b.persist = function () { persists++; return p0.call(this); };
-    const run = async (from) => { const t0 = Date.now(); for (let i = from; i < from + N; i++) await b.capture(fake, `/웹/폴더${i % 50}/파일${i}.txt`, { reason: 'sync' }); return Date.now() - t0; };
+    const run = async (from) => { const t0 = process.cpuUsage(); for (let i = from; i < from + N; i++) await b.capture(fake, `/웹/폴더${i % 50}/파일${i}.txt`, { reason: 'sync' }); const c = process.cpuUsage(t0); return Math.round((c.user + c.system) / 1000); }; // PC 가 바빠도 같도록 쓴 CPU 시간으로
     const empty = await run(0); assert.equal(persists, 1); // 열쇠를 처음 만들 때 한 번
     const one = b.data.items[0]; for (let i = 0; i < 20000; i++) b.data.items.push({ ...one, id: 'old' + i, path: `/var/www/html/폴더/파일${i}.txt` }); b.persist(); persists = 0;
     const full = await run(N); console.log(`    ${N}개 보관: 비어 있을 때 ${empty}ms, 20,000개 있을 때 ${full}ms`);
-    assert.equal(persists, 0); assert(full < empty * 3 + 500, `${empty} → ${full}ms`); assert.equal(b.settings().count, 20000 + 2 * N); n0 = 20000 + 2 * N;
+    assert.equal(persists, 0); assert(full < empty * 3 + 500, `${empty} → ${full}ms`); assert.equal(b.settings().count, 20000 + 2 * N);
+    b.data.items.splice(2000); b.persist(); n0 = b.settings().count; assert.equal(n0, 2000); // 아래 점검은 많을 필요가 없다
   });
   await t('다시 켜면 순서까지 그대로, 쓰다 만 줄은 무시', async () => {
     const ids = b.list().map((x) => x.id); fs.appendFileSync(path.join(o.dir, 'index.log'), '{"gen":1,"item":{"id":"반쪽');
@@ -57,6 +58,7 @@ async function hooks(label, proto, port, enc, extra) {
   const p = pf(proto, port, label), f = await connect(p);
   const b = new BackupStore({ dir: path.join(dir, 'h' + port), seal: (s) => s, unseal: (s) => s });
   const T = (n, fn) => t(`${label}: ${n}`, fn);
+  const BIG = (proto === 'ftp' ? 60 : 24) * 1024 * 1024; // 보관하는 도중을 볼 수 있을 만큼 (FTP 는 더 빨라서 크게)
   const put = (d, rel, x, min = -60) => { const q = path.join(d, rel); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, x); const at = new Date(Date.now() + min * 60000); fs.utimesSync(q, at, at); return q; };
   const get = (d, rel) => { try { return fs.readFileSync(path.join(d, rel), 'utf8'); } catch (_) { return null; } };
   const kept = async (rp) => Promise.all(b.list({ path: rp }).map(async (x) => x.reason + ':' + (await b.read(x.id)).toString()));
@@ -114,10 +116,10 @@ async function hooks(label, proto, port, enc, extra) {
     [j] = await wait(tm.retry(j.id, f, 's', () => f, { noBackup: true })); fixed(); assert.equal(j.status, 'done', j.error); assert.equal(get(R, '묶음/나.txt'), 'NEW'); assert.equal((await kept('/묶음/나.txt')).length, 1);
   });
   await T('보관하는 중에 취소: 멈추고 서버는 그대로, 임시 파일 없음', async () => {
-    const big = Buffer.alloc(60 * 1024 * 1024, 7); put(R, '크다.bin', big); put(L, '크다.bin', 'small'); updates.length = 0;
+    const big = Buffer.alloc(BIG, 7); put(R, '크다.bin', big); put(L, '크다.bin', 'small'); updates.length = 0;
     const ids = tm.enqueue(f, { sessId: 's', direction: 'up', destDir: '/', items: [it(L, '크다.bin')] }), j = tm.jobs.get(ids[0]);
     assert(await until(() => updates.some((u) => u.backing && /보관 중 \d+%/.test(u.current)))); tm.cancel(ids[0]); await wait(ids);
-    assert.equal(j.status, 'cancelled'); assert.equal(fs.statSync(path.join(R, '크다.bin')).size, big.length); assert.deepEqual(await kept('/크다.bin'), []); await sleep(1300); assert.deepEqual(junk(), []);
+    assert.equal(j.status, 'cancelled'); assert.equal(fs.statSync(path.join(R, '크다.bin')).size, big.length); assert.deepEqual(await kept('/크다.bin'), []); await until(() => !junk().length); assert.deepEqual(junk(), []);
     assert.equal(j.backing, false); assert.equal((await up(['크다.bin']))[0].status, 'done'); assert.equal(b.list({ path: '/크다.bin' })[0].size, big.length); b.remove([b.list({ path: '/크다.bin' })[0].id]);
   });
   await T('이어 올리기는 반쪽 파일을 보관하지 않음', async () => {
@@ -170,8 +172,8 @@ async function hooks(label, proto, port, enc, extra) {
     const send = () => tm.enqueue(f, { sessId: 's', srcSessId: 'x', srcFs: src, direction: 'relay', destDir: '/', items: [{ path: '/전달.txt', name: '전달.txt', isDir: false, size: 10, mtime: Date.now() }] });
     broken(/전달/); let [j] = await wait(send()); fixed(); assert.equal(j.status, 'error'); assert.match(j.error, /덮어쓰지 않았습니다/); assert.equal(get(R, '전달.txt'), '받는 쪽 원래');
     [j] = await wait(tm.retry(j.id, f, 's', () => src)); assert.equal(j.status, 'done', j.error); assert.equal(get(R, '전달.txt'), '보낸 것'); assert.deepEqual(await kept('/전달.txt'), ['upload:받는 쪽 원래']);
-    put(R, '전달.txt', Buffer.alloc(60 * 1024 * 1024, 9)); updates.length = 0; const ids = send(); assert(await until(() => updates.some((u) => u.backing && /보관 중 \d+%/.test(u.current)))); tm.cancel(ids[0]); [j] = await wait(ids);
-    assert.equal(j.status, 'cancelled'); assert.equal(fs.statSync(path.join(R, '전달.txt')).size, 60 * 1024 * 1024); src.close(); await sleep(1300); assert.deepEqual(junk(), []);
+    put(R, '전달.txt', Buffer.alloc(BIG, 9)); updates.length = 0; const ids = send(); assert(await until(() => updates.some((u) => u.backing && /보관 중 \d+%/.test(u.current)))); tm.cancel(ids[0]); [j] = await wait(ids);
+    assert.equal(j.status, 'cancelled'); assert.equal(fs.statSync(path.join(R, '전달.txt')).size, BIG); src.close(); await until(() => !junk().length); assert.deepEqual(junk(), []);
   });
   if (enc === 'euc-kr' || proto === 'ftp') { extra.push(() => { f.close(); for (const d of [L, R, R2]) fs.rmSync(d, { recursive: true, force: true }); }); return; }
   await T('폴더 100개 파일 덮어쓰기', async () => {

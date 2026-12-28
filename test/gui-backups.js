@@ -1,6 +1,6 @@
 'use strict';
 /**
- * GUI 점검: 서버 파일의 이전 버전. 목록·비교(UTF-8/EUC-KR, 글자 아닌 파일)·되돌리기·내 PC 에 저장, 지운 파일 찾기와 한꺼번에 되돌리기,
+ * GUI 점검: 서버 파일의 이전 버전. 목록·비교(UTF-8/EUC-KR, 글자 아닌 파일)·되돌리기·내 PC 에 저장, 삭제한 파일 찾기와 한꺼번에 되돌리기,
  *          지우기 전 안내, 보관하지 못했을 때(고치기·전송·삭제·옮기기)의 물음, 보관 중 취소, 설정의 켜기/끄기와 모두 지우기, 창 배치.
  *   npx electron test/gui-backups.js <출력폴더>
  * 시험 서버(2475, 2476)와 폴더를 스스로 만들어 쓴다. 실패가 있으면 종료 코드 1.
@@ -48,7 +48,7 @@ T.run(async ({ win, js, until, wait, quiet, sleep, type, shot, check }) => {
   const rows = () => js(`[...${TOP}.querySelectorAll('.bak-row')].map(r => [...r.children].slice(0, -1).map(x => x.textContent))`);
   const act = (i, t) => js(`[...[...${TOP}.querySelectorAll('.bak-row')][${i}].querySelectorAll('.bak-act button')].find(b => b.textContent.startsWith(${JSON.stringify(t)})).click(); true`);
   const versions = async (name, n) => { await refresh(); await menu(name); await pick('이전 버전'); await titled('/^이전 버전 —/'); await until(`${TOP}.querySelectorAll('.bak-row').length === ${n} && !/읽는 중/.test(${TOP}.textContent)`, 4000); };
-  const gone = async () => { await refresh(); await menu(null); await pick('지운 파일'); await until(`/파일 \\d+개/.test(${TOP}?.querySelector('.sync-sum')?.textContent || '')`); };
+  const gone = async () => { await refresh(); await menu(null); await pick('삭제한 파일'); await until(`/파일 \\d+개/.test(${TOP}?.querySelector('.sync-sum')?.textContent || '')`); };
   /** 창이 화면 안에 있고, 줄이 가로로 넘치지 않고, 단추가 줄·창 밖으로 잘리거나 두 줄이 되지 않는지 */
   const fits = () => js(`(() => { const m = ${TOP}.querySelector('.modal'), r = m.getBoundingClientRect(), bad = [];
     if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) bad.push('창이 화면 밖');
@@ -124,21 +124,21 @@ T.run(async ({ win, js, until, wait, quiet, sleep, type, shot, check }) => {
   await move(); await titled('/^이동$/'); await btn('이동'); await titled('/같은 이름/'); await btn('덮어쓰기'); check('옮기며 덮어씀', await wait(() => get(root, '대상/옮김.txt') === '옮겨 온 것') && store.list({ path: '/대상/옮김.txt' })[0].reason === 'move');
 
   // 지우기: 안내, 보관하지 못했을 때, 폴더째 되돌리기
-  await refresh(); await sel(['홀로.txt', '지울폴더']); await js(`${F}.remote.remove(); true`); await titled('/영구 삭제/');
+  await refresh(); await sel(['홀로.txt', '지울폴더']); await js(`${F}.remote.remove(); true`); await titled('/서버에서 삭제/');
   check('지우기 전에 무엇이 보관되는지 알림', /30일 동안 보관합니다 \(폴더 안의 파일 2개/.test(await body()) && !/되돌릴 수 없습니다/.test(await body()) && await focus() === '취소', [await body(), await focus()]); await shot('05-delete');
-  broken = /나\.txt/; await btn('영구 삭제'); check('보관하지 못한 것은 지우지 않고 물음', await titled('/보관하지 못했습니다/') && /^1개는.*지울폴더/s.test(await body()) && await focus() === '그대로 두기', [await body(), await focus()]);
+  broken = /나\.txt/; await btn('삭제'); check('보관하지 못한 것은 지우지 않고 물음', await titled('/보관하지 못했습니다/') && /^1개는.*지울폴더/s.test(await body()) && await focus() === '그대로 두기', [await body(), await focus()]);
   await btn('그대로 두기'); await quiet(); check('나머지만 지워짐', get(root, '홀로.txt') === null && get(root, '지울폴더/나.txt') === '나 내용'); broken = null;
-  await refresh(); await sel(['지울폴더']); await js(`${F}.remote.remove(); true`); await titled('/영구 삭제/'); await btn('영구 삭제'); check('폴더를 지움', await wait(() => !fs.existsSync(path.join(root, '지울폴더'))));
+  await refresh(); await sel(['지울폴더']); await js(`${F}.remote.remove(); true`); await titled('/서버에서 삭제/'); await btn('삭제'); check('폴더를 지움', await wait(() => !fs.existsSync(path.join(root, '지울폴더'))));
   await quiet(); await gone(); r = await rows();
-  check('지운 파일 목록 (폴더째 지운 것도)', r.map((x) => x[0]).sort().join() === '지울폴더/나.txt,지울폴더/하위/가.txt,홀로.txt' && r.every((x) => x[1] === '지워짐' && /삭제 전/.test(x[2])), r);
-  check('지운 파일 창 배치', !(await fits()), await fits()); await shot('06-deleted');
+  check('삭제한 파일 목록 (폴더째 지운 것도)', r.map((x) => x[0]).sort().join() === '지울폴더/나.txt,지울폴더/하위/가.txt,홀로.txt' && r.every((x) => x[1] === '삭제됨' && /삭제 전/.test(x[2])), r);
+  check('삭제한 파일 창 배치', !(await fits()), await fits()); await shot('06-deleted');
   win.setSize(900, 620); await quiet(); check('작은 창에서도 넘치지 않음', !(await fits()), await fits()); await shot('07-deleted-small'); win.setSize(1280, 800); await quiet();
   await js(`(() => { const i = ${TOP}.querySelector('.filter-input'); i.value = '지울폴더'; i.dispatchEvent(new Event('input')); return true; })()`);
-  check('거르면 단추의 개수도 바뀜', await js(`[...${TOP}.querySelectorAll('.sync-opts button')][0].textContent`) === '지운 파일 모두 되돌리기 (2개)');
-  await js(`[...${TOP}.querySelectorAll('.sync-opts button')][0].click(); true`); await titled('/^지운 파일 되돌리기/'); await btn('되돌리기');
-  check('폴더째 한꺼번에 되돌림', await wait(() => get(root, '지울폴더/하위/가.txt') === '가 내용' && get(root, '지울폴더/나.txt') === '나 내용')); await until(`/지운 파일 0개/.test(${TOP}.querySelector('.sync-sum').textContent)`);
+  check('거르면 단추의 개수도 바뀜', await js(`[...${TOP}.querySelectorAll('.sync-opts button')][0].textContent`) === '삭제한 파일 모두 되돌리기 (2개)');
+  await js(`[...${TOP}.querySelectorAll('.sync-opts button')][0].click(); true`); await titled('/^삭제한 파일 되돌리기/'); await btn('되돌리기');
+  check('폴더째 한꺼번에 되돌림', await wait(() => get(root, '지울폴더/하위/가.txt') === '가 내용' && get(root, '지울폴더/나.txt') === '나 내용')); await until(`/삭제한 파일 0개/.test(${TOP}.querySelector('.sync-sum').textContent)`);
   await js(`(() => { const c = ${TOP}.querySelector('input[type=checkbox]'); c.click(); const i = ${TOP}.querySelector('.filter-input'); i.value = ''; i.dispatchEvent(new Event('input')); return true; })()`); r = await rows();
-  check('"지운 파일만"을 끄면 서버에 있는 것도', r.some((x) => x[0] === '설정 파일.conf' && x[1] === '서버에 있음') && r.some((x) => x[0] === '홀로.txt' && x[1] === '지워짐'), r); await closeAll();
+  check('"삭제한 파일만"을 끄면 서버에 있는 것도', r.some((x) => x[0] === '설정 파일.conf' && x[1] === '서버에 있음') && r.some((x) => x[0] === '홀로.txt' && x[1] === '삭제됨'), r); await closeAll();
 
   // 서버 간 전송
   await js(`App.goServer(Profiles.byId('b')); true`); await until(`App.active.profile?.id === 'b' || App.tabs.length === 2`); await until(both, 15000); await quiet(); put(root, '보냄.txt', '첫 서버');

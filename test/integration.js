@@ -4,6 +4,7 @@
  *   1) node test/sftp-server.js   2) python test/ftp-server.py   3) node test/integration.js
  */
 require('../src/main/ssh2-patch');
+const S = require('./lib/servers');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -16,11 +17,11 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-it-'));
 const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey: async () => true };
 const base = { host: '127.0.0.1', username: 'test', password: '테스트pw' };
 const servers = [
-  { label: 'SFTP UTF-8', protocol: 'ssh', port: 2222, encoding: 'utf8', root: 'root-utf8' },
-  { label: 'SFTP EUC-KR', protocol: 'ssh', port: 2223, encoding: 'euc-kr', root: 'root-euckr' },
-  { label: 'SFTP EUC-KR as CP949', protocol: 'ssh', port: 2223, encoding: 'cp949', root: 'root-euckr' },
-  { label: 'FTP UTF-8', protocol: 'ftp', port: 2121, encoding: 'utf8', root: 'ftp-utf8' },
-  { label: 'FTP EUC-KR', protocol: 'ftp', port: 2122, encoding: 'euc-kr', root: 'ftp-euckr' },
+  { label: 'SFTP UTF-8', protocol: 'ssh', port: S.port(2222), encoding: 'utf8', root: 'root-utf8' },
+  { label: 'SFTP EUC-KR', protocol: 'ssh', port: S.port(2223), encoding: 'euc-kr', root: 'root-euckr' },
+  { label: 'SFTP EUC-KR as CP949', protocol: 'ssh', port: S.port(2223), encoding: 'cp949', root: 'root-euckr' },
+  { label: 'FTP UTF-8', protocol: 'ftp', port: S.port(2121), encoding: 'utf8', root: 'ftp-utf8' },
+  { label: 'FTP EUC-KR', protocol: 'ftp', port: S.port(2122), encoding: 'euc-kr', root: 'ftp-euckr' },
 ];
 
 let pass = 0, fail = 0;
@@ -52,7 +53,7 @@ function runTransfers(fsys, opts) {
   for (const s of servers) {
     console.log(`\n[${s.label}] port ${s.port}`);
     const fsys = createRemoteFS({ ...base, ...s }, ctx);
-    const root = path.join(__dirname, s.root);
+    const root = S.dir(s.root);
     await t('접속 + 홈 경로', async () => { const h = await fsys.open(); assert.ok(h.startsWith('/'), h); });
     await t('루트 목록에 한글 이름', async () => {
       const l = await fsys.list('/');
@@ -146,7 +147,7 @@ function runTransfers(fsys, opts) {
         tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: path.join(up, '첫번째.txt'), name: '첫번째.txt' }] });
       });
       assert.deepStrictEqual(done, ['cancelled', 'done']);
-      const root = path.join(__dirname, s.root);
+      const root = S.dir(s.root);
       assert.ok(fs.existsSync(path.join(root, '첫번째.txt')));
       await fsys.remove('/첫번째.txt', false);
       try { await fsys.remove('/큰파일.bin', false); } catch (_) {}
@@ -156,7 +157,7 @@ function runTransfers(fsys, opts) {
 
   console.log('\n[인코딩 불일치 감지]');
   await t('EUC-KR 서버를 UTF-8 로 열면 깨진 이름 표시(badName)', async () => {
-    const f = createRemoteFS({ ...base, protocol: 'ssh', port: 2223, encoding: 'utf8' }, ctx);
+    const f = createRemoteFS({ ...base, protocol: 'ssh', port: S.port(2223), encoding: 'utf8' }, ctx);
     await f.open();
     const l = await f.list('/');
     assert.ok(l.some((x) => x.badName), l.map((x) => x.name).join(','));
@@ -172,14 +173,14 @@ function runTransfers(fsys, opts) {
 
   console.log('\n[인코딩이 섞인 서버 (자동 감지: 이름마다 따로)]');
   {
-    const R = path.join(__dirname, 'root-mixed');
+    const R = S.dir('root-mixed');
     fs.rmSync(R, { recursive: true, force: true });
     fs.mkdirSync(path.join(R, '한글폴더'), { recursive: true });
     fs.mkdirSync(path.join(R, '옛자료'), { recursive: true });
     fs.writeFileSync(path.join(R, '보고서.txt'), 'utf8 이름');
     fs.writeFileSync(path.join(R, '옛자료', '옛문서.txt'), '안녕 옛날 파일');
     fs.writeFileSync(path.join(R, '옛자료', 'a.txt'), 'x');
-    const mix = { ...base, protocol: 'ssh', port: 2224, encoding: 'auto' };
+    const mix = { ...base, protocol: 'ssh', port: S.port(2224), encoding: 'auto' };
     await t('UTF-8·EUC-KR 이름이 한 목록에 모두 제대로 보임', async () => {
       const f = createRemoteFS(mix, ctx);
       await f.open();
@@ -230,7 +231,16 @@ function runTransfers(fsys, opts) {
   }
 
   console.log('\n[SSH 터미널 / 명령 실행]');
-  for (const [port, encoding] of [[2222, 'utf8'], [2223, 'euc-kr']]) {
+  await t('연결이 닫히면 하던 요청도, 닫힌 뒤의 요청도 바로 끝남 (끝없이 기다리지 않음)', async () => {
+    const ends = (p) => Promise.race([p.then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), 3000))]);
+    for (const ms of [0, 1, 3]) for (const ask of [(f) => f.compact(['/한글폴더', '/한글폴더/하위 폴더']), (f) => f.list('/')]) {
+      const f = createRemoteFS({ ...base, protocol: 'ssh', port: S.port(2222), encoding: 'utf8' }, ctx); await f.open();
+      const p = ends(ask(f)); await new Promise((r) => setTimeout(r, ms)); f.close(); assert.ok(await p, `${ms}ms 뒤 닫음`);
+      await assert.rejects(Promise.race([f.list('/'), new Promise((r) => setTimeout(r, 3000))]), /끊겼습니다/);
+    }
+  });
+
+  for (const [port, encoding] of [[S.port(2222), 'utf8'], [S.port(2223), 'euc-kr']]) {
     await t(`터미널 한글 입출력 (${encoding})`, async () => {
       let out = '';
       const ts = new TerminalSession('t1', { ...base, protocol: 'ssh', port, encoding }, (ch, id, s) => { if (ch === 'term:data') out += s; });
@@ -252,14 +262,14 @@ function runTransfers(fsys, opts) {
     });
   }
   await t('잘못된 비밀번호 → 인증 실패 메시지', async () => {
-    await assert.rejects(execOnce({ ...base, password: 'wrong', port: 2222 }, ctx, 'x'), /인증 실패/);
+    await assert.rejects(execOnce({ ...base, password: 'wrong', port: S.port(2222) }, ctx, 'x'), /인증 실패/);
   });
   await t('호스트 키 거부 시 접속 중단, 키 변경 감지', async () => {
     const kh = new KnownHosts(path.join(TMP, 'kh2.json'));
-    await assert.rejects(execOnce({ ...base, port: 2222 }, { knownHosts: kh, askHostKey: async () => false }, 'x'));
-    kh.set('127.0.0.1:2222', 'SHA256:bogus');
+    await assert.rejects(execOnce({ ...base, port: S.port(2222) }, { knownHosts: kh, askHostKey: async () => false }, 'x'));
+    kh.set('127.0.0.1:' + S.port(2222), 'SHA256:bogus');
     let seen = null;
-    await execOnce({ ...base, port: 2222 }, { knownHosts: kh, askHostKey: async (i) => { seen = i; return true; } }, 'x');
+    await execOnce({ ...base, port: S.port(2222) }, { knownHosts: kh, askHostKey: async (i) => { seen = i; return true; } }, 'x');
     assert.strictEqual(seen.previous, 'SHA256:bogus');
   });
 

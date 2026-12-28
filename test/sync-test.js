@@ -4,6 +4,7 @@
  * SFTP 시험 서버(2267)는 스스로 띄운다. FTP 는 test/ftp-server.py 가 떠 있으면(2122) 함께 점검.
  */
 require('../src/main/ssh2-patch');
+const S = require('./lib/servers');
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
@@ -16,7 +17,7 @@ const { TransferManager } = require('../src/main/transfer');
 const { compare, excluder, DEFAULT_EXCLUDE } = require('../src/main/sync');
 const { SyncPlan } = require('../src/renderer/sync');
 
-const FTP = (+process.env.RM_FTP_PORT || 2121) + 1;
+const FTP = S.port(2122);
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-sync-'));
 const L = path.join(TMP, 'pc'), R = path.join(TMP, 'server');
 const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey: async () => true };
@@ -233,7 +234,7 @@ async function suite(name, f, rroot, isFtp) {
 
   const ftpUp = await new Promise((r) => { const s = net.connect(FTP, '127.0.0.1', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
   if (ftpUp) {
-    const R0 = path.join(__dirname, 'ftp-euckr', '동기화시험');
+    const R0 = S.dir('ftp-euckr', '동기화시험');
     const c = createRemoteFS({ protocol: 'ftp', host: '127.0.0.1', port: FTP, username: 'test', password: '테스트pw', encoding: 'euc-kr' }, ctx);
     await c.open();
     // 서버 폴더를 FTP 서버 안으로 이어 seed()/read() 를 그대로 쓴다

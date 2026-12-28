@@ -86,7 +86,9 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   /* ---------- exit 는 그 탭만 닫음 ---------- */
   await js(`G().activate(G().terms[2]); true`);
   // 마지막 명령이 실패해도(종료 코드 1) 직접 끝낸 것
-  await type(2, 'dir 없는폴더\r'); await quiet(); await type(2, 'exit\r');
+  await type(2, 'dir 없는폴더\r');
+  await until(`(() => { const b = G().terms[2].term.buffer.active, L = []; for (let i = 0; i < b.length; i++) L.push(b.getLine(i).translateToString(true)); const at = L.findIndex((x) => /> *dir 없는폴더/.test(x)); return at >= 0 && L.slice(at + 1).some((x) => />$/.test(x)); })()`); // 다음 프롬프트가 나온 뒤에
+  await type(2, 'exit\r');
   check('exit 하면 그 탭만 닫힘', await until(`G().terms.length === 2`), await names());
   check('최근에 본 터미널로 돌아가고 커서도', await activeIs(1) && await until(`G().terms[1].el.contains(document.activeElement)`));
 
@@ -112,8 +114,8 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   // 폴더 우클릭: 바쁘면 새 터미널
   await js(`G().activate(G().terms[0]); T.b.sel = new Set([T.b.view[0].path]); T.b.menu(new MouseEvent('contextmenu', { clientX: 700, clientY: 200 })); true`);
   await pick('이 폴더에서 터미널');
+  check('새로 열었다고 알림', await until(async () => /새 터미널로 열었습니다/.test(await toasts())), await toasts()); // 셸이 뜨기를 기다리다 알림이 사라지기 전에
   check('바쁘면 이 폴더에서 새 터미널', await ready(2, third), await js(`G().terms.map(t => t.cwd)`));
-  check('새로 열었다고 알림', /새 터미널로 열었습니다/.test(await toasts()), await toasts());
   check('바쁜 터미널은 그대로', await js(`G().terms[0].busy()`) === true && await tag(0) === '실행 중');
   check('나란히 보기는 유지, 보던 쪽 자리에', await js(`G().split && G().split[0] === G().terms[2] && G().split[1] === G().terms[1]`));
   await js(`G().askClose(G().terms[2])`);

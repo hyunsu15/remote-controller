@@ -61,7 +61,7 @@ T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {
   await fake({ id: 'f1', name: '큰파일.zip', doneBytes: 45 });
   const tick = `window.__t = setInterval(() => { const j = Transfers.jobs.get('f1'); if (j) Transfers.update({ ...j, doneBytes: (j.doneBytes + 1) % 100 }); }, 15); true`;
   await js(tick);
-  const slow = async (sel) => { const p = await at(sel); mouse('mouseDown', p.x, p.y); await sleep(90); mouse('mouseUp', p.x, p.y); await quiet(); };
+  const slow = async (sel) => { const p = await at(sel); mouse('mouseDown', p.x, p.y); await sleep(90); mouse('mouseUp', p.x, p.y); await quiet(400); }; // 진행률이 계속 바뀌는 중이라 조용해지지 않는다
   await js(`window.__e = []; for (const t of ['mousedown', 'mouseup', 'click', 'blur']) addEventListener(t, (e) => __e.push(t + ':' + (e.target.id || e.target.className || e.target.nodeName)), true); true`);
   await slow('#xferSummary'); check('진행률이 바뀌는 중에도 줄이 눌림', !(await folded()), await js(`__e`));
   await js(`window.__c = 0; document.addEventListener('click', (e) => { if (e.target.closest('.xrow.running .xact button')) __c++; }, true); true`);

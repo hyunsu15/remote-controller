@@ -36,14 +36,14 @@ const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey:
 const bakOpts = { dir: path.join(TMP, 'backups'), seal: (s) => 'x' + s, unseal: (s) => s.slice(1), now: () => now };
 const backups = new BackupStore(bakOpts);
 const sent = [];
-const mkRuns = (o = {}) => new DeployRuns({ dir: path.join(TMP, 'deploys'), backups, store, sshCtx: () => ({ ...ctx, askHostKey: async ({ previous }) => !previous }), send: (ch, x) => sent.push([ch, x]), ...o });
+const mkRuns = (o = {}) => new DeployRuns({ dir: path.join(TMP, 'deploys'), backups, store, sshCtx: () => ({ ...ctx, askHostKey: async ({ previous }) => !previous }), send: (ch, x) => sent.push([ch, x]), pollMs: 100, ...o });
 let runs = mkRuns();
 const scriptStore = { items: [], list() { return this.items; }, persist() {} };
 const mkSched = (d = runs) => new Scheduler({ scriptStore, store, sshCtx: () => ({ ...ctx }), logFile: path.join(TMP, 'slog.json'), deploys: d });
 let seq = 0;
 /** 예약 실행과 똑같은 경로(백그라운드)로 실행 */
 const deploy = async (content, targets = ['a'], extra = {}, d = runs) => {
-  const sc = { id: 's' + ++seq, name: '배포' + seq, kind: 'remote', useDefault: true, responders: [], content, targets, ...extra };
+  const sc = { id: 's' + ++seq, name: '배포' + seq, kind: 'remote', useDefault: true, responders: [], content, targets, idleMs: 60, ...extra };
   const e = await mkSched(d).run(sc, 'schedule');
   return { e, run: e.deployId ? d.runs.get(e.deployId) : null, view: d.list(sc.id)[0] };
 };
@@ -185,7 +185,7 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     let r = await deploy(`@upload ${war} => /opt/one.txt\n@timeout 4\nrestart app\n@log /app.log => Started\n@log /app.log => READY`);
     assert.equal(r.e.status, 'ok', r.e.runs[0].message); assert(/찾았습니다: Started 새것/.test(r.e.runs[0].output) && /찾았습니다: READY 1/.test(r.e.runs[0].output));
     onCmd.a = null;
-    r = await deploy('@timeout 2\nrestart\n@log /app.log => Started'); assert(/2초 동안 새 로그에서 "Started".*새로 쌓인 줄이 없습니다/.test(r.e.runs[0].message), r.e.runs[0].message);
+    r = await deploy('@timeout 1\nrestart\n@log /app.log => Started'); assert(/1초 동안 새 로그에서 "Started".*새로 쌓인 줄이 없습니다/.test(r.e.runs[0].message), r.e.runs[0].message);
   });
   await t('나중에 찍히는 한글 줄, 줄바꿈 없는 마지막 줄, 실패 패턴', async () => {
     onCmd.a = () => setTimeout(() => fs.appendFileSync(log, '서버 시작 완료'), 1000);
@@ -234,7 +234,7 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     let [res] = await runs.rollback(plan.id, { a: plan.servers[0].files.filter((f) => !f.changed).map((f) => f.path) });
     assert.deepEqual([res.restored, res.deleted, res.left], [1, 1, 3]); assert.deepEqual(['1', '2', '3', '4', '새1', '새2'].map((n) => get('a', `cfg/${n}.txt`)), ['old1', 'NEW2', null, 'old4', null, '누가 길게 고침']);
     ({ plan, res: [res] } = await undo(run)); assert.equal(plan.servers[0].files.length, 3); assert.deepEqual(['2', '3', '새2'].map((n) => get('a', `cfg/${n}.txt`)), ['old2', 'old3', null]);
-    assert(backups.list({ path: '/cfg/새2.txt' }).some((x) => x.reason === 'restore'), '지운 파일도 한 부 보관');
+    assert(backups.list({ path: '/cfg/새2.txt' }).some((x) => x.reason === 'restore'), '삭제한 파일도 한 부 보관');
   });
   await t('확인하는 사이에 또 바뀌면 그 서버는 손대지 않음', async () => {
     put('a', 'cfg/1.txt', 'old1');

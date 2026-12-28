@@ -85,7 +85,7 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     const listTop = () => js(`App.active.dock.files.remote.listEl.getBoundingClientRect().top`);
     const y0 = await listTop();
     await js(`(() => { const p = App.active.dock.files.remote; p.sel.clear(); p.sel.add(p.view.find(x => x.name === '서버만.log').path); p.paintSel(); return true; })()`);
-    check('고르면 이름 변경·삭제가 나오고 목록은 움직이지 않음', /이름 변경 삭제/.test(await tools('remote')) && await listTop() === y0 && !/삭제/.test(await tools('local')), [await tools('remote'), await listTop(), y0]);
+    check('고르면 이름 바꾸기·삭제가 나오고 목록은 움직이지 않음', /이름 바꾸기 삭제/.test(await tools('remote')) && await listTop() === y0 && !/삭제/.test(await tools('local')), [await tools('remote'), await listTop(), y0]);
     check('권한 버튼은 없음', !/권한|휴지통|◐/.test(await tools('remote')), await tools('remote'));
 
     // ⋯ 파일 더보기 → 내 PC 패널 / 서버 패널
@@ -116,7 +116,7 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     await shot('05-file-menu'); await pick('권한 변경'); check('하위 메뉴 항목이 실행됨', await until(`document.querySelector('.modal-back')`, 2000) && !(await open())); await btn('취소');
     await ctx('remote', 'src'); await pick('더보기'); m = await items(true); check('폴더 우클릭 더보기에 내용으로 찾기', m.some((x) => /내용으로 찾기/.test(x)), m); await js(`hideMenu(); true`);
     await ctx('remote', null); m = await items();
-    check('빈 곳 우클릭: 폴더에 할 일', ['이름으로 찾기', '내용으로 찾기', '즐겨찾기', '새 파일', '새 폴더', '새로고침'].every((w) => m.some((x) => x.includes(w))) && !m.some((x) => /삭제|다운로드/.test(x)), m);
+    check('빈 곳 우클릭: 폴더에 할 일', ['이름으로 찾기', '내용으로 찾기', '즐겨찾기', '새 파일', '새 폴더', '새로고침'].every((w) => m.some((x) => x.includes(w))) && !m.some((x) => /삭제$|다운로드/.test(x)), m);
     await js(`hideMenu(); true`);
 
     // 폴더 비교 / 동기화

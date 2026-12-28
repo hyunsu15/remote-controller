@@ -4,6 +4,7 @@
  *   (테스트 서버 실행 후) node test/integration3.js
  */
 require('../src/main/ssh2-patch');
+const S = require('./lib/servers');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -32,9 +33,9 @@ function runJob(fsys, opts, policy) {
   });
 }
 
-const ROOT_U = path.join(__dirname, 'root-utf8');
-const ROOT_K = path.join(__dirname, 'root-euckr');
-const FTP_K = path.join(__dirname, 'ftp-euckr');
+const ROOT_U = S.dir('root-utf8');
+const ROOT_K = S.dir('root-euckr');
+const FTP_K = S.dir('ftp-euckr');
 const BIG = 3 * 1024 * 1024 + 123;
 const bigBuf = Buffer.alloc(BIG);
 for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
@@ -51,9 +52,9 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
   fs.writeFileSync(path.join(ROOT_U, 'it3', 'sub', 'c.txt'), 'nothing here\nSEARCH upper\n');
   fs.writeFileSync(path.join(ROOT_K, 'it3', '한글.txt'), iconv.encode('첫 줄\n둘째 줄 MARK 검색대상\n', 'euc-kr'));
 
-  const su = createRemoteFS(P(2222, 'ssh', 'utf8'), ctx); await su.open();
-  const sk = createRemoteFS(P(2223, 'ssh', 'euc-kr'), ctx); await sk.open();
-  const fk = createRemoteFS(P(2122, 'ftp', 'euc-kr'), ctx); await fk.open();
+  const su = createRemoteFS(P(S.port(2222), 'ssh', 'utf8'), ctx); await su.open();
+  const sk = createRemoteFS(P(S.port(2223), 'ssh', 'euc-kr'), ctx); await sk.open();
+  const fk = createRemoteFS(P(S.port(2122), 'ftp', 'euc-kr'), ctx); await fk.open();
 
   console.log('\n[미리보기: 앞부분만 읽기]');
   await t('SFTP: 앞 1000바이트만, 전체 크기와 잘림 여부', async () => {
@@ -235,7 +236,7 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
   };
   await t('원격 스크립트를 백그라운드로 실행하고 출력/결과 기록 (서버 2곳)', async () => {
     const items = [{ id: 's1', name: '점검', kind: 'remote', content: 'uptime\nwhoami', useDefault: true, responders: [], targets: ['a', 'b'], schedule: { enabled: true, type: 'daily', time: '03:00', notify: 'always' } }];
-    const { sc, notes } = mkSched(items, { a: P(2222, 'ssh', 'utf8'), b: P(2223, 'ssh', 'euc-kr') });
+    const { sc, notes } = mkSched(items, { a: P(S.port(2222), 'ssh', 'utf8'), b: P(S.port(2223), 'ssh', 'euc-kr') });
     const e = await sc.run(items[0], 'manual');
     assert.strictEqual(e.status, 'ok', JSON.stringify(e.runs.map((r) => r.message)));
     assert.strictEqual(e.runs.length, 2);
@@ -246,7 +247,7 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
   });
   await t('예약 시각이 되면 실행, 한 번짜리는 실행 후 꺼짐', async () => {
     const items = [{ id: 's2', name: '한번', kind: 'remote', content: 'whoami', useDefault: true, responders: [], targets: ['a'], schedule: { enabled: true, type: 'once', at: new Date(Date.now() - 60000).toISOString().slice(0, 16) } }];
-    const { sc, sent } = mkSched(items, { a: P(2222, 'ssh', 'utf8') });
+    const { sc, sent } = mkSched(items, { a: P(S.port(2222), 'ssh', 'utf8') });
     sc.refresh();
     const due = sc.next.get('s2');
     assert.ok(due, 'next');
@@ -284,7 +285,7 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
     const items = [{ id: 's4', name: '새서버', kind: 'remote', content: 'whoami', targets: ['a'] }];
     const fresh = { knownHosts: new KnownHosts(path.join(TMP, 'kh-empty.json')), askHostKey: async () => { throw new Error('대화상자가 뜨면 안 됨'); } };
     const scriptStore = { items, list() { return this.items; }, persist() {} };
-    const s = new Scheduler({ scriptStore, store: { getFull: () => ({ ...P(2222, 'ssh', 'utf8') }) }, sshCtx: () => ({ ...fresh }), logFile: path.join(TMP, 'slog-x.json') });
+    const s = new Scheduler({ scriptStore, store: { getFull: () => ({ ...P(S.port(2222), 'ssh', 'utf8') }) }, sshCtx: () => ({ ...fresh }), logFile: path.join(TMP, 'slog-x.json') });
     const first = await s.run(items[0], 'schedule');
     assert.strictEqual(first.status, 'ok', first.runs[0].message);
     const [hp, fp] = Object.entries(fresh.knownHosts.map)[0];

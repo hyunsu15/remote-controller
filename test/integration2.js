@@ -4,6 +4,7 @@
  *   (테스트 서버 실행 후) node test/integration2.js
  */
 require('../src/main/ssh2-patch');
+const S = require('./lib/servers');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -36,9 +37,9 @@ function runJobs(fsys, opts) {
   });
 }
 
-const ROOT_U = path.join(__dirname, 'root-utf8');
-const ROOT_K = path.join(__dirname, 'root-euckr');
-const FTP_K = path.join(__dirname, 'ftp-euckr');
+const ROOT_U = S.dir('root-utf8');
+const ROOT_K = S.dir('root-euckr');
+const FTP_K = S.dir('ftp-euckr');
 
 (async () => {
   // 테스트 데이터
@@ -57,21 +58,21 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
   console.log('\n[비밀번호 모음 순환]');
   await t('SSH: 틀린 후보 4개 후 맞는 후보 (서버가 3회 실패 시 끊어도 재접속해서 계속)', async () => {
     authLog.length = 0;
-    const r = await execOnce({ ...base, port: 2222, encoding: 'utf8', candidates: cands('a', 'b', 'c', 'd', PASS) }, ctx, 'uptime');
+    const r = await execOnce({ ...base, port: S.port(2222), encoding: 'utf8', candidates: cands('a', 'b', 'c', 'd', PASS) }, ctx, 'uptime');
     assert.strictEqual(r.code, 0);
     assert.deepStrictEqual(authLog, ['list:v4']);
   });
   await t('SSH: 모든 후보 실패 → 안내 메시지', async () => {
-    await assert.rejects(execOnce({ ...base, port: 2222, candidates: cands('a', 'b', 'c', 'd') }, ctx, 'x'), /후보 4개/);
+    await assert.rejects(execOnce({ ...base, port: S.port(2222), candidates: cands('a', 'b', 'c', 'd') }, ctx, 'x'), /후보 4개/);
   });
   await t('SSH: 첫 후보가 맞으면 한 번에 성공', async () => {
     authLog.length = 0;
-    await execOnce({ ...base, port: 2223, encoding: 'euc-kr', candidates: cands(PASS, 'x') }, ctx, 'x');
+    await execOnce({ ...base, port: S.port(2223), encoding: 'euc-kr', candidates: cands(PASS, 'x') }, ctx, 'x');
     assert.deepStrictEqual(authLog, ['list:v0']);
   });
   await t('FTP: 틀린 후보 후 성공, 전송 채널도 같은 비밀번호로 로그인', async () => {
     authLog.length = 0;
-    const f = createRemoteFS({ ...base, protocol: 'ftp', port: 2122, encoding: 'euc-kr', candidates: cands('x', 'y', PASS) }, ctx);
+    const f = createRemoteFS({ ...base, protocol: 'ftp', port: S.port(2122), encoding: 'euc-kr', candidates: cands('x', 'y', PASS) }, ctx);
     await f.open();
     assert.deepStrictEqual(authLog, ['list:v2']);
     const d = path.join(TMP, 'ftpdl'); fs.mkdirSync(d);
@@ -80,7 +81,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
     f.close();
   });
   await t('FTP: 모든 후보 실패', async () => {
-    const f = createRemoteFS({ ...base, protocol: 'ftp', port: 2121, candidates: cands('x', 'y') }, ctx);
+    const f = createRemoteFS({ ...base, protocol: 'ftp', port: S.port(2121), candidates: cands('x', 'y') }, ctx);
     await assert.rejects(f.open(), /후보 2개/);
   });
 
@@ -94,7 +95,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
     const b = conv.convertBuffer(Buffer.from('﻿한글', 'utf8'), 'utf8', 'cp949');
     assert.strictEqual(iconv.decode(b.buf, 'cp949'), '한글');
   });
-  for (const s of [{ label: 'SFTP', protocol: 'ssh', port: 2223, root: ROOT_K }, { label: 'FTP', protocol: 'ftp', port: 2122, root: FTP_K }]) {
+  for (const s of [{ label: 'SFTP', protocol: 'ssh', port: S.port(2223), root: ROOT_K }, { label: 'FTP', protocol: 'ftp', port: S.port(2122), root: FTP_K }]) {
     await t(`${s.label} EUC-KR 서버: 폴더 다운로드 시 텍스트만 UTF-8 로 변환, 업로드 시 EUC-KR 로 복원`, async () => {
       const f = createRemoteFS({ ...base, ...s, encoding: 'euc-kr', password: PASS }, ctx);
       await f.open();
@@ -133,7 +134,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
 
   console.log('\n[빠른 찾기 / 폴더 압축]');
   await t('SFTP index: find 사용, 깊은 파일까지 수집', async () => {
-    const f = createRemoteFS({ ...base, protocol: 'ssh', port: 2222, encoding: 'utf8', password: PASS }, ctx);
+    const f = createRemoteFS({ ...base, protocol: 'ssh', port: S.port(2222), encoding: 'utf8', password: PASS }, ctx);
     await f.open();
     const r = await f.index('/');
     assert.strictEqual(r.method, 'find');
@@ -149,7 +150,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
     f.close();
   });
   await t('FTP(EUC-KR) index: 목록 조회 방식으로 수집', async () => {
-    const f = createRemoteFS({ ...base, protocol: 'ftp', port: 2122, encoding: 'euc-kr', password: PASS }, ctx);
+    const f = createRemoteFS({ ...base, protocol: 'ftp', port: S.port(2122), encoding: 'euc-kr', password: PASS }, ctx);
     await f.open();
     const r = await f.index('/');
     assert.strictEqual(r.method, 'list');
@@ -163,7 +164,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
     assert.deepStrictEqual(st.map((x) => x.t), ['expect', 'cmd', 'wait', 'sleep', 'cmd']);
     assert.throws(() => parseSteps('@nope x'), /알 수 없는/);
   });
-  for (const [port, encoding] of [[2222, 'utf8'], [2223, 'euc-kr']]) {
+  for (const [port, encoding] of [[S.port(2222), 'utf8'], [S.port(2223), 'euc-kr']]) {
     await t(`원격 자동화 (${encoding}): su 비밀번호 자동 입력 → 명령 실행`, async () => {
       let out = '';
       const states = [];
@@ -183,7 +184,7 @@ const FTP_K = path.join(__dirname, 'ftp-euckr');
   }
   await t('원격 자동화: 틀린 비밀번호 반복 시 자동 응답 중단 + 시간 초과 처리', async () => {
     const states = [];
-    const prof = { ...base, protocol: 'ssh', port: 2222, encoding: 'utf8', password: PASS };
+    const prof = { ...base, protocol: 'ssh', port: S.port(2222), encoding: 'utf8', password: PASS };
     const ts = new TerminalSession('t', prof, () => {});
     await ts.open(ctx, 100, 30);
     const auto = new Automation(ts, { content: '@timeout 2\n@expect 없는패턴 => x\n@wait 절대안나옴', useDefault: true }, makeResolver({ profile: prof, password: PASS, store: fakeStore }), (st, info) => states.push([st, info.message]));

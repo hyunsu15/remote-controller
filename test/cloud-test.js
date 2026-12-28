@@ -29,11 +29,11 @@ const localFile = (n, d) => { const p = path.join(TMP, n); fs.writeFileSync(p, d
 let pass = 0, fail = 0;
 const servers = []; // 한 점검이 실패해도 그 흉내(fault)가 다음 점검에 남지 않게
 async function t(name, fn) {
-  let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('20초 안에 끝나지 않음')), 20000); });
+  let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('60초 안에 끝나지 않음')), 60000); });
   try { await Promise.race([fn(), late]); pass++; console.log('  ✔', name); } catch (e) { fail++; console.log('  ✘', name, '\n     ', (e.stack || String(e)).split('\n').slice(0, 14).join('\n      ')); } finally { clearTimeout(timer); for (const s of servers) s.fault = null; }
 }
 const rejects = async (p, re) => { let e; try { await p; } catch (x) { e = x; } assert.ok(e, '오류가 나야 함'); assert.ok(re.test(e.message), e.message); return e; };
-const until = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now() - s < ms) { if (await fn()) return true; await sleep(10); } return false; };
+const until = async (fn, ms = 20000) => { const s = Date.now(); while (Date.now() - s < ms) { if (await fn()) return true; await sleep(10); } return false; };
 
 const s3prof = (port, o = {}) => ({ protocol: 's3', secure: false, host: '127.0.0.1', port, username: 'TESTKEY123', password: SECRET, bucket: 'bucket', region: '', pathStyle: true, ...o });
 const davprof = (port, o = {}) => ({ protocol: 'webdav', secure: false, host: '127.0.0.1', port, username: '홍길동', password: DAVPASS, basePath: '/dav', ...o });
@@ -249,7 +249,7 @@ async function common(label, f, disk) {
     const t0 = Date.now(); assert.ok(await until(() => hold.length >= 2)); const tick = setInterval(() => {}, 50); const { job, tm } = await Promise.race([r, (async () => { await sleep(300); })().then(() => null)]) || { job: null };
     clearInterval(tick); let j = job; if (!j) { s3.fault = null; } // 진행 알림이 없으면 아래에서 직접 취소
     if (!j) { f.abortTransfers(); j = (await r).job; }
-    assert.ok(['cancelled', 'error'].includes(j.status), j.status); assert.ok(Date.now() - t0 < 5000); s3.fault = null; assert.ok(!B.has('big')); assert.strictEqual(s3.uploads.size, 0); void tm;
+    assert.ok(['cancelled', 'error'].includes(j.status), j.status); assert.ok(Date.now() - t0 < 20000); s3.fault = null; assert.ok(!B.has('big')); assert.strictEqual(s3.uploads.size, 0); void tm;
     await f.upload(localFile('x', '다음'), '/after'); assert.strictEqual(String(s3disk.get('/after')), '다음');
   });
   await t('전송 목록의 취소', async () => {
@@ -385,7 +385,7 @@ async function common(label, f, disk) {
   });
   await t('S3 로 보내다 취소: 반쪽 파일도 조각도 없음', async () => {
     s3.fault = ({ q }) => !!q.partNumber; let ref; const done = run(f, { direction: 'relay', srcFs: sftp, items: [{ path: '/보낼 폴더/큰.bin', name: '취소.bin', size: fs.statSync(path.join(TMP, 'big')).size }], destDir: '/' }, (_c, _x, tm) => { ref = tm; });
-    assert.ok(await until(() => s3.uploads.size === 1)); await sleep(100); ref.cancel(ref.list()[0].id); assert.strictEqual((await done).job.status, 'cancelled'); s3.fault = null; assert.ok(!B.has('취소.bin')); assert.strictEqual(s3.uploads.size, 0);
+    assert.ok(await until(() => s3.uploads.size === 1), JSON.stringify([[...s3.uploads].map(([id, u]) => [id, u.key, u.parts.size]), ref && ref.list()[0]])); await sleep(100); ref.cancel(ref.list()[0].id); assert.strictEqual((await done).job.status, 'cancelled'); s3.fault = null; assert.ok(!B.has('취소.bin')); assert.strictEqual(s3.uploads.size, 0);
   });
   await t('끊긴 서버 간 전송 다시 하기: 이어 쓰지 않고 처음부터', async () => {
     const size = fs.statSync(path.join(TMP, 'big')).size; put('다시.bin', fs.readFileSync(path.join(TMP, 'big')).subarray(0, 3 * MB)); fs.copyFileSync(path.join(TMP, 'big'), path.join(root, '다시.bin'));

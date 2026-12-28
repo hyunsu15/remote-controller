@@ -68,16 +68,16 @@ T.run(async ({ win, js, until, quiet, type, btn, title, shot, check }) => {
   check('버튼을 직접 누르면 덮어씀', await until(`[...Transfers.jobs.values()].pop().status === 'done'`) && onServer() === '내 PC 의 다른 내용', onServer());
 
   // 3. 삭제 확인 창
-  await until(both);
+  await until(both); await quiet(3000, 200); // 방금 올린 뒤에 목록을 다시 그리면 줄의 자리가 바뀐다
   const row = await js(`(() => { const r = [...App.active.dock.files.remote.el.querySelectorAll('[draggable=true]')].find(x => x.textContent.includes('logs')).getBoundingClientRect(); return { x: r.left + 60, y: r.top + 10 }; })()`);
-  await click(row.x, row.y); await key('Delete');
-  check('삭제 창: 초점은 취소', await title() === '서버에서 영구 삭제' && await focus() === '취소', [await title(), await focus()]);
+  await click(row.x, row.y); await key('Delete'); await until(`document.querySelector('.modal-back')`); await quiet();
+  check('삭제 창: 초점은 취소', await title() === '서버에서 삭제' && await focus() === '취소', [await title(), await focus()]);
   await key('Return');
   check('Enter: 취소되고 뒤쪽 폴더도 그대로', !(await modals()) && fs.existsSync(path.join(root, 'logs')) && await js(`App.active.dock.files.remote.cwd`) === '/', await js(`App.active.dock.files.remote.cwd`));
-  await key('Delete'); await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Return');
+  await key('Delete'); await until(`document.querySelector('.modal-back')`); await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Return');
   check('뒤로 간 초점은 창으로 돌아옴 (폴더가 열리지 않음)', await js(`App.active.dock.files.remote.cwd`) === '/');
   while (await modals()) await btn('취소');
-  await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Delete'); await btn('영구 삭제');
+  await js(`App.active.dock.files.remote.listEl.focus(); true`); await key('Delete'); await until(`document.querySelector('.modal-back')`); await btn('삭제');
   check('삭제를 누르면 지워짐', await until(`!App.active.dock.files.remote.view.some(x => x.name === 'logs')`) && !fs.existsSync(path.join(root, 'logs')));
 
   // 4. 작은 창
@@ -120,7 +120,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, shot, check }) => {
   // 7. 서버 추가 창
   const add = async () => { await js(`document.querySelector('#btnAddProfile').click(); true`); await until(`document.querySelector('.modal-back')`); await quiet(); };
   await add(); await key('Escape'); check('입력이 없으면 Esc 로 바로 닫힘', !(await modals()));
-  await add(); await btn('저장하고 연결');
+  await add(); await js(`document.querySelectorAll('.toast').forEach((t) => t.remove()); true`); await btn('저장하고 연결');
   check('서버 주소가 비면 그 칸 아래에 표시', await js(`${field('서버 주소')}.querySelector('.field-err')?.textContent === '서버 주소를 입력하세요.' && document.activeElement.classList.contains('invalid') && !document.querySelector('.toast')`)); await shot('03-field-error');
   await fill('서버 주소', '10.1.2.3'); check('고치면 표시가 사라짐', await js(`!document.querySelector('.field-err') && !document.querySelector('.invalid')`));
   await click(1200, 300); check('바깥 클릭: 버릴지 물음', await title() === '입력한 내용 버리기' && await focus() === '계속 입력', [await title(), await focus()]); await shot('04-discard');

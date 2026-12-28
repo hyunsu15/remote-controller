@@ -4,17 +4,17 @@
  * - Node 테스트: 그 테스트가 (건너건너) require 하는 파일이 바뀌면 고른다.
  * - 화면 테스트: 아래 표를 따른다. 표에 없는 파일이 바뀌면 화면 테스트를 모두 고른다 (빠뜨리는 것보다 낫다).
  */
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
 const SRC = {
-  'renderer/address.js': ['cloud', 'edit', 'ux'], 'renderer/batch.js': ['polish'], 'renderer/bookmarks.js': ['main', 'local'],
-  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['cloud', 'edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
-  'renderer/editor.js': ['editor'], 'renderer/diffview.js': ['editor', 'backups'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['backups', 'xfer', 'sync'],
-  'renderer/keys.js': ['term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main'], 'renderer/localterm.js': ['local', 'localterms'],
+  'renderer/batch.js': ['polish', 'novice'], 'renderer/address.js': ['cloud', 'edit', 'ux'], 'renderer/bookmarks.js': ['main', 'local'],
+  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['novice', 'cloud', 'edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
+  'renderer/editor.js': ['editor'], 'renderer/diffview.js': ['editor', 'backups'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['novice', 'backups', 'xfer', 'sync'],
+  'renderer/keys.js': ['novice', 'term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main'], 'renderer/localterm.js': ['local', 'localterms'],
   'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
-  'renderer/profiles.js': ['cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
-  'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
-  'renderer/settings.js': ['light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
+  'renderer/profiles.js': ['novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
+  'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
+  'renderer/settings.js': ['novice', 'light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'],
   'renderer/transfers.js': ['backups', 'xfer', 'connect', 'first'],
   'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
@@ -60,4 +60,12 @@ function select(root, tests, changed) {
   return out;
 }
 
-module.exports = { select, deps, SRC };
+/** 파일마다 내용의 짧은 해시. files: 저장소 기준 경로들 */
+const snapshot = (root, files) => Object.fromEntries(files.filter((f) => !ignore(f)).sort().flatMap((f) => { try { return [[f, crypto.createHash('sha1').update(fs.readFileSync(path.join(root, f))).digest('base64').slice(0, 12)]]; } catch (_) { return []; } }));
+/** 지난번에 통과한 뒤로 관련된 파일이 바뀐 테스트. passed: { 테스트 이름: 그때의 snapshot }. 통과한 적이 없으면 늘 고른다 */
+const stale = (root, tests, passed, now) => new Set(tests.filter((t) => {
+  const was = passed[t.name]; if (!was) return true;
+  return select(root, [t], [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((f) => was[f] !== now[f])).has(t.name);
+}).map((t) => t.name));
+
+module.exports = { select, stale, snapshot, deps, SRC };

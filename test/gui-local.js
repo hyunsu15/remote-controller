@@ -221,9 +221,9 @@ T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, ch
   // 닫으면 실행 중이던 프로그램도 끝난다 (ping 으로 확인)
   const pings = () => execSync('tasklist /fi "imagename eq PING.EXE" /fo csv /nh', { encoding: 'latin1' }).split('\n').filter((l) => /PING/i.test(l)).map((l) => l.split('","')[1]);
   const before = pings();
-  await quiet(); await type('ping -t 127.0.0.1\r');
+  await until(`T.dock.panel.cwd`, 15000); await quiet(); await type('ping -t 127.0.0.1\r'); // 프롬프트가 나온 뒤에
   const mine = () => pings().filter((p) => !before.includes(p));
-  check('ping 실행됨', await untilFs(() => mine().length > 0));
+  check('ping 실행됨', await untilFs(() => mine().length > 0, 15000));
   const my = mine();
   await js(`App.closeTab(T, { noConfirm: true })`);
   check('탭을 닫으면 실행 중이던 프로그램도 끝남', await untilFs(() => !pings().some((p) => my.includes(p)), 8000));

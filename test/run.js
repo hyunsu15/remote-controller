@@ -2,22 +2,23 @@
 /**
  * 테스트를 한 번에 실행하고 실패와 요약만 보여 준다. 자세한 출력은 test/out/<이름>.log
  *   npm test                     모두
- *   npm run test:changed         고친 파일과 관련된 것만 (기준 커밋을 주면 그 뒤로 바뀐 것: -- --changed main)
+ *   npm run test:changed         지난번에 통과한 뒤로 관련된 파일이 바뀐 것만 (기준 커밋을 주면 그 뒤로 바뀐 것: -- --changed main)
  *   npm test -- edit gui-xfer    이름에 그 글자가 들어간 것만
  *   옵션: --node  --gui  --shard 1/3  --list  --accept(지금 화면을 새 기준으로)  --strict(건너뛴 것도 실패로)  --no-retry
  *         --jobs 2(동시에 몇 개까지)  --show(화면 테스트의 창을 보면서, 하나씩)
  * 여러 개를 동시에, 다른 프로그램보다 낮은 순위로 돌린다. 남은 메모리가 적으면 알아서 줄인다.
- * 시험용 SSH·FTP 서버(2222~2227, 2121·2122)는 필요할 때 스스로 띄우고 끝나면 끈다.
+ * 시험용 SSH·FTP 서버는 쓰는 테스트마다 따로 띄우고(포트와 폴더도 따로, test/lib/servers.js) 끝나면 끈다.
  */
 const { spawn, spawnSync, execFileSync } = require('child_process');
-const fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
-const { select, deps } = require('./lib/select');
+const crypto = require('crypto'), fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
+const { select, stale, snapshot, deps } = require('./lib/select'), { fresh } = require('./lib/servers');
 
 const ROOT = path.join(__dirname, '..'), OUT = path.join(__dirname, 'out');
 const WIN = process.platform === 'win32';
 const LIMIT = 240000;      // 테스트 하나의 제한 시간
 const MOST = Math.max(1, Math.min(4, os.cpus().length - 2)); // 동시에 몇 개까지. PC 를 쓰는 사람 몫으로 코어 두 개는 남긴다
-const ROOM = 500 * 1024 * 1024; // 남은 메모리가 이보다 적으면 하나 더 시작하지 않는다 (화면 테스트 하나가 최대 370MB 쯤)
+const ROOM = 250 * 1024 * 1024; // 남은 메모리가 이보다 적으면 하나 더 시작하지 않는다 (화면 테스트 하나가 최대 370MB 쯤)
+const PASSED = path.join(OUT, 'passed.json'); // 테스트마다 마지막으로 통과했을 때의 파일들
 const TIMES = path.join(OUT, 'times.json'); // 테스트마다 지난번에 걸린 시간
 
 function parseArgs(argv) {
@@ -40,7 +41,7 @@ function discover() {
     const file = path.join(__dirname, n), text = fs.readFileSync(file, 'utf8');
     return {
       name: n.slice(0, -3), file, gui: n.startsWith('gui-'), electron: /require\('electron'\)|lib\/gui'/.test(text), deps: deps(file),
-      ssh: /\b222[2-7]\b/.test(text), ftp: /\b212[12]\b/.test(text.replace(/files\.example\.com\D{1,3}212[12]/g, '')),
+      ssh: /S\.port\(222[2-7]\)/.test(text), ftp: /S\.port\(212[12]\)/.test(text),
     };
   });
 }
@@ -50,6 +51,8 @@ function changedFiles(base) {
   const from = base ? git('merge-base', base, 'HEAD')[0] : 'HEAD';
   return [...new Set([...git('diff', '--name-only', from), ...git('ls-files', '--others', '--exclude-standard')])];
 }
+
+const allFiles = () => execFileSync('git', ['-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
 
 /** 출력에서 실패한 줄과 그 설명만 */
 function failures(text) {
@@ -73,7 +76,15 @@ function killTree(p) {
   else { try { process.kill(-p.pid, 'SIGKILL'); } catch (_) { p.kill('SIGKILL'); } }
 }
 
-const kids = new Set();
+const kids = new Set(), wiping = [];
+/** 테스트가 쓰는 시험 서버의 포트와 폴더. gui-main 은 화면에 포트가 나오므로 기본 포트 그대로 */
+const SERVED = ['gui-main', 'integration', 'integration2', 'integration3', 'integration4', 'edit-test', 'sync-test'];
+const servedEnv = (t) => ({ RM_SERVER_SHIFT: String((SERVED.indexOf(t.name) < 0 ? SERVED.length : SERVED.indexOf(t.name)) * 200), RM_SERVER_DIR: path.join(fs.realpathSync.native(os.tmpdir()), 'rm-srv-' + crypto.createHash('md5').update(ROOT).digest('hex').slice(0, 6), t.name) });
+
+/** 테스트마다 따로 쓰는 임시 폴더. 끝난 뒤에 여기서 지운다 (테스트가 스스로 지우면 프로그램이 아직 잡고 있어 남는다) */
+const TMP = path.join(fs.realpathSync.native(os.tmpdir()), 'rm-test-' + crypto.createHash('md5').update(ROOT).digest('hex').slice(0, 6));
+const wipe = (dir) => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+
 function start(cmd, args, logFile, env) {
   const fd = fs.openSync(logFile, 'w');
   const p = spawn(cmd, args, { cwd: ROOT, stdio: ['ignore', fd, fd], windowsHide: true, detached: !WIN, env: { ...process.env, PYTHONIOENCODING: 'utf-8', ...env } });
@@ -85,7 +96,7 @@ function start(cmd, args, logFile, env) {
 }
 
 /** 시험 서버. 이미 다른 것이 쓰는 포트면 잠시 기다려 본다 (다른 작업 폴더의 테스트가 끝나기를) */
-async function server(label, ports, cmd, args, again = 3) {
+async function server(label, ports, cmd, args, env, again = 3) {
   for (let t = 0; ; t++) {
     const used = []; for (const p of ports) if (await portOpen(p)) used.push(p);
     if (!used.length) break;
@@ -93,7 +104,7 @@ async function server(label, ports, cmd, args, again = 3) {
     if (!t) console.log(`${label}: 포트를 쓰는 다른 테스트가 끝나기를 기다립니다…`);
     await sleep(2000);
   }
-  const p = start(cmd, args, path.join(OUT, label + '.log'));
+  const p = start(cmd, args, path.join(OUT, label + '.log'), env);
   for (let i = 0; i < 100; i++) {
     if (p.exitCode !== null) break;
     let up = true; for (const x of ports) up = up && await portOpen(x);
@@ -102,21 +113,26 @@ async function server(label, ports, cmd, args, again = 3) {
   }
   killTree(p);
   // 다른 실행이 같은 순간에 띄웠으면 서로 부딪친다. 조금씩 다르게 쉬었다가 다시
-  if (again) { await sleep(500 + Math.random() * 3000); return server(label, ports, cmd, args, again - 1); }
+  if (again) { await sleep(500 + Math.random() * 3000); return server(label, ports, cmd, args, env, again - 1); }
   throw new Error(`${label} 을(를) 띄우지 못했습니다: ${fs.readFileSync(path.join(OUT, label + '.log'), 'utf8').trim().split('\n').pop()}`);
 }
 
-const python = () => ['python', 'python3', 'py'].find((c) => { const r = spawnSync(c, ['-c', 'import pyftpdlib'], { windowsHide: true }); return !r.error && r.status === 0; });
+let py; // 한 번만 찾는다
+const python = () => (py !== undefined ? py : py = ['python', 'python3', 'py'].find((c) => { const r = spawnSync(c, ['-c', 'import pyftpdlib'], { windowsHide: true }); return !r.error && r.status === 0; }) || null);
 
 function runOne(t, opts) {
   return new Promise((resolve) => {
     const t0 = Date.now(), logFile = path.join(OUT, t.name + '.log');
     const args = t.gui ? [t.file, path.join(OUT, t.name)] : [t.file];
-    const p = start(t.electron ? require('electron') : process.execPath, args, logFile, { ...(opts.accept && { RM_ACCEPT_SHOTS: '1' }), ...(opts.show && { RM_SHOW: '1' }) });
+    // 화면 테스트는 폴더 이름이 화면에 나오므로 스스로 정한다 (lib/gui.js)
+    const tmp = path.join(TMP, t.gui ? t.name.slice(4) : t.name);
+    if (!t.gui) fs.mkdirSync(tmp, { recursive: true });
+    const p = start(t.electron ? require('electron') : process.execPath, args, logFile, { ...(!t.gui && { TEMP: tmp, TMP: tmp, TMPDIR: tmp }), ...(served(t) && servedEnv(t)), ...(opts.accept && { RM_ACCEPT_SHOTS: '1' }), ...(opts.show && { RM_SHOW: '1' }) });
     let late = false;
     const timer = setTimeout(() => { late = true; killTree(p); }, LIMIT);
     const done = (code) => {
       clearTimeout(timer);
+      wiping.push(wipe(tmp));
       const text = fs.readFileSync(logFile, 'utf8'), fails = failures(text);
       if (late) fails.push(`${LIMIT / 1000}초 안에 끝나지 않아 멈췄습니다.`);
       const ok = code === 0 && !fails.length;
@@ -128,13 +144,16 @@ function runOne(t, opts) {
   });
 }
 
+const served = (t) => t.ssh || t.ftp;
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { return {}; } };
 
+const readPassed = () => { const { snaps = [], tests = {} } = readJson(PASSED); return Object.fromEntries(Object.entries(tests).map(([k, i]) => [k, snaps[i]])); };
+
 /** 앞에서부터 차례로, 동시에 most 개까지. 메모리가 모자라면 도는 것이 끝나기를 기다린다 (하나는 늘 돈다) */
-async function pool(jobs, most, { free = os.freemem, gap = 1500 } = {}) {
+async function pool(jobs, most, { free = os.freemem, gap = 1500, room = ROOM } = {}) {
   const q = [...jobs], running = new Set(); let failed = null;
   while (q.length || running.size) {
-    if (q.length && !failed && running.size < most && (!running.size || free() > ROOM)) {
+    if (q.length && !failed && running.size < most && (!running.size || free() > room)) {
       const p = q.shift()().catch((e) => { failed = failed || e; }).finally(() => running.delete(p));
       running.add(p);
       await sleep(q.length ? gap : 0); // 방금 켠 것이 메모리를 차지한 뒤에 다시 재고, 한꺼번에 켜지지 않게
@@ -148,50 +167,59 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   let tests = discover();
   if (opts.names.length) tests = tests.filter((t) => opts.names.some((n) => t.name === n || t.name.includes(n)));
-  if (opts.changed) { const s = select(ROOT, tests, changedFiles(opts.base)); tests = tests.filter((t) => s.has(t.name)); }
+  let now = null; try { now = snapshot(ROOT, allFiles()); } catch (_) { /* git 이 없으면 기록하지 않는다 */ }
+  if (opts.changed) { const s = opts.base || !now ? select(ROOT, tests, changedFiles(opts.base)) : stale(ROOT, tests, readPassed(), now); tests = tests.filter((t) => s.has(t.name)); }
   if (opts.node !== opts.gui) tests = tests.filter((t) => t.gui === !!opts.gui);
   if (opts.shard) tests = tests.filter((_, i) => i % opts.shard[1] === opts.shard[0] - 1);
   if (opts.list) return console.log(tests.map((t) => t.name).join('\n') || '(없음)');
   if (!tests.length) { console.log(opts.changed ? '바뀐 파일과 관련된 테스트가 없습니다.' : '맞는 테스트가 없습니다.'); process.exitCode = opts.changed ? 0 : 1; return; }
 
   fs.mkdirSync(OUT, { recursive: true });
-  const t0 = Date.now(), results = [], notes = [], servers = [];
-  /** 시험 서버는 쓰는 테스트가 도는 동안만 띄워 둔다 (다른 작업 폴더에서도 같은 포트를 쓴다) */
-  const withServers = async (list, fn) => { try { await fn(await serve(list)); } finally { for (const p of servers.splice(0)) killTree(p); } };
-  const serve = async (list) => {
-    if (list.some((t) => t.ssh)) servers.push(await server('시험 SSH 서버', [2222, 2223, 2224, 2225, 2226, 2227], process.execPath, [path.join(__dirname, 'sftp-server.js')]));
-    if (list.some((t) => t.ftp)) {
-      const py = python();
-      if (py) servers.push(await server('시험 FTP 서버', [2121, 2122], py, [path.join(__dirname, 'ftp-server.py')]));
-      else {
-        notes.push('FTP 점검을 하지 못했습니다 (python 과 pyftpdlib 필요: pip install pyftpdlib).');
-        // FTP 가 꼭 있어야 하는 것은 돌려도 실패만 한다. 있을 때만 점검하는 것은 그대로 돌린다
-        list = list.filter((t) => !(t.ftp && t.ssh) || (notes.push('  실행하지 않음: ' + t.name), false));
-      }
+  const t0 = Date.now(), results = [], notes = [];
+  /** 시험 서버를 띄우고 fn 을 부른 뒤 끈다. 서버가 필요 없는 테스트면 fn 만 */
+  const withServers = async (t, fn) => {
+    if (!served(t)) return fn();
+    const env = servedEnv(t), at = (n) => n + +env.RM_SERVER_SHIFT, up = [];
+    fresh(env.RM_SERVER_DIR);
+    try {
+      if (t.ssh) up.push(server(`시험 SSH 서버 (${t.name})`, [2222, 2223, 2224, 2225, 2226, 2227].map(at), process.execPath, [path.join(__dirname, 'sftp-server.js')], env));
+      if (t.ftp && python()) up.push(server(`시험 FTP 서버 (${t.name})`, [2121, 2122].map(at), python(), [path.join(__dirname, 'ftp-server.py')], env));
+      await Promise.all(up);
+      return await fn();
+    } finally {
+      for (const p of await Promise.allSettled(up)) if (p.value) killTree(p.value);
+      try { fs.rmSync(env.RM_SERVER_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) {}
     }
-    return list;
   };
+  if (tests.some((t) => t.ftp) && !python()) {
+    notes.push('FTP 점검을 하지 못했습니다 (python 과 pyftpdlib 필요: pip install pyftpdlib).');
+    // FTP 가 꼭 있어야 하는 것은 돌려도 실패만 한다. 있을 때만 점검하는 것은 그대로 돌린다
+    tests = tests.filter((t) => !(t.ftp && t.ssh) || (notes.push('  실행하지 않음: ' + t.name), false));
+  }
   // 지난번에 오래 걸린 것부터 시작해야 마지막에 하나만 남아 기다리지 않는다. 처음이면 파일이 큰 것부터
   const took = readJson(TIMES), cost = (t) => took[t.name] || fs.statSync(t.file).size / 1000;
   const longest = (list) => [...list].sort((a, b) => cost(b) - cost(a));
-  const one = async (t) => { const r = await runOne(t, opts); results.push(r); return r; };
-  // 시험 서버를 같이 쓰는 것은 서로 부딪치므로 한 줄로, 나머지는 하나씩 따로
-  const shared = (t) => t.ssh || t.ftp, line = longest(tests.filter(shared));
-  const jobs = longest(tests.filter((t) => !shared(t))).map((t) => () => one(t));
-  if (line.length) jobs.unshift(() => withServers(line, async (l) => { for (const t of l) await one(t); }));
-  await pool(jobs, opts.jobs || (opts.show ? 1 : MOST));
+  const jobs = (list) => longest(list).map((t) => () => withServers(t, async () => { results.push(await runOne(t, opts)); }));
+  const gui = jobs(tests.filter((t) => t.gui)), node = jobs(tests.filter((t) => !t.gui));
+  if (opts.jobs || opts.show) await pool([...gui, ...node], opts.show ? 1 : opts.jobs);
+  // Node 테스트는 메모리와 CPU 를 거의 안 쓰고 대부분 기다리기만 하므로 화면 테스트와 따로 센다
+  else await Promise.all([pool(gui, MOST, { gap: 700 }), pool(node, 3, { gap: 100 })]);
 
   // 화면 테스트는 PC 사정으로 틀릴 수 있어, 다른 것이 다 끝난 뒤 한 번 더. 두 번째에 통과해도 숨기지 않고 알린다
   if (!opts['no-retry']) for (const r of results.filter((x) => !x.ok)) {
     const t = tests.find((x) => x.name === r.name); if (!t.gui) continue;
     fs.copyFileSync(path.join(OUT, r.name + '.log'), path.join(OUT, r.name + '.first.log')); // 처음 실패한 까닭을 볼 수 있게
-    let again; const go = async () => { again = await runOne(t, opts); };
-    if (shared(t)) await withServers([t], go); else await go();
-    if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과) ${r.fails[0]}`); Object.assign(r, again); }
+    let again; await withServers(t, async () => { again = await runOne(t, opts); });
+    if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과, 까닭은 test/out/${r.name}.first.log) ${r.fails.slice(0, 3).map((x) => x.trim()).join(' / ')}`); Object.assign(r, again); }
   }
   for (const r of results) if (r.ok) took[r.name] = r.ms;
+  if (now && !opts.accept) { // --accept 는 확인을 건너뛰므로 통과로 치지 않는다
+    const p = readPassed(); for (const r of results) if (r.ok) p[r.name] = now; else delete p[r.name];
+    const snaps = [...new Set(Object.values(p))]; fs.writeFileSync(PASSED, JSON.stringify({ snaps, tests: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, snaps.indexOf(v)])) }));
+  }
   fs.writeFileSync(TIMES, JSON.stringify(took, null, 1));
 
+  await Promise.all(wiping);
   const bad = results.filter((r) => !r.ok);
   for (const r of bad) console.log(`✘ ${r.name}  (test/out/${r.name}.log)\n${r.fails.slice(0, 12).map((x) => '  ' + x).join('\n')}${r.fails.length > 12 ? `\n  … ${r.fails.length - 12}줄 더` : ''}`);
   for (const r of results.filter((x) => x.shots.length)) console.log(`◪ ${r.name}: 화면이 달라짐 — ${r.shots.join(', ')}  (test/out/${r.name}/*.before.png, *.after.png)`);

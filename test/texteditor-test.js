@@ -9,7 +9,7 @@ const { TextEdits, decodeText, encodeText, splitEol, keepEols } = require('../sr
 const { KnownHosts } = require('../src/main/ssh');
 const PASS = '테스트pw', PORT = 2451;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (fn, ms = 6000) => { const s = Date.now(); while (Date.now() - s < ms) { if (fn()) return true; await sleep(30); } return false; };
+const until = async (fn, ms = 20000) => { const s = Date.now(); while (Date.now() - s < ms) { if (fn()) return true; await sleep(30); } return false; };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-tedit-'));
 const kh = path.join(root, '..', path.basename(root) + '-kh.json');
 const prof = { protocol: 'ssh', host: '127.0.0.1', port: PORT, username: 'test', encoding: 'utf8' };

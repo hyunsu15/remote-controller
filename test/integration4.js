@@ -6,6 +6,7 @@
  * 비밀번호 변경 시험 서버(2235~2237)는 이 테스트가 매번 새로 띄운다.
  */
 require('../src/main/ssh2-patch');
+const S = require('./lib/servers');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -23,6 +24,7 @@ const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey:
 const PASS = '테스트pw';
 const P = (port, protocol, encoding, pw = PASS) => ({ id: 'p' + port, host: '127.0.0.1', port, protocol, username: 'test', password: pw, encoding, candidates: [{ key: 'profile', password: pw }] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 20000) => { const s = Date.now(); while (Date.now() - s < ms) { if (fn()) return true; await sleep(20); } return false; };
 
 let pass = 0, fail = 0;
 async function t(name, fn) {
@@ -30,9 +32,9 @@ async function t(name, fn) {
   catch (e) { fail++; console.log('  ✘', name, '\n     ', e && e.stack ? e.stack.split('\n').slice(0, 4).join('\n      ') : e); }
 }
 
-const ROOT_U = path.join(__dirname, 'root-utf8');
-const ROOT_K = path.join(__dirname, 'root-euckr');
-const FTP_K = path.join(__dirname, 'ftp-euckr');
+const ROOT_U = S.dir('root-utf8');
+const ROOT_K = S.dir('root-euckr');
+const FTP_K = S.dir('ftp-euckr');
 
 /** 받는 쪽 세션 대기열에 서버 간 전송을 넣고 끝날 때까지 */
 function relay(src, dst, opts, policy) {
@@ -76,7 +78,7 @@ function relay(src, dst, opts, policy) {
     const ev = [];
     const ts = new TerminalSession('t1', P(2235, 'ssh', 'utf8'), (...a) => { if (a[0] !== 'term:data') ev.push(a); });
     await ts.open(ctx, 80, 24);
-    await sleep(400);
+    await until(() => ev.some((e) => e[0] === 'term:pwExpired'));
     assert.ok(ev.some((e) => e[0] === 'term:pwExpired'), '만료 감지 못 함: ' + JSON.stringify(ev));
     const r = await ts.changePassword({ current: PASS, next: 'Forced#2026' });
     assert.strictEqual(r.result, 'ok', JSON.stringify(r));
@@ -86,7 +88,7 @@ function relay(src, dst, opts, policy) {
     const ev = [];
     const ts = new TerminalSession('t2', P(2237, 'ssh', 'utf8', 'Good#Pass1'), (...a) => { if (a[0] !== 'term:data') ev.push(a); });
     await ts.open(ctx, 80, 24);
-    await sleep(400);
+    await until(() => ev.some((e) => e[0] === 'term:pwWarn'));
     ts.close();
     assert.deepStrictEqual(ev.find((e) => e[0] === 'term:pwWarn'), ['term:pwWarn', 't2', 5]);
   });
@@ -124,7 +126,7 @@ function relay(src, dst, opts, policy) {
   await t('tail -F: 마지막 N 줄 + 덧붙는 줄, 한글 이름·내용', async () => {
     fs.writeFileSync(logU, '하나\n둘\nERROR 셋\n');
     const ev = [];
-    const ts = new TailSession('l1', P(2222, 'ssh', 'auto'), Buffer.from('/it4/앱.log', 'utf8').toString('latin1'), { lines: 2 }, (...a) => ev.push(a));
+    const ts = new TailSession('l1', P(S.port(2222), 'ssh', 'auto'), Buffer.from('/it4/앱.log', 'utf8').toString('latin1'), { lines: 2 }, (...a) => ev.push(a));
     await ts.start(ctx);
     await sleep(500);
     fs.appendFileSync(logU, '넷 추가\n');
@@ -138,7 +140,7 @@ function relay(src, dst, opts, policy) {
     const f = path.join(ROOT_K, 'it4.log');
     fs.writeFileSync(f, iconv.encode('첫 줄\n한글 로그\n', 'euc-kr'));
     const ev = [];
-    const ts = new TailSession('l2', P(2223, 'ssh', 'auto'), '/it4.log', { lines: 5 }, (...a) => ev.push(a));
+    const ts = new TailSession('l2', P(S.port(2223), 'ssh', 'auto'), '/it4.log', { lines: 5 }, (...a) => ev.push(a));
     await ts.start(ctx);
     await sleep(500);
     ts.stop();
@@ -149,11 +151,12 @@ function relay(src, dst, opts, policy) {
   await t('명령 실행이 안 되는 서버: SFTP 로 1초마다 확인', async () => {
     fs.writeFileSync(logU, 'a\nb\nc\n');
     const ev = [];
-    const ts = new TailSession('l3', P(2222, 'ssh', 'utf8'), Buffer.from('/it4/앱.log', 'utf8').toString('latin1'), { lines: 1 }, (...a) => ev.push(a));
+    const ts = new TailSession('l3', P(S.port(2222), 'ssh', 'utf8'), Buffer.from('/it4/앱.log', 'utf8').toString('latin1'), { lines: 1 }, (...a) => ev.push(a));
     ts.startExec = () => Promise.reject(new Error('exec 금지'));
     await ts.start(ctx);
     fs.appendFileSync(logU, 'd\n');
-    await sleep(1500);
+    const got = () => ev.filter((e) => e[0] === 'tail:data').map((e) => e[2]).join('');
+    await until(() => got().includes('d'));
     ts.stop();
     assert.strictEqual(ts.mode, 'poll');
     assert.strictEqual(ev.filter((e) => e[0] === 'tail:data').map((e) => e[2]).join(''), 'c\nd\n');
@@ -173,10 +176,10 @@ function relay(src, dst, opts, policy) {
   fs.mkdirSync(path.join(ROOT_K, 'it4dst'), { recursive: true });
   fs.mkdirSync(path.join(FTP_K, 'it4dst'), { recursive: true });
 
-  const su = createRemoteFS(P(2222, 'ssh', 'utf8'), ctx); await su.open();
-  const sk = createRemoteFS(P(2223, 'ssh', 'euc-kr'), ctx); await sk.open();
+  const su = createRemoteFS(P(S.port(2222), 'ssh', 'utf8'), ctx); await su.open();
+  const sk = createRemoteFS(P(S.port(2223), 'ssh', 'euc-kr'), ctx); await sk.open();
   let fk = null;
-  try { fk = createRemoteFS(P(2122, 'ftp', 'euc-kr'), ctx); await fk.open(); } catch (e) { fk = null; console.log('  (FTP 테스트 서버 없음 → FTP 항목 건너뜀: python test/ftp-server.py)'); }
+  try { fk = createRemoteFS(P(S.port(2122), 'ftp', 'euc-kr'), ctx); await fk.open(); } catch (e) { fk = null; console.log('  (FTP 테스트 서버 없음 → FTP 항목 건너뜀: python test/ftp-server.py)'); }
   const srcItem = { name: '보낼폴더', path: '/it4/보낼폴더', isDir: true };
   const checkTree = (root) => {
     assert.ok(big.equals(fs.readFileSync(path.join(root, 'big.bin'))), 'big.bin 내용 다름');
