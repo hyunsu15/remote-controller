@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const enc = require('./encoding');
 const { tempDir } = require('./localfs');
+const { parseDeploy, isDeploy, EXAMPLE } = require('./deploysteps');
 
 const WIN = process.platform === 'win32';
 const DEFAULT_INTERP = WIN ? 'cmd' : 'bash';
@@ -203,6 +204,7 @@ function defaultScripts() {
       ].join('\n'),
       responders: [],
     },
+    { id: crypto.randomUUID(), ...EXAMPLE }, // 배포 단계 예제
     !WIN ? {
       id: crypto.randomUUID(), name: '예제) 내 PC 의 bash 에서 비밀번호 받기', kind: 'local', useDefault: true, interp: 'bash',
       content: [
@@ -311,7 +313,9 @@ function parseSteps(content) {
       } else if (['wait', 'send', 'type', 'sleep', 'timeout', 'key', 'echo', 'prompt', 'idle'].includes(cmd)) {
         steps.push({ t: cmd, arg, line: i + 1 });
       } else {
-        throw new Error(`${i + 1}번째 줄: 알 수 없는 명령 @${cmd}`);
+        const dep = parseDeploy(cmd, arg, i + 1); // @upload @backup @check @log
+        if (!dep) throw new Error(`${i + 1}번째 줄: 알 수 없는 명령 @${cmd}`);
+        steps.push(dep);
       }
     } else {
       steps.push({ t: 'cmd', arg: line, line: i + 1 });
@@ -326,10 +330,13 @@ class Automation {
   /**
    * @param session TerminalSession (write(str) 를 가짐)
    * @param script  {content, responders, useDefault}
+   * @param deploy  배포 단계를 맡는 DeployTarget (deploy.js). 배포 단계가 없으면 없어도 된다
    */
-  constructor(session, script, resolve, report) {
+  constructor(session, script, resolve, report, deploy) {
     this.session = session;
     this.steps = parseSteps(script.content);
+    this.deploy = deploy || null;
+    if (!deploy && isDeploy(this.steps)) throw new Error('여기서는 배포 단계(@upload 등)를 실행할 수 없습니다.');
     this.resolve = resolve;
     this.report = report; // (state, info)
     this.responder = new Responder(script.responders, script.useDefault !== false, resolve, (m) => this.report('info', { message: m }));
@@ -381,14 +388,17 @@ class Automation {
 
   async run() {
     const total = this.steps.length;
+    let end;
     this.report('running', { step: 0, total, message: '셸 준비 대기 중' });
     try {
+      if (this.deploy) await this.deploy.begin(this);
       // 접속 직후 프롬프트 대기 (못 찾아도 진행)
       try { await this.waitPrompt(15000); } catch (e) { if (this.stopped) throw e; }
       for (let i = 0; i < total; i++) {
         if (this.stopped) throw new Error('stopped');
         const s = this.steps[i];
         this.report('running', { step: i + 1, total, message: describe(s) });
+        if (this.deploy) await this.deploy.before(i);
         switch (s.t) {
           case 'cmd':
             this.responder.progress();
@@ -416,24 +426,28 @@ class Automation {
             await this.waitFor(() => re.test(stripAnsi(this.tail)), this.timeoutMs, `"${s.arg}"`);
             break;
           }
-          default: break;
+          default: if (this.deploy) await this.deploy.exec(s); break;
         }
       }
-      this.report('done', { step: total, total, message: '완료' });
+      end = ['done', { step: total, total, message: '완료' }];
     } catch (e) {
-      if (this.stopped || e.message === 'stopped') this.report('stopped', { message: '중지됨' });
-      else this.report('error', { message: e.message });
+      end = this.stopped || e.message === 'stopped' ? ['stopped', { message: '중지됨' }] : ['error', { message: e.message }];
     }
+    if (this.deploy) await this.deploy.end(); // 파일 연결까지 정리한 뒤에 끝났다고 알린다
+    this.report(...end);
   }
 
-  stop() { this.stopped = true; }
+  stop() {
+    this.stopped = true;
+    if (this.deploy) this.deploy.abort();
+  }
 }
 
 function describe(s) {
   if (s.t === 'cmd') return s.arg.replace(/\{password\}/g, '****').slice(0, 80);
   if (s.t === 'send' || s.t === 'type') return '@' + s.t + ' ' + s.arg.replace(/\{password\}/g, '****').slice(0, 60);
   if (s.t === 'expect') return `@expect ${s.pattern}`;
-  return '@' + s.t + ' ' + (s.arg || '');
+  return '@' + s.t + ' ' + (s.arg || '').replace(/\{password\}/g, '****');
 }
 
 function stripAnsi(s) {
@@ -615,4 +629,4 @@ function splitArgs(s) {
   return out;
 }
 
-module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, INTERP, DEFAULT_INTERP, stripAnsi, findBash };
+module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, toRegex, INTERP, DEFAULT_INTERP, stripAnsi, findBash };

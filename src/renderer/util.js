@@ -88,10 +88,15 @@ function hasWord(text, w) {
 }
 
 /* ---------------- 토스트 ---------------- */
+/** 늘 전송 줄(과 보이는 배포 진행 상황) 위에: "같은 이름이 있으면" 이나 오류 줄의 ⟳, 되돌리기 버튼을 가리지 않게 */
+function placeToasts() {
+  const h = [$('#xferPanel'), ...$$('.dep-panel')].reduce((n, x) => n + x.offsetHeight, 0);
+  document.body.style.setProperty('--toast-bottom', h + 10 + 'px');
+}
+
 function toast(text, type = 'info', ms = 3500) {
-  const t = el('div.toast.' + type, text), xfer = $('#xferPanel');
-  // 늘 전송 줄 위에: "같은 이름이 있으면" 이나 오류 줄의 ⟳ 버튼을 가리지 않게
-  document.body.style.setProperty('--toast-bottom', xfer.offsetHeight + 10 + 'px');
+  const t = el('div.toast.' + type, text);
+  placeToasts();
   $('#toasts').append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);

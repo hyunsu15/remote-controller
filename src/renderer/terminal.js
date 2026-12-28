@@ -353,7 +353,7 @@ class TerminalTab {
     if (!this.termId || this.state !== 'open') return toast('터미널이 연결되어 있지 않습니다.', 'error');
     this.scriptName = sc.name;
     try {
-      await api.call('term:runScript', this.termId, { content: sc.content, responders: sc.responders || [], useDefault: sc.useDefault !== false });
+      await api.call('term:runScript', this.termId, { id: sc.id, name: sc.name, content: sc.content, responders: sc.responders || [], useDefault: sc.useDefault !== false });
       this.term.focus();
     } catch (err) { toast('스크립트 실행 실패: ' + err.message, 'error', 6000); }
   }
@@ -374,7 +374,7 @@ class TerminalTab {
       chip.classList.add(st.state === 'done' ? 'done' : 'error');
       chip.textContent = st.state === 'done' ? `✔ ${name} 완료` : st.state === 'stopped' ? `■ ${name} 중지됨` : `✘ ${name}: ${st.message}`;
       chip.title = st.message || '';
-      if (st.state === 'error') toast(`${name} 실패: ${st.message}`, 'error', 6000);
+      if (st.state === 'error' && !Deploy.watching(this)) toast(`${name} 실패: ${st.message}`, 'error', 6000);
       clearTimeout(this._chipTimer);
       this._chipTimer = setTimeout(() => chip.classList.add('hidden'), st.state === 'done' ? 5000 : 15000);
     }

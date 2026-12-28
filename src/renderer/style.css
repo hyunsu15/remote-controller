@@ -689,6 +689,40 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .sch input[type=time] { min-width: 8.5rem; }
 .sch input[type=number] { width: 5.5rem !important; }
 
+/* ---------- 배포 도우미 ---------- */
+.sc-under { position: relative; }
+.sc-under summary { width: fit-content; }
+.sc-under > .btn { position: absolute; top: -3px; right: 0; }
+.dep-panel { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--line); background: var(--bg2); padding: 6px 12px 8px; }
+.dep-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.dep-head b.ok, .dep-row.ok .dep-st, .dep-st.ok { color: var(--ok); }
+.dep-head b.error, .dep-row.error .dep-st, .dep-row.error .dep-msg, .dep-st.error { color: var(--err); }
+.dep-row.running .dep-st { color: var(--accent); }
+.dep-row.stopped .dep-st, .dep-st.stopped { color: var(--warn); }
+.dep-row.waiting, .dep-row.skipped { color: var(--fg2); }
+.dep-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 0; min-height: 1.9rem; }
+.dep-row .dep-st { width: 6.2rem; flex: none; }
+.dep-row .dep-name { flex: none; max-width: 14rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dep-msg { flex: 1; min-width: 9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dep-hist { border: 1px solid var(--line); border-radius: 4px; max-height: 240px; overflow: auto; padding: 2px 8px; }
+.dep-hist.all { max-height: 55vh; }
+.dep-run { border-bottom: 1px solid var(--line2); }
+.dep-run:last-child { border-bottom: none; }
+.dep-run > summary { display: flex; align-items: center; gap: 8px; min-height: 2rem; cursor: pointer; }
+.dep-run > .dep-row { padding-left: 20px; }
+.dep-title { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dep-servers { margin: 6px 0; padding-left: 24px; max-height: 160px; overflow-y: auto; }
+.dep-ups { max-height: 140px; overflow-y: auto; word-break: break-all; }
+.dep-line { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; word-break: break-all; }
+.dep-srv { border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px 8px; }
+.dep-file { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
+.dep-file .dep-act { flex: none; width: 10.5rem; }
+.dep-file.delete .dep-act { color: var(--err); }
+.dep-file.none, .dep-file.missing .dep-act { color: var(--fg2); }
+.dep-file.changed .small, .dep-file.missing .small { color: var(--warn); }
+.dep-file .dep-path { flex: 1; min-width: 0; word-break: break-all; }
+.dep-warn { border-left: 3px solid var(--warn); padding: 4px 10px; }
+
 /* 열기 프로그램 */
 .ow-picker { flex-wrap: nowrap; gap: 6px; min-width: 0; }
 .ow-pick { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }

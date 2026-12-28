@@ -1,0 +1,139 @@
+'use strict';
+/**
+ * 서버 자동화 스크립트의 배포 단계 문법 (@upload @backup @check @log)
+ * 접속하지 않고 알 수 있는 잘못(문법, 내 PC 에 없는 파일)은 모두 여기서, 첫 서버를 건드리기 전에 찾는다.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const DEPLOY_CMDS = ['upload', 'backup', 'check', 'log'];
+/** 터미널에 입력하는 단계. @log 는 업로드 뒤 이 가운데 첫 단계를 시작하기 직전부터 쌓인 줄을 본다 */
+const SHELL_STEPS = ['cmd', 'send', 'type', 'key', 'check'];
+
+const USAGE = {
+  upload: '@upload 내PC경로 => 서버경로',
+  backup: '@backup 서버파일',
+  check: '@check 명령',
+  log: '@log 서버파일 => 성공 패턴  (실패 패턴도 볼 때는 뒤에 !! 실패 패턴)',
+};
+
+/** 앞뒤 빈칸과, 전체를 감싼 큰따옴표를 뗀다 (탐색기의 "경로로 복사" 는 따옴표를 붙인다) */
+function unquote(s) {
+  s = s.trim();
+  const m = /^"([^"]*)"$/.exec(s);
+  return m ? m[1] : s;
+}
+
+/** "왼쪽 => 오른쪽". 왼쪽 이름에 => 가 들어 있으면 큰따옴표로 감싼다 */
+function splitArrow(arg) {
+  const m = /^\s*("[^"]*")\s*=>(.*)$/.exec(arg) || /^(.*?)=>(.*)$/.exec(arg);
+  return m ? [unquote(m[1]), m[2].trim()] : null;
+}
+
+/** 배포 단계 한 줄. 배포 단계가 아니면 null, 잘못되면 줄 번호가 든 오류 */
+function parseDeploy(cmd, arg, line) {
+  if (!DEPLOY_CMDS.includes(cmd)) return null;
+  const bad = (why) => new Error(`${line}번째 줄: ${why}\n형식: ${USAGE[cmd]}`);
+  // 경로는 실행 기록에 남으므로 비밀번호를 넣을 수 없다
+  const noSecret = (...v) => { if (v.some((x) => /\{(password|(pw|vault):[^}]*)\}/.test(x))) throw bad('경로에는 비밀번호 치환을 쓸 수 없습니다. {user} {host} {port} 는 쓸 수 있습니다.'); };
+  const serverPath = (p, what) => {
+    if (!p) throw bad(`${what} 경로가 없습니다.`);
+    if (!/^(\/|~\/|~$)/.test(p)) throw bad(`${what} 경로는 / 나 ~/ 로 시작하는 전체 경로로 적으세요: ${p}`);
+  };
+  const s = { t: cmd, arg: arg.trim(), line };
+
+  if (cmd === 'check') {
+    if (!s.arg) throw bad('실행할 명령이 없습니다.');
+    return s;
+  }
+  if (cmd === 'backup') {
+    s.remote = unquote(arg);
+    serverPath(s.remote, '서버 파일');
+    if (/(\/|^~)$/.test(s.remote)) throw bad('폴더는 백업할 수 없습니다. 파일을 적으세요.');
+    noSecret(s.remote);
+    return s;
+  }
+  const two = splitArrow(arg);
+  if (!two) throw bad('=> 가 없습니다.');
+  if (cmd === 'upload') {
+    s.local = two[0]; s.remote = unquote(two[1]);
+    if (!s.local) throw bad('내 PC 경로가 없습니다.');
+    if (!/^~[\\/]/.test(s.local) && !path.isAbsolute(s.local)) throw bad(`내 PC 경로는 전체 경로로 적으세요: ${s.local}`);
+    serverPath(s.remote, '서버');
+    noSecret(s.local, s.remote);
+    return s;
+  }
+  // log
+  s.remote = two[0];
+  serverPath(s.remote, '서버 로그 파일');
+  if (/(\/|^~)$/.test(s.remote)) throw bad('폴더가 아니라 로그 파일을 적으세요.');
+  const m = /^(.*?)(?:^|\s)!!(?:\s+(.*)|)$/.exec(two[1]);
+  s.ok = (m ? m[1] : two[1]).trim();
+  s.fail = m ? (m[2] || '').trim() : '';
+  if (!s.ok) throw bad('기다릴 성공 패턴이 없습니다.');
+  if (m && !s.fail) throw bad('!! 뒤에 실패 패턴이 없습니다.');
+  noSecret(s.remote, s.ok, s.fail);
+  return s;
+}
+
+const isDeploy = (steps) => steps.some((s) => DEPLOY_CMDS.includes(s.t));
+
+/** 이 @log(i) 가 보기 시작할 곳을 기억할 단계: 앞선 마지막 @upload 뒤의 첫 터미널 단계 (없으면 @log 자신) */
+function logMark(steps, i) {
+  let from = 0;
+  for (let k = 0; k < i; k++) if (steps[k].t === 'upload') from = k + 1;
+  for (let k = from; k < i; k++) if (SHELL_STEPS.includes(steps[k].t)) return k;
+  return i;
+}
+
+const localPath = (p) => path.normalize(/^~[\\/]/.test(p) ? path.join(os.homedir(), p.slice(2)) : p);
+
+/**
+ * 올릴 내 PC 파일 목록: { local, dir, files: [{ local, rel, size }], dirs: [rel], bytes }
+ * 폴더면 그 안의 내용 전부. 링크된 폴더는 순환 위험이 있어 건너뛴다 (일반 전송과 같음)
+ */
+async function scanLocal(p, line) {
+  const root = localPath(p);
+  const at = line ? `${line}번째 줄: ` : '';
+  let st;
+  try { st = await fs.promises.stat(root); } catch (e) {
+    throw new Error(e.code === 'ENOENT' ? `${at}내 PC 에 이 파일·폴더가 없습니다: ${root}` : `${at}내 PC 의 ${root} 을(를) 읽을 수 없습니다: ${e.message}`);
+  }
+  if (!st.isDirectory()) {
+    await fs.promises.access(root, fs.constants.R_OK).catch((e) => { throw new Error(`${at}내 PC 의 ${root} 을(를) 읽을 수 없습니다: ${e.message}`); });
+    return { local: root, dir: false, files: [{ local: root, rel: path.basename(root).normalize('NFC'), size: st.size }], dirs: [], bytes: st.size };
+  }
+  const out = { local: root, dir: true, files: [], dirs: [], bytes: 0 };
+  const walk = async (dir, rel) => {
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      const lp = path.join(dir, e.name);
+      const r = (rel ? rel + '/' : '') + e.name.normalize('NFC');
+      const s = await fs.promises.stat(lp);
+      if (s.isDirectory()) { if (!e.isSymbolicLink()) { out.dirs.push(r); await walk(lp, r); } } else { out.files.push({ local: lp, rel: r, size: s.size }); out.bytes += s.size; }
+    }
+  };
+  try { await walk(root, ''); } catch (e) { throw new Error(`${at}내 PC 폴더를 읽을 수 없습니다: ${e.message}`); }
+  if (!out.files.length) throw new Error(`${at}올릴 파일이 없는 빈 폴더입니다: ${root}`);
+  return out;
+}
+
+const EXAMPLE = {
+  name: '예제) 배포 (백업 → 올리기 → 재시작 → 로그 확인)', kind: 'remote', useDefault: true, responders: [],
+  content: [
+    '# 경로와 명령을 내 것으로 바꾸고, 아래에서 대상 서버를 고른 뒤 실행하세요.',
+    '# 덮어쓰는 파일은 먼저 백업합니다. 실패하면 거기서 멈추고, 이전 버전으로 되돌릴 수 있습니다.',
+    '',
+    '# 서버 폴더가 있는지 확인 (종료 코드가 0 이 아니면 멈춤)',
+    '@check test -d /opt/myapp',
+    '# 내 PC 파일 => 서버 파일. 폴더를 적으면 그 안의 내용이 서버 폴더 안에 들어갑니다',
+    `@upload ${process.platform === 'win32' ? 'C:\\배포\\myapp.war' : '~/deploy/myapp.war'} => /opt/myapp/myapp.war`,
+    'sudo systemctl restart myapp',
+    '# 새로 쌓이는 로그에 Started 가 나올 때까지 기다림 (ERROR 가 나오면 실패)',
+    '@timeout 180',
+    '@log /opt/myapp/logs/myapp.log => Started !! ERROR',
+    '@check systemctl is-active myapp',
+  ].join('\n'),
+};
+
+module.exports = { DEPLOY_CMDS, SHELL_STEPS, parseDeploy, isDeploy, logMark, scanLocal, EXAMPLE };

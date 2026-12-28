@@ -22,9 +22,11 @@ const opener = require('./opener');
 const { withHint } = require('./errors');
 const { RemoteEdits } = require('./editor');
 const { BackupStore } = require('./backups');
+const { DeployRuns } = require('./deploy');
+const { EXAMPLE: DEPLOY_EXAMPLE } = require('./deploysteps');
 
 let win = null;
-let store, knownHosts, transfers, scriptStore, scheduler, backups;
+let store, knownHosts, transfers, scriptStore, scheduler, backups, deploys;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
@@ -580,16 +582,35 @@ function registerIpc() {
   });
 
   /** 열린 터미널에서 원격 자동화 스크립트 실행 */
-  handle('term:runScript', (termId, script) => {
+  handle('term:runScript', async (termId, script, runId) => {
     const t = terms.get(termId);
-    if (!t) throw new Error('터미널이 없습니다.');
-    if (t.closed) throw new Error('터미널 연결이 끊어졌습니다.');
+    const ready = () => {
+      if (!t) throw new Error('터미널이 없습니다.');
+      if (t.closed) throw new Error('터미널 연결이 끊어졌습니다.');
+      if (t.automation) throw new Error('이미 스크립트가 실행 중입니다.');
+    };
+    ready();
+    await deploys.check(script, [t.profile]); // 문법과 올릴 내 PC 파일을 먼저 확인
+    ready(); // 확인하는 사이에 끊겼을 수 있음
     const resolve = makeResolver({ profile: t.profile, password: t.password, store });
-    const auto = new Automation(t, script, resolve, (state, info) => send('script:status', termId, { state, ...info }));
+    const status = (state, info) => send('script:status', termId, { state, ...info });
+    const dep = deploys.target({ script, runId, profile: t.profile, session: t, resolve, trigger: 'terminal', ctx: sshCtx() }); // 배포 단계가 없으면 null
+    const auto = new Automation(t, script, resolve, dep ? dep.report(status) : status, dep);
     t.runAutomation(auto).catch((e) => send('script:status', termId, { state: 'error', message: e.message }));
     return true;
   });
   handle('term:stopScript', (termId) => { const t = terms.get(termId); if (t) t.stopAutomation(); });
+
+  /* ---- 배포 도우미 (배포 단계가 든 서버 자동화 스크립트) ---- */
+  const profilesOf = (pids) => (pids || []).map((id) => store.getFull(id));
+  handle('deploy:check', (script, pids) => deploys.check(script, profilesOf(pids)));
+  handle('deploy:begin', (script, pids) => deploys.view(deploys.begin({ script, profiles: profilesOf(pids), trigger: 'window' })));
+  handle('deploy:fail', (runId, pid, message) => deploys.fail(runId, pid, message));
+  handle('deploy:finish', (runId) => deploys.finish(runId));
+  handle('deploy:list', (scriptId) => deploys.list(scriptId));
+  handle('deploy:example', () => DEPLOY_EXAMPLE);
+  handle('deploy:plan', (runId, pids, overrides) => deploys.plan(runId, pids, overrides));
+  handle('deploy:rollback', (planId, picks) => deploys.rollback(planId, picks));
 
   /** 로컬 스크립트 실행 */
   handle('local:run', (runId, script, profileId) => {
@@ -645,8 +666,9 @@ if (!gotLock) {
     prune();
     setInterval(prune, 6 * 60 * 60 * 1000).unref();
     scriptStore = new ScriptStore(path.join(app.getPath('userData'), 'scripts.json'));
+    deploys = new DeployRuns({ dir: path.join(app.getPath('userData'), 'deploys'), backups, store, sshCtx, send });
     scheduler = new Scheduler({
-      scriptStore, store, send, sshCtx,
+      scriptStore, store, send, sshCtx, deploys,
       logFile: path.join(app.getPath('userData'), 'schedule-log.json'),
       notify: (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch (_) {} },
     });
