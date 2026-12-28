@@ -38,11 +38,11 @@ function hashLocal(p, isCancelled) {
 
 /**
  * opts.by: 'time' 크기 + 수정 시간 | 'size' 크기만 | 'hash' 크기가 같은 파일은 체크섬으로 (SSH 만)
- * FTP 는 늘 크기만.
+ * FTP 와 클라우드 저장소는 늘 크기만.
  */
 async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () => false) {
   if (!lroot || lroot === localfs.DRIVES || localfs.isUncServer(lroot)) throw new Error('내 PC 쪽에서 비교할 폴더를 먼저 여세요.');
-  const isFtp = f.kind === 'ftp' || f.kind === 'ftps';
+  const isFtp = f.kind === 'ftp' || f.kind === 'ftps' || !!f.sizeOnly; // 클라우드 저장소도 수정 시간이 올린 시각이라 크기만 본다
   const by = isFtp ? 'size' : ['size', 'hash'].includes(opts.by) ? opts.by : 'time';
   const toHash = []; // 크기가 같아 체크섬으로 확인할 줄
   const tol = isFtp ? 60000 : 2000;
@@ -92,6 +92,7 @@ async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () 
       if (l && r && !!l.isDir !== !!r.isDir) { skip('한쪽은 폴더, 한쪽은 파일입니다'); continue; }
       if ((l || r).isDir) { shown++; push({ ...c, l: !!l, r: !!r, row }); continue; }
       if (l && !l.mtime) { skip('내 PC 파일 정보를 읽을 수 없습니다'); continue; }
+      if (l && r && r.sizeUnknown) { skip('서버가 크기를 알려 주지 않아 비교할 수 없습니다'); continue; }
       if (!l || !r) { shown++; out.rows.push({ ...row, kind: l ? 'l' : 'r' }); continue; }
       const dt = l.mtime && r.mtime ? l.mtime - r.mtime : 0;
       const near = Math.abs(dt) <= tol;

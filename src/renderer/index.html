@@ -20,7 +20,7 @@
         <button class="icon-btn" id="btnHelp" title="도움말 / 단축키 (F1)"><b>?</b></button>
         <button class="icon-btn" id="btnSettings" title="환경 설정 (테마, 글자 크기, 다운로드 위치)">⚙</button>
       </div>
-      <input id="profileSearch" class="search" spellcheck="false" placeholder="서버 찾기 또는 사용자@주소" title="저장한 서버를 이름·주소·그룹으로 찾습니다.&#10;root@192.168.0.10 처럼 주소를 치면 저장하지 않고 바로 연결합니다. (포트는 :2222, FTP 는 ftp://…)&#10;Enter: 연결 · Shift+Enter: 파일만 · Ctrl+Enter: 터미널만" />
+      <input id="profileSearch" class="search" spellcheck="false" placeholder="서버 찾기 또는 사용자@주소" title="저장한 서버를 이름·주소·그룹으로 찾습니다.&#10;root@192.168.0.10 처럼 주소를 치면 저장하지 않고 바로 연결합니다. (포트는 :2222, FTP 는 ftp://…, WebDAV 는 https://…)&#10;Enter: 연결 · Shift+Enter: 파일만 · Ctrl+Enter: 터미널만" />
       <div id="profileList"></div>
       <div class="side-foot">
         <button class="btn small" id="btnBatch" title="명령 한 번을 여러 서버에서 바로 실행하고 결과를 모아 봅니다.
@@ -42,7 +42,7 @@
         <div id="splitHandle" class="split-handle hidden" title="끌어서 크기 조절"></div>
         <div id="welcome" class="welcome">
           <h1>RemoteManager</h1>
-          <p>SSH·SFTP·FTP 서버에 접속해 명령을 실행하고 파일을 주고받습니다.</p>
+          <p>SSH·SFTP·FTP 서버와 클라우드 저장소(S3·WebDAV)에 접속해 명령을 실행하고 파일을 주고받습니다.</p>
           <p id="welcomeHave" class="welcome-have"></p>
           <div id="welcomeServers"></div>
           <ol class="steps">

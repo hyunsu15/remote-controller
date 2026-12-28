@@ -38,6 +38,7 @@ class KnownHosts {
  *                   onPwChanged?(profile, answer) }
  */
 async function connectSSH(profile, ctx) {
+  if (profile.protocol && profile.protocol !== 'ssh') throw new Error('SSH 서버가 아니라 명령을 실행할 수 없습니다.');
   let cands = profile.candidates;
   if (!Array.isArray(cands)) cands = profile.password ? [{ key: 'profile', password: profile.password }] : [];
   let privateKey = null;

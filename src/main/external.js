@@ -88,7 +88,7 @@ class Found {
     const at = host.lastIndexOf('@');
     if (at >= 0) { username = username || host.slice(0, at); host = host.slice(at + 1); }
     if (!host) return this.skip(source, e.name || '(이름 없음)', '주소 없음');
-    const def = e.protocol === 'ssh' ? 22 : 21;
+    const def = e.protocol === 'ssh' ? 22 : e.secure === undefined ? 21 : e.secure ? 443 : 80; // secure 는 클라우드 저장소에만 있다
     const port = parseInt(e.port, 10);
     const it = {
       source, name: String(e.name || host).trim() || host, group: e.group || '', protocol: e.protocol, host, username,
@@ -96,6 +96,7 @@ class Found {
       encoding: e.encoding || 'auto', keyPath: e.protocol === 'ssh' ? (e.keyPath || '') : '',
       remoteDir: e.remoteDir || '', localDir: e.localDir || '', password: e.password || '',
     };
+    for (const k of ['secure', 'basePath', 'region', 'bucket', 'pathStyle']) if (e[k] !== undefined) it[k] = e[k];
     it.keyNote = keyNote(it.keyPath);
     this.items.push(it);
   }
@@ -163,13 +164,25 @@ function readWinscp(list, found) {
     if (!S('HostName')) continue; // 폴더 표시용 항목 등
     const fsp = v.FSProtocol == null || v.FSProtocol === '' ? 1 : +v.FSProtocol;
     const ftps = +v.Ftps || 0;
-    if (![0, 1, 2, 5].includes(fsp)) { found.skip('WinSCP', name, fsp === 6 ? 'WebDAV' : fsp === 7 ? 'S3' : '지원하지 않는 방식'); continue; }
+    if (![0, 1, 2, 5, 6, 7].includes(fsp)) { found.skip('WinSCP', name, '지원하지 않는 방식'); continue; }
+    const password = S('PasswordPlain') || winscpPassword(String(v.Password || ''), S('UserName') + S('HostName'));
+    if (fsp >= 6) {
+      const e = { name, group, host: S('HostName'), port: v.PortNumber, username: S('UserName'), password, localDir: existingDir(S('LocalDirectory')), secure: ftps > 0 };
+      const dir = S('RemoteDirectory').replace(/\/+$/, '');
+      if (fsp === 6) found.add('WinSCP', { ...e, protocol: 'webdav', basePath: dir }); // WinSCP 의 시작 폴더가 WebDAV 주소의 폴더 부분
+      else {
+        const region = S('S3DefaultRegion');
+        const aws = /^s3\.amazonaws\.com$/i.test(e.host); // 지역이 없는 옛 주소는 지역별 주소로
+        found.add('WinSCP', { ...e, protocol: 's3', region, remoteDir: dir, pathStyle: +v.S3UrlStyle === 1, ...(aws && { secure: true, port: 443, host: `s3.${region || 'us-east-1'}.amazonaws.com` }) });
+      }
+      continue;
+    }
     if (fsp === 5 && ftps === 1) { found.skip('WinSCP', name, '암시적 FTPS'); continue; }
     const protocol = fsp === 5 ? (ftps ? 'ftps' : 'ftp') : 'ssh';
     found.add('WinSCP', {
       name, group, protocol, host: S('HostName'), port: v.PortNumber, username: S('UserName'), keyPath: S('PublicKeyFile'),
       remoteDir: S('RemoteDirectory'), localDir: existingDir(S('LocalDirectory')),
-      password: S('PasswordPlain') || winscpPassword(String(v.Password || ''), S('UserName') + S('HostName')),
+      password,
     });
   }
 }
@@ -310,7 +323,7 @@ class AppImport {
 
   async peek(file) {
     const found = file ? scanFile(file) : await scan();
-    const key = (e) => [e.protocol, e.host.toLowerCase(), e.port, e.username].join('|');
+    const key = (e) => [e.protocol, e.host.toLowerCase(), e.port, e.username, e.basePath || ''].join('|');
     // 같은 서버가 여러 프로그램에 있으면 비밀번호가 있는 쪽을 고른다
     const best = new Map();
     for (const e of found.items) { const b = best.get(key(e)); if (!b || (!b.password && e.password)) best.set(key(e), e); }
@@ -319,7 +332,7 @@ class AppImport {
       token: this.last.token, skipped: found.skipped, errors: found.errors,
       items: found.items.map((e, idx) => {
         const dup = this.store.findSame(e), b = best.get(key(e));
-        return { idx, source: e.source, name: e.name, group: e.group, protocol: e.protocol, host: e.host, port: e.port, username: e.username,
+        return { idx, source: e.source, name: e.name, group: e.group, protocol: e.protocol, host: e.host, port: e.port, username: e.username, secure: e.secure, basePath: e.basePath, bucket: e.bucket,
           hasPassword: !!e.password, hasKey: !!e.keyPath, keyNote: e.keyNote,
           dup: dup ? { name: dup.name || dup.host } : null, twin: b !== e ? b.source : null };
       }),

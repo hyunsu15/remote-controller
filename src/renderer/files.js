@@ -95,7 +95,7 @@ class Pane {
     this.crumbs = new PathCrumbs(this, this.complete);
     this.filterInput = el('input.filter-input', { placeholder: '이 폴더에서 찾기', title: `지금 보이는 목록에서 이름으로 골라 봅니다 (${Keys.label('files.filter')}).\n하위 폴더까지 찾으려면 🔍 이름으로 찾기 (${Keys.label('files.quickOpen')})`, oninput: () => this.renderList() });
     const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
-    this.encSel = this.isRemote ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
+    this.encSel = this.isRemote && !isCloud(this.tab.profile) ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
     this.head = el('div.pane-head',
       el('div.pane-title', this.opts.title || (this.isRemote ? '서버' : '내 PC')),
       B('←', '뒤로 (Alt+←)', () => this.back()),
@@ -564,7 +564,7 @@ class Pane {
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
         { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
         { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
-        { label: '권한 변경 (chmod)', action: () => this.chmod() },
+        this.tab.canChmod !== false && { label: '권한 변경 (chmod)', action: () => this.chmod() },
         one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, dir) },
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
@@ -1010,7 +1010,7 @@ class FilesTab {
       '-',
       { label: '내 PC 패널', sub: this.local.moreItems() },
       { label: '서버 패널', sub: this.remote.moreItems() },
-      this.remote.encSel.menuItem(),
+      ...(this.remote.encSel ? [this.remote.encSel.menuItem()] : []), // 클라우드 저장소의 이름은 늘 UTF-8
       '-',
       { label: this.vertical ? '⇆ 내 PC / 서버를 좌우로 놓기' : '⇅ 내 PC / 서버를 위아래로 놓기', action: () => Settings.set('filesLayout', this.vertical ? 'h' : 'v') },
       ...items,
@@ -1181,7 +1181,7 @@ class FilesTab {
       this.remote.setBusy('터미널에 먼저 접속하고 있습니다…');
       return;
     }
-    this.setStatus('connecting', `${p.host}:${p.port} 연결 중…`);
+    this.setStatus('connecting', `${isCloud(p) ? Profiles.fullAddr(p) : `${p.host}:${p.port}`} 연결 중…`);
     this.remote.setBusy('연결 중…');
     try {
       let used = given || await Profiles.credentialsFor(p);
@@ -1204,7 +1204,8 @@ class FilesTab {
       this.fsId = r.id;
       FilesRegistry.set(r.id, this);
       this.remoteHome = r.home;
-      this.kindLabel = r.kind.toUpperCase();
+      this.kindLabel = isCloud(p) ? Profiles.protoLabel(p) : r.kind.toUpperCase();
+      this.canChmod = r.canChmod;
       if (this.encoding !== r.encoding) await api.call('fs:setEncoding', r.id, this.encoding);
       else if (r.encoding === 'auto' && r.detected !== 'utf8') this.onAutoEncoding(r.detected);
       this.setStatus('open', this.openLabel());
@@ -1265,7 +1266,7 @@ class FilesTab {
 
   /** 원격 파일을 실시간 보기 탭으로 (tail -F) */
   async openTail(entry) {
-    if (!this.isSSH) return toast('FTP 서버는 실시간 보기를 쓸 수 없습니다.', 'error');
+    if (!this.isSSH) return toast('실시간 보기는 SSH 서버에서만 쓸 수 있습니다.', 'error');
     try {
       const raw = await api.call('fs:rawPath', this.fsId, entry.path);
       App.openTail({ profile: this.profile, path: entry.path, raw, name: entry.name });

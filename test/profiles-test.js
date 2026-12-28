@@ -119,6 +119,31 @@ app.whenReady().then(() => {
     ioB.importFrom(fbm, '', null, 'new');
     assert.deepStrictEqual(ioB.list()[0].bookmarks, ['/old/string', { path: '/var/log', label: '로그', local: 'D:\\logs' }]);
 
+    // ---- 클라우드 저장소: 새 항목이 저장·복제·내보내기에 함께, 기본 포트·이름, 버킷이 다르면 다른 서버 ----
+    {
+      const cf = path.join(ud, 'cloud.json'), cs = new ProfileStore(cf);
+      const c1 = cs.save({ name: 'b1', protocol: 's3', host: 's3.ap-northeast-2.amazonaws.com', username: 'AKIDTEST', password: '비밀키+/', region: 'ap-northeast-2', bucket: 'b1', pathStyle: false });
+      assert.deepStrictEqual([c1.port, c1.name], [443, 'b1']);
+      const c2 = cs.save({ name: 'u@dav.test', protocol: 'webdav', host: 'dav.test', username: 'u', password: 'p', secure: false, basePath: '/한 글' });
+      assert.deepStrictEqual([c2.port, c2.name], [80, 'u@dav.test']);
+      assert.ok(!fs.readFileSync(cf, 'utf8').includes('비밀키'), '비밀 키가 평문으로 저장됨');
+      assert.ok(!JSON.stringify(cs.list()).includes('비밀키'));
+      const same = { protocol: 's3', host: 's3.ap-northeast-2.amazonaws.com', username: 'AKIDTEST', bucket: 'b1' };
+      assert.strictEqual(cs.findSame(same).id, c1.id);
+      assert.ok(!cs.findSame({ ...same, bucket: 'b2' }) && !cs.findSame({ ...same, bucket: '' }));
+      assert.ok(!cs.findSame({ protocol: 'webdav', host: 'dav.test', port: 80, username: 'u' }), '시작 주소가 다르면 다른 서버');
+      const fc = path.join(ud, 'cloud-out.json'), ct = new ProfileStore(path.join(ud, 'cloud2.json'));
+      cs.exportTo(fc, true, '암호', [c1.id, c2.id]);
+      assert.ok(!fs.readFileSync(fc, 'utf8').includes('비밀키'));
+      ct.importFrom(fc, '암호', null, 'new');
+      const [i1, i2] = ct.list().map((x) => ct.getFull(x.id));
+      assert.deepStrictEqual([i1.region, i1.bucket, i1.pathStyle, i1.password], ['ap-northeast-2', 'b1', false, '비밀키+/']);
+      assert.deepStrictEqual([i2.secure, i2.basePath, i2.port], [false, '/한 글', 80]);
+      assert.strictEqual(ct.peekImport(fc).items.filter((x) => x.dup).length, 2);
+      cs.save({ id: c1.id, bucket: 'b9' });
+      assert.strictEqual(cs.getFull(c1.id).name, 'b9', '자동으로 지은 이름은 버킷을 따라감');
+    }
+
     // ---- 스크립트 내보내기 / 가져오기 ----
     const { ScriptStore } = require('../src/main/scripts');
     const iconv = require('iconv-lite');

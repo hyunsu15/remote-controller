@@ -61,6 +61,30 @@ ${W}\\old]
 ${W}\\dav]
 "HostName"="10.0.0.11"
 "FSProtocol"=dword:00000006
+"Ftps"=dword:00000003
+"UserName"="d"
+"Password"="${lock('dpw', 'd10.0.0.11')}"
+"RemoteDirectory"="/remote.php/dav/a%20b/"
+
+${W}\\aws]
+"HostName"="s3.amazonaws.com"
+"PortNumber"=dword:000001bb
+"FSProtocol"=dword:00000007
+"Ftps"=dword:00000003
+"UserName"="AKIA"
+"S3DefaultRegion"="ap-northeast-2"
+"RemoteDirectory"="/my-bucket/dir"
+
+${W}\\minio]
+"HostName"="10.0.0.14"
+"PortNumber"=dword:00002328
+"FSProtocol"=dword:00000007
+"UserName"="m"
+"S3UrlStyle"=dword:00000001
+
+${W}\\scsi]
+"HostName"="10.0.0.15"
+"FSProtocol"=dword:00000008
 
 ${W}\\implicit]
 "HostName"="10.0.0.12"
@@ -101,6 +125,12 @@ const fz = `<?xml version="1.0" encoding="UTF-8"?>
     assert.deepStrictEqual([e.source, e.group, e.port, e.password, e.remoteDir, e.protocol], ['WinSCP', '운영', 22, '비번#1', '/자료/a b', 'ssh']);
     e = by('old');
     assert.deepStrictEqual([e.protocol, e.port, e.password], ['ftps', 21, 'legacy']);
+    e = by('dav');
+    assert.deepStrictEqual([e.protocol, e.secure, e.port, e.username, e.password, e.basePath, e.remoteDir], ['webdav', true, 443, 'd', 'dpw', '/remote.php/dav/a b', '']);
+    e = by('aws');
+    assert.deepStrictEqual([e.protocol, e.secure, e.host, e.port, e.region, e.remoteDir, e.pathStyle], ['s3', true, 's3.ap-northeast-2.amazonaws.com', 443, 'ap-northeast-2', '/my-bucket/dir', false]);
+    e = by('minio');
+    assert.deepStrictEqual([e.protocol, e.secure, e.host, e.port, e.pathStyle], ['s3', false, '10.0.0.14', 9000, true]);
     e = by('자료 서버');
     assert.deepStrictEqual([e.source, e.group, e.host, e.port, e.username, e.password, e.encoding, e.remoteDir, e.localDir],
       ['FileZilla', '본사 & 지사', 'ftp.example.com', 2121, 'hong', '비밀<1>', 'euc-kr', '/home/한글 dir', dir]);
@@ -108,7 +138,7 @@ const fz = `<?xml version="1.0" encoding="UTF-8"?>
     assert.deepStrictEqual([e.group, e.port, e.password, e.protocol], ['본사 & 지사/안쪽', 22, '', 'ssh']);
     assert.deepStrictEqual([by('10.1.1.3').protocol, by('10.1.1.3').port], ['ftps', 21]);
     assert.ok(!f.items.some((x) => /default|주석|10\.0\.0\.13|^x$/.test(x.host)), '기본값·주석·작업 공간은 제외');
-    assert.deepStrictEqual(f.skipped.map((s) => s.name + ':' + s.why).sort(), ['dav:WebDAV', 'empty:주소 없음', 'implicit:암시적 FTPS', 'switch:telnet', '옛 FTPS:암시적 FTPS'].sort());
+    assert.deepStrictEqual(f.skipped.map((s) => s.name + ':' + s.why).sort(), ['scsi:지원하지 않는 방식', 'empty:주소 없음', 'implicit:암시적 FTPS', 'switch:telnet', '옛 FTPS:암시적 FTPS'].sort());
 
     // ---- 비밀번호 형식 ----
     assert.strictEqual(X.winscpPassword(lock('a'.repeat(300), 'uh', { ver: 2 }), 'uh'), 'a'.repeat(300));

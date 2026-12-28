@@ -54,7 +54,7 @@ class ScriptStore {
   exportTo(file, ids, profiles) {
     const ref = (pid) => {
       const p = (profiles || []).find((x) => x.id === pid);
-      return p ? { name: p.name, protocol: p.protocol || 'ssh', host: p.host, port: p.port, username: p.username || '' } : null;
+      return p ? { name: p.name, protocol: p.protocol || 'ssh', host: p.host, port: p.port, username: p.username || '', ...(p.bucket && { bucket: p.bucket }), ...(p.basePath && { basePath: p.basePath }) } : null;
     };
     const sel = Array.isArray(ids) && ids.length ? this.items.filter((x) => ids.includes(x.id)) : this.items;
     if (!sel.length) throw new Error('내보낼 스크립트가 없습니다.');
@@ -107,7 +107,8 @@ class ScriptStore {
     const match = (r) => {
       if (!r) return null;
       const same = profiles.find((p) => (p.protocol || 'ssh') === (r.protocol || 'ssh') && p.host === r.host
-        && String(p.port || '') === String(r.port || '') && (p.username || '') === (r.username || ''));
+        && String(p.port || '') === String(r.port || '') && (p.username || '') === (r.username || '')
+        && (p.bucket || '') === (r.bucket || '') && (p.basePath || '') === (r.basePath || ''));
       return (same || profiles.find((p) => r.name && p.name === r.name) || {}).id || null;
     };
     const added = [];

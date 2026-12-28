@@ -20,6 +20,7 @@ const { app, safeStorage } = require('electron');
 const SECRET_FIELDS = ['password', 'passphrase'];
 const PROFILE_FIELDS = ['name', 'group', 'protocol', 'host', 'port', 'username', 'keyPath', 'encoding',
   'remoteDir', 'localDir', 'startupCmd', 'ftpsInsecure', 'color',
+  'secure', 'basePath', 'region', 'bucket', 'pathStyle', // 클라우드 저장소 (S3 · WebDAV)
   'pwMode', 'convEnabled', 'convRemote', 'convLocal', 'convExts', 'bookmarks'];
 
 class ProfileStore {
@@ -204,7 +205,7 @@ class ProfileStore {
       this.data.profiles.push(p);
     }
     for (const f of PROFILE_FIELDS) if (input[f] !== undefined) p[f] = input[f];
-    p.port = parseInt(p.port, 10) || defaultPort(p.protocol);
+    p.port = parseInt(p.port, 10) || defaultPort(p.protocol, p.secure);
     rename();
     if (p.pwMode === 'vault') p.pwMode = 'multi';
     for (const f of SECRET_FIELDS) {
@@ -372,8 +373,8 @@ class ProfileStore {
     const id = 'tmp-' + crypto.randomUUID();
     const p = { id, temp: true };
     for (const f of PROFILE_FIELDS) if (input[f] !== undefined) p[f] = input[f];
-    p.port = parseInt(p.port, 10) || defaultPort(p.protocol);
-    p.name = p.name || `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`;
+    p.port = parseInt(p.port, 10) || defaultPort(p.protocol, p.secure);
+    p.name = p.name || autoNames(p)[1];
     if (input.password) p._password = input.password;
     this.temps.set(id, p);
     return this.publicView(p);
@@ -458,11 +459,12 @@ class ProfileStore {
     return data;
   }
 
-  /** 같은 서버(프로토콜+호스트+포트+사용자)의 기존 프로파일 */
+  /** 같은 서버(프로토콜+호스트+포트+사용자, 클라우드 저장소는 버킷·주소까지)의 기존 프로파일 */
   findSame(e) {
-    const port = parseInt(e.port, 10) || defaultPort(e.protocol);
+    const port = parseInt(e.port, 10) || defaultPort(e.protocol, e.secure);
     return this.data.profiles.find((p) => (p.protocol || 'ssh') === (e.protocol || 'ssh') && p.host === e.host
-      && (parseInt(p.port, 10) || defaultPort(p.protocol)) === port && (p.username || '') === (e.username || ''));
+      && (parseInt(p.port, 10) || defaultPort(p.protocol, p.secure)) === port && (p.username || '') === (e.username || '')
+      && (p.bucket || '') === (e.bucket || '') && (p.basePath || '') === (e.basePath || ''));
   }
 
   /** 가져오기 전 미리보기 */
@@ -473,7 +475,7 @@ class ProfileStore {
       const pwCount = Array.isArray(e.pwList) ? e.pwList.length
         : (e.pwMode === 'vault' && Array.isArray(data.vault) ? data.vault.filter((v) => !e.vaultIds || !e.vaultIds.length || e.vaultIds.includes(v.id)).length : 0);
       return {
-        idx, name: e.name || e.host, group: e.group || '', protocol: e.protocol || 'ssh', host: e.host, port: e.port, username: e.username || '',
+        idx, name: e.name || e.host, group: e.group || '', protocol: e.protocol || 'ssh', host: e.host, port: e.port, username: e.username || '', bucket: e.bucket || '', basePath: e.basePath || '', secure: e.secure,
         hasPassword: !!e.passwordGcm, pwCount, dup: dup ? { id: dup.id, name: dup.name || dup.host } : null,
       };
     });
@@ -551,6 +553,7 @@ function defaultPwLabel() {
 
 /** 이름을 직접 짓지 않은 서버의 이름: 사용자@주소, 또는 (바로 연결) 사용자@주소:포트 */
 function autoNames(p) {
+  if (p.protocol === 's3') return [p.bucket || p.host, p.bucket || p.host]; // 액세스 키는 이름에 넣지 않는다
   const a = (p.username ? p.username + '@' : '') + p.host;
   return [a, `${a}:${p.port}`];
 }
@@ -561,7 +564,8 @@ function followName(p, input) {
   return () => { if (i >= 0) p.name = autoNames(p)[i]; };
 }
 
-function defaultPort(protocol) {
+function defaultPort(protocol, secure) {
+  if (protocol === 's3' || protocol === 'webdav') return secure === false ? 80 : 443;
   if (protocol === 'ftp' || protocol === 'ftps') return 21;
   return 22;
 }
