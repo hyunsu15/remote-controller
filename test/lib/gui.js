@@ -134,13 +134,15 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
       await freeze();
       // 바꾼 스타일이 그려진 다음에 찍는다 (안 그러면 그 전 화면이 찍힘)
       await Promise.race([js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'), sleep(300)]);
-      let img = null;
-      try { for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } } finally { await wc.removeInsertedCSS(css); await thaw(); }
+      const mark = path.join(BASE, n + '.png.sha1'), same = () => !accept && fs.existsSync(mark) && fs.readFileSync(mark, 'utf8') === sum;
+      let img = null, sum = '';
+      const take = async () => { img = null; for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } if (img) sum = crypto.createHash('sha1').update(img.toBitmap()).digest('hex'); };
+      // 드물게 가리기 전 화면이 찍힌다 → 기준과 다르거나 기준을 새로 만들 때는 잠시 뒤 한 번 더
+      try { await take(); if (!same()) { await sleep(120); await take(); } } finally { await wc.removeInsertedCSS(css); await thaw(); }
       if (!img) { log.push('(화면을 찍지 못함: ' + n + ')'); return; }
       const file = path.join(OUT, n + '.png'), base = path.join(BASE, n + '.png');
       // 대부분은 기준과 똑같다: 그림 파일로 만들지 않고 해시만 견준다
-      const sum = crypto.createHash('sha1').update(img.toBitmap()).digest('hex'), mark = base + '.sha1';
-      if (!accept && fs.existsSync(mark) && fs.readFileSync(mark, 'utf8') === sum) return;
+      if (same()) return;
       fs.writeFileSync(file, img.toPNG());
       if (accept || !fs.existsSync(base)) { fs.mkdirSync(BASE, { recursive: true }); fs.copyFileSync(file, base); fs.writeFileSync(mark, sum); return; }
       const raw = (i) => ({ ...i.getSize(), data: i.toBitmap() });
