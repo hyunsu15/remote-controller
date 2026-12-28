@@ -65,7 +65,7 @@ const edits = new RemoteEdits({
     if (!win || win.isDestroyed()) return resolve(false);
     const id = 'ed' + (++idSeq);
     editAsks.set(id, resolve);
-    send('edit:conflict', id, info);
+    send(info.backup ? 'backup:ask' : 'edit:conflict', id, info);
   }),
 });
 
@@ -441,11 +441,11 @@ function registerIpc() {
   handle('fs:list', (id, p) => getFs(id).list(p));
   handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
   handle('fs:createFile', (id, p) => getFs(id).createFile(p));
-  handle('fs:rename', (id, a, b, over) => getFs(id).rename(a, b, over));
   handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
-  handle('fs:remove', async (id, items) => {
-    const f = getFs(id);
-    for (const it of items) await f.remove(it.path, it.isDir && !it.isLink);
+  /** 이전 버전 보관·되돌리기. fs:rename 과 fs:remove 도 여기서 (먼저 보관하고 나서 한다) */
+  require('./backup-ipc').register({
+    handle, send, backups, getFs,
+    save: async (defaultPath) => { const r = await dialog.showSaveDialog(win, { title: '이전 버전을 내 PC 에 저장', defaultPath }); return r.canceled ? null : r.filePath || null; },
   });
   handle('fs:setEncoding', (id, e) => { const f = getFs(id); f.setEncoding(e); return f.encInfo(); });
   handle('fs:index', (id, dir) => getFs(id).index(dir));
@@ -561,7 +561,7 @@ function registerIpc() {
     return transfers.enqueue(getFs(opts.sessId), opts);
   });
   handle('xfer:cancel', (jid) => transfers.cancel(jid));
-  handle('xfer:retry', (jid, sessId) => transfers.retry(jid, sessId ? getFs(sessId) : null, sessId, (sid) => getFs(sid)));
+  handle('xfer:retry', (jid, sessId, opts) => transfers.retry(jid, sessId ? getFs(sessId) : null, sessId, (sid) => getFs(sid), opts));
   handle('xfer:local', (opts) => transfers.enqueueLocal(opts));
   handle('xfer:undo', (ids) => transfers.undo(ids));
   handle('xfer:clear', () => transfers.clearFinished());
@@ -663,8 +663,9 @@ if (!gotLock) {
   app.whenReady().then(() => {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
-    transfers = new TransferManager(send);
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
+    transfers = new TransferManager(send, { backups });
+    edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
     prune();
     setInterval(prune, 6 * 60 * 60 * 1000).unref();

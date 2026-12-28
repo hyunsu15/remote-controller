@@ -167,7 +167,7 @@ const Sync = {
       const onServer = dir === 'up';
       const perm = onServer || await api.call('local:isNetwork', ldir);
       const all = !res.same && !acts.some((a) => a !== 'del');
-      return confirmBox('동기화 — 삭제 확인', `${onServer ? '서버' : '내 PC'}에만 있는 ${dels.length}개를 ${perm ? '영구 삭제합니다. 되돌릴 수 없습니다.' : '휴지통으로 보냅니다.'}\n${onServer ? rdir : ldir}\n\n` +
+      return confirmBox('동기화 — 삭제 확인', `${onServer ? '서버' : '내 PC'}에만 있는 ${dels.length}개를 ${perm ? `영구 삭제합니다. ${onServer ? await Backups.syncNote(dels.map((r) => (r.r ? r.r.size : 0))) : '되돌릴 수 없습니다.'}` : '휴지통으로 보냅니다.'}\n${onServer ? rdir : ldir}\n\n` +
         (all ? '⚠ 이 폴더의 파일을 모두 지우게 됩니다. 폴더를 맞게 골랐는지 확인하세요.\n\n' : '') +
         dels.slice(0, 10).map((r) => '· ' + r.rel).join('\n') + (dels.length > 10 ? `\n… 외 ${dels.length - 10}개` : ''), { ok: '삭제하고 동기화', danger: true });
     };

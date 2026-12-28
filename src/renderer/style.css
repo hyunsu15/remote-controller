@@ -1024,3 +1024,16 @@ html.light .CodeMirror-linenumber { color: var(--fg2); }
 .ed-pos { cursor: pointer; white-space: nowrap; color: var(--fg2); }
 .ed-pos:hover { color: var(--strong); }
 .ed-list { margin: 8px 0; padding-left: 1.4em; user-select: text; }
+/* 서버 파일의 이전 버전 */
+.xrow[data-act="retry nobak"] .xact { width: auto; display: flex; gap: 4px; }
+.xact .btn { white-space: nowrap; }
+.bak { display: flex; flex-direction: column; gap: 8px; }
+.bak-list { height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
+.bak-list:focus-visible { outline: 1px solid var(--accent); }
+.bak-list > .hint { padding: 8px; }
+.bak-row { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) 5rem 7rem auto; gap: 10px; align-items: center; padding: 4px 8px; }
+.bak-files .bak-row { grid-template-columns: minmax(0, 1.6fr) 5.5rem minmax(0, 1.4fr) 5rem 6.5rem 11rem; }
+.bak-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bak-row:hover { background: var(--row-hover); }
+.bak-act { display: flex; gap: 4px; justify-content: flex-end; }
+.bak-gone { color: var(--danger-fg); }

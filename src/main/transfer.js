@@ -10,6 +10,8 @@
  * - 폴더 동기화: item.plan 에 [{src, dst, size, mtime, expect}] 를 주면 그 파일들만 한 작업으로 처리한다.
  *   expect(비교할 때 본 받는 쪽 파일, 없었으면 null)와 달라졌으면 덮어쓰지 않고, 파일 하나가 실패해도 나머지는 계속한다.
  *   item.dels 는 복사가 모두 성공한 뒤에만 지운다.
+ * - 이전 내용 보관(backups.js): 서버 파일을 덮어쓰거나 지우기 직전에 보관한다. 보관하지 못한 파일은 건드리지 않고 실패로 남기며,
+ *   다시 시도할 때 noBackup 을 주면 그 파일들만 보관하지 않고 진행한다.
  */
 const fs = require('fs');
 const path = require('path');
@@ -17,6 +19,7 @@ const posix = path.posix;
 const os = require('os');
 const { safeLocalName, isNetworkFresh } = require('./localfs');
 const conv = require('./convert');
+const { serverKey } = require('./editor');
 const { Transform, pipeline } = require('stream');
 
 let seq = 0;
@@ -41,8 +44,11 @@ async function readLocalRange(p, start, len) {
 }
 
 class TransferManager {
-  constructor(send) {
+  /** opts: { backups?: BackupStore } */
+  constructor(send, opts = {}) {
     this.send = send;
+    this.backups = opts.backups || null;
+    this.half = new Set(); // 올리다가 끊긴 서버 파일 "서버|경로": 거기 있는 조각은 이전 버전으로 보관하지 않는다
     this.jobs = new Map();
     this.queues = new Map(); // sessId → [jobId]
     this.running = new Map(); // sessId → jobId
@@ -54,7 +60,7 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, ...rest } = job;
+    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, redo, ...rest } = job;
     rest.canUndo = !!(undo && (undo.created.length || undo.moved.length)) && !job.undone;
     return rest;
   }
@@ -95,6 +101,8 @@ class TransferManager {
         files: it.plan ? it.plan.length : it.isDir ? 0 : 1, filesDone: 0, skipped: 0,
         renamed: 0, savedAs: '', // 같은 이름이 있어 새 이름으로 저장한 것
         changed: 0, deleted: 0, // 폴더 동기화
+        backing: false, bakFailed: 0, bigNote: '', // 이전 내용 보관: 하는 중, 못 해서 건드리지 않은 파일 수, 커서 보관하지 않은 파일
+        redo: opts.redo || new Set(), noBackup: !!opts.noBackup,
         current: '', startedAt: 0, endedAt: 0,
         srcMtime: it.mtime || 0,
         // 텍스트 파일 내용 변환 {remote, local, exts} | null
@@ -156,8 +164,8 @@ class TransferManager {
     }
   }
 
-  /** 실패/취소된 작업 다시 하기: 받다 만 파일은 이어받고, 다 받은 파일은 건너뜀 */
-  retry(id, fsys, sessId, getFs) {
+  /** 실패/취소된 작업 다시 하기: 받다 만 파일은 이어받고, 다 받은 파일은 건너뜀. opts.noBackup: 보관하지 못한 파일은 보관하지 않고 진행 */
+  retry(id, fsys, sessId, getFs, opts = {}) {
     const job = this.jobs.get(id);
     if (!job) throw new Error('작업이 없습니다.');
     if (['queued', 'running'].includes(job.status)) throw new Error('아직 진행 중인 작업입니다.');
@@ -176,6 +184,7 @@ class TransferManager {
       sessId, label: job.label, direction: job.direction, items: [item], destDir: job.destDir,
       convert: job.convert, tabUid: job.tabUid, resume: true,
       srcFs, srcSessId: job.srcSessId, srcLabel: job.srcLabel,
+      redo: job.redo, noBackup: opts.noBackup,
     });
   }
 
@@ -235,6 +244,7 @@ class TransferManager {
       job.changed++;
       return 'skip';
     }
+    if (job.redo.has(dst)) return 'overwrite'; // 덮어쓰기로 정했지만 이전 내용을 보관하지 못해 멈춘 파일 (크기가 같아도 건너뛰지 않게)
     let pol = job.sticky || job.group.sticky || this.policy;
     const smaller = !job.local && (existing.size || 0) > 0 && existing.size < src.size;
     // 끊긴 파일인지: 필요할 때 한 번만 확인. 내용을 변환해 보내는 파일은 원본과 견줄 수 없고 어차피 처음부터 다시 보낸다
@@ -281,19 +291,65 @@ class TransferManager {
     return resp.action;
   }
 
-  /** 계획의 파일을 차례로. 동기화는 하나가 실패해도 나머지를 계속하고 실패 목록을 돌려준다 */
+  /**
+   * 서버 파일을 덮어쓰거나 지우기 직전에 지금 내용을 보관한다. 하지 못하면 오류 (그 파일은 건드리지 않는다)
+   * src: 올릴 파일 {src, size} — 우리가 올리다 만 조각인지 견줄 때. 지울 때는 없음
+   */
+  async keepOld(job, dst, src) {
+    if (!this.backups || (job.noBackup && job.redo.has(dst))) return;
+    const f = job.fsys, was = job.current;
+    const key = serverKey(f.profile) + '|' + dst;
+    job.backing = true;
+    try {
+      if (src && this.half.has(key)) {
+        const st = await f.statFile(dst);
+        if (st && st.size < src.size && (!st.size || await this.isPartial(job, src, dst, st.size))) return;
+      }
+      job.current = '이전 내용 보관 중: ' + dst;
+      this.emit(job, true);
+      const r = await this.backups.capture(f, dst, {
+        reason: job.item.plan ? 'sync' : src ? 'upload' : 'delete', cancelled: () => job.cancelled,
+        onProgress: (n, size) => { if (size > 1024 * 1024) job.current = `이전 내용 보관 중 ${Math.floor((n / size) * 100)}%: ${dst}`; this.emit(job); },
+      });
+      // 함께 고른 것 전체에서 한 번만 알린다
+      if (r.skipped === 'size' && !job.group.big) { job.group.big = true; job.bigNote = dst; }
+    } catch (e) {
+      if (job.cancelled) throw new Error('cancelled');
+      if (f.closed) throw e;
+      job.redo.add(dst);
+      job.bakFailed++;
+      throw Object.assign(new Error(`이전 내용을 보관하지 못해 ${src ? '덮어쓰지' : '지우지'} 않았습니다: ${dst} (${e.message})`), { backup: true });
+    } finally { job.backing = false; job.current = was; }
+    if (job.cancelled) throw new Error('cancelled');
+  }
+
+  /** 서버에 쓰기. 중간에 끊기면 그 파일에는 조각이 남았다고 기억해 둔다 */
+  async writeRemote(job, dst, write) {
+    if (!this.backups) return write();
+    const key = serverKey(job.fsys.profile) + '|' + dst;
+    try { await write(); } catch (e) { this.half.add(key); throw e; }
+    this.half.delete(key);
+    job.redo.delete(dst);
+  }
+
+  /** 계획의 파일을 차례로. 동기화는 하나가 실패해도 나머지를 계속하고 실패 목록을 돌려준다 (이전 내용을 보관하지 못한 것은 늘) */
   async eachFile(job, plan, one) {
     const failed = [];
     for (const item of plan) {
       if (job.cancelled) throw new Error('cancelled');
       const base = job.doneBytes;
       try { await one(item); item.done = true; } catch (e) {
-        if (!job.item.plan || job.cancelled || job.fsys.closed) throw e;
-        failed.push(`${item.src}: ${e.message}`);
+        if (!(job.item.plan || e.backup) || job.cancelled || job.fsys.closed) throw e;
+        failed.push(e.backup ? e.message : `${item.src}: ${e.message}`);
         job.doneBytes = base;
       }
     }
     return failed;
+  }
+
+  /** 보관하지 못해 건너뛴 파일이 있으면 오류로 */
+  checkFailed(failed) {
+    if (failed.length) throw new Error(failed.length === 1 ? failed[0] : `${failed.length}개 실패 — ${failed.slice(0, 3).join(' / ')}`);
   }
 
   /** 동기화 마무리: 받는 쪽에만 있던 것 지우기 (복사가 모두 성공했을 때만), 실패가 있으면 오류로 */
@@ -316,6 +372,7 @@ class TransferManager {
           const now = seen.get(dir).get(d.path);
           if (!now) continue;
           if (now.isDir || now.isLink || !same(now, d)) { job.changed++; continue; }
+          await this.keepOld(job, d.path);
           await f.remove(d.path, false);
         } else {
           let st;
@@ -327,7 +384,7 @@ class TransferManager {
         job.deleted++;
       } catch (e) {
         if (job.cancelled || f.closed) throw e;
-        failed.push(`${d.path}: ${e.message}`);
+        failed.push(e.backup ? e.message : `${d.path}: ${e.message}`);
       }
     }
     if (failed.length) throw new Error(`삭제 ${failed.length}개 실패 — ${failed.slice(0, 3).join(' / ')}`);
@@ -388,14 +445,13 @@ class TransferManager {
       const dir = posix.dirname(rp);
       if (!listings.has(dir)) {
         const m = new Map();
-        try { for (const e of await dst.xlist(dir)) m.set(e.name, e); } catch (_) {}
+        try { for (const e of await dst.xlist(dir)) m.set(e.name, e); } catch (_) { m.unread = true; }
         listings.set(dir, m);
       }
       return listings.get(dir).get(posix.basename(rp));
     };
 
-    for (const item of plan) {
-      if (job.cancelled) throw new Error('cancelled');
+    const failed = await this.eachFile(job, plan, async (item) => {
       let dstPath = item.dst;
       let offset = 0;
       const ex = await existingOf(dstPath);
@@ -403,10 +459,11 @@ class TransferManager {
         if (ex.isDir) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dstPath);
         const fresh = () => { const names = listings.get(posix.dirname(dstPath)); return uniqueName(dstPath, (n) => names.has(n), posix); };
         const r = await this.resolveConflict(job, item, dstPath, { size: ex.size, mtime: ex.mtime }, () => posix.basename(fresh()));
-        if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
+        if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); return; }
         if (r === 'resume' && ex.size < item.size) offset = ex.size;
         if (r === 'rename') { dstPath = fresh(); this.noteRename(job, posix.basename(dstPath)); }
       }
+      if (dstPath === item.dst && !offset && mayExist(dst, ex, listings, dstPath)) await this.keepOld(job, dstPath, item);
       job.current = item.src + ' → ' + dstPath + (offset ? `  (이어 보내기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       const base = job.doneBytes;
       this.emit(job, true);
@@ -418,7 +475,7 @@ class TransferManager {
       job.relayAbort = () => { try { rs.destroy(new Error('cancelled')); } catch (_) {} };
       pipeline(rs, counter, () => {});
       try {
-        await dst.writeFrom(counter, dstPath, item.mtime, offset);
+        await this.writeRemote(job, dstPath, () => dst.writeFrom(counter, dstPath, item.mtime, offset));
       } catch (e) {
         if (job.cancelled) throw new Error('cancelled');
         throw new Error(`${item.src}: ${e.message}`);
@@ -430,7 +487,8 @@ class TransferManager {
       job.doneBytes = base + item.size;
       job.filesDone++;
       this.emit(job);
-    }
+    });
+    this.checkFailed(failed);
   }
 
   /* -------- 내 PC 안에서 복사 / 이동 -------- */
@@ -693,7 +751,7 @@ class TransferManager {
       const dir = posix.dirname(rp);
       if (!listings.has(dir)) {
         let m = new Map();
-        try { for (const e of await f.xlist(dir)) m.set(e.name, e); } catch (_) {}
+        try { for (const e of await f.xlist(dir)) m.set(e.name, e); } catch (_) { m.unread = true; }
         listings.set(dir, m);
       }
       return listings.get(dir).get(posix.basename(rp));
@@ -737,9 +795,10 @@ class TransferManager {
           }
         } catch (_) { /* 변환 실패 시 원본 그대로 업로드 */ }
       }
-      item.started = true;
       try {
-        await f.upload(srcFile, dst, (n) => { job.doneBytes = base + Math.min(n, item.size); this.emit(job); }, item.mtime, offset);
+        if (dst === item.dst && !offset && mayExist(f, ex, listings, dst)) await this.keepOld(job, dst, { src: srcFile, size: tmp ? fs.statSync(tmp).size : item.size });
+        item.started = true;
+        await this.writeRemote(job, dst, () => f.upload(srcFile, dst, (n) => { job.doneBytes = base + Math.min(n, item.size); this.emit(job); }, item.mtime, offset));
         if (offset) job.resumed++;
       } finally {
         if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} }
@@ -748,8 +807,17 @@ class TransferManager {
       job.filesDone++;
       this.emit(job);
     });
-    if (job.item.plan) await this.finishPlan(job, failed);
+    if (job.item.plan) await this.finishPlan(job, failed); else this.checkFailed(failed);
   }
+}
+
+/**
+ * 서버에 이 파일이 있을 수 있는지: 목록에 있거나, 목록을 못 읽었거나, 목록에 안 나올 수 있는 숨김 파일이거나,
+ * EUC-KR 서버의 한글 이름 (짧은 이름은 자동 감지가 다른 글자로 읽어 목록에서 못 찾는 일이 있다)
+ */
+function mayExist(f, ex, listings, p) {
+  const name = posix.basename(p);
+  return !!ex || !!listings.get(posix.dirname(p)).unread || name.startsWith('.') || (f.encoding !== 'utf8' && /[^\x00-\x7f]/.test(name));
 }
 
 /** 받은 파일의 원래 내용 인코딩을 기억 (다시 올릴 때 원래대로 올리려고) */
