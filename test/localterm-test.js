@@ -15,7 +15,7 @@ const { LocalTerminal, shells, settled } = require('../src/main/localterm');
 if (!process.send) {
   const kid = fork(__filename);
   kid.on('message', (m) => { process.exitCode = m.failed ? 1 : 0; kid.kill('SIGKILL'); });
-  kid.on('exit', (_c, sig) => { if (process.exitCode === undefined) process.exitCode = sig ? 2 : 1; });
+  kid.on('exit', (c, sig) => { if (process.exitCode !== undefined) return; process.exitCode = 1; console.log(`FAIL 점검하던 프로세스가 갑자기 끝남  → ${sig || '코드 0x' + (c >>> 0).toString(16)}`); });
   return;
 }
 

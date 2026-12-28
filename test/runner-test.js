@@ -1,7 +1,7 @@
 'use strict';
 /** 테스트 실행기 자체 점검: 관련 테스트 고르기, 실패 줄 뽑기, 화면 비교 */
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { parseArgs, failures, countPass, discover, pool } = require('./run');
+const { annotate, parseArgs, failures, countPass, discover, pool } = require('./run');
 const { select, stale, SRC } = require('./lib/select');
 const { compare, crop } = require('./lib/shots');
 const ROOT = path.join(__dirname, '..'), tests = discover();
@@ -59,6 +59,7 @@ t('화면 비교: 같음 / 미세한 차이 / 달라진 곳', () => {
   t('메모리가 모자라면 하나씩', () => { assert.equal(b.peak, 1); assert.deepEqual(b.order, [0, 1, 2]); });
   let msg = ''; await pool([async () => { throw new Error('서버'); }, async () => {}], 2, { free: () => GB, gap: 1 }).catch((e) => { msg = e.message; });
   t('시작하지 못한 것이 있으면 알림', () => assert.equal(msg, '서버'));
+  t('GitHub 에 까닭을 한 줄로', () => assert.equal(annotate('gui-a: b', '50%\n둘째 줄'), '::error title=gui-a  b::50%25%0A둘째 줄'));
   t('동시에 몇 개', () => { assert.equal(parseArgs(['--jobs', '2']).jobs, 2); assert.throws(() => parseArgs(['--jobs', 'x']), /jobs/); });
   console.log(`\n${pass}개 통과, ${fail}개 실패`); process.exit(fail ? 1 : 0);
 })();

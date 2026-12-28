@@ -163,6 +163,10 @@ async function pool(jobs, most, { free = os.freemem, gap = 1500, room = ROOM } =
   if (failed) throw failed;
 }
 
+/** GitHub 에서는 실패한 까닭을 실행 화면 위에 적는다 (기록 전체는 로그인해야 볼 수 있다) */
+const annotate = (title, text) => `::error title=${title.replace(/[,:\r\n]/g, ' ')}::${text.slice(0, 3000).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`;
+const onGithub = (title, text) => { if (process.env.GITHUB_ACTIONS) console.log(annotate(title, text)); };
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   let tests = discover();
@@ -224,16 +228,18 @@ async function main() {
   for (const r of bad) console.log(`✘ ${r.name}  (test/out/${r.name}.log)\n${r.fails.slice(0, 12).map((x) => '  ' + x).join('\n')}${r.fails.length > 12 ? `\n  … ${r.fails.length - 12}줄 더` : ''}`);
   for (const r of results.filter((x) => x.shots.length)) console.log(`◪ ${r.name}: 화면이 달라짐 — ${r.shots.join(', ')}  (test/out/${r.name}/*.before.png, *.after.png)`);
   for (const r of results.filter((x) => x.skipped)) notes.push(`일부 건너뜀: ${r.name}`);
+  for (const r of bad) onGithub(r.name, r.fails.slice(0, 12).join('\n'));
+  if (opts.strict && notes.length) onGithub('건너뛴 점검', notes.join('\n'));
   for (const n of notes) console.log('※ ' + n);
   fs.writeFileSync(path.join(OUT, 'last.json'), JSON.stringify(results.sort((a, b) => b.ms - a.ms), null, 1));
   console.log(`${bad.length ? '실패' : '통과'}: 테스트 ${results.length - bad.length}/${results.length}, 확인 ${results.reduce((n, r) => n + r.passed, 0)}개, ${Math.round((Date.now() - t0) / 1000)}초`);
   if (bad.length || (opts.strict && notes.some((n) => /하지 못했|실행하지 않음|건너뜀/.test(n)))) process.exitCode = 1;
 }
 
-module.exports = { parseArgs, failures, countPass, discover, pool };
+module.exports = { annotate, parseArgs, failures, countPass, discover, pool };
 if (require.main === module) {
   const stop = () => { for (const p of kids) killTree(p); process.exit(130); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (_) {} // 띄운 테스트도 물려받는다
-  main().catch((e) => { console.error(e.message); process.exitCode = 1; });
+  main().catch((e) => { console.error(e.message); onGithub('테스트를 돌리지 못함', e.stack || e.message); process.exitCode = 1; });
 }
