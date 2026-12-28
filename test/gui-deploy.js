@@ -2,7 +2,7 @@
 /**
  * GUI 점검: 배포 도우미 — 배포 단계 추가, 한 서버씩, 진행 상황, 실패하면 멈춤, 되돌리기(바뀐 파일 알림), 배포 기록, 터미널·백그라운드 실행.
  *   npx electron test/gui-deploy.js <출력폴더>
- * 시험 서버(2463~2465)와 폴더를 스스로 만들어 쓴다. 실패가 있으면 종료 코드 1.
+ * 시험 서버(2464~2465)와 폴더를 스스로 만들어 쓴다. 실패가 있으면 종료 코드 1.
  */
 const { app, dialog } = require('electron');
 const fs = require('fs');
@@ -18,14 +18,14 @@ fs.writeFileSync(path.join(web, 'index.html'), '새 화면'); fs.writeFileSync(p
 const replies = ['Started\n', 'ERROR 포트 사용 중\n', 'Started\n'];
 roots.forEach((r, i) => {
   fs.mkdirSync(path.join(r, 'www')); fs.writeFileSync(path.join(r, 'www/index.html'), '옛 화면' + i); fs.writeFileSync(path.join(r, 'app.log'), 'Started 예전\n');
-  startServer(2463 + i, 'utf8', r, { onCmd: (c) => { if (/restart/.test(c)) setTimeout(() => fs.appendFileSync(path.join(r, 'app.log'), replies[i]), 900); } });
+  startServer(2464 + i, 'utf8', r, { onCmd: (c) => { if (/restart/.test(c)) setTimeout(() => fs.appendFileSync(path.join(r, 'app.log'), replies[i]), 900); } });
 });
 const PW = '테스트pw';
-fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: ['웹1', '웹2', '웹3'].map((name, i) => ({ id: 'abc'[i], name, group: '운영', protocol: 'ssh', host: '127.0.0.1', port: 2463 + i, username: 'test', encoding: 'utf8', color: '#57c27a', localDir: local, passwordEnc: 'plain:' + Buffer.from(PW).toString('base64') })) }));
+fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: ['웹1', '웹2', '웹3'].map((name, i) => ({ id: 'abc'[i], name, group: '운영', protocol: 'ssh', host: '127.0.0.1', port: 2464 + i, username: 'test', encoding: 'utf8', color: '#57c27a', localDir: local, passwordEnc: 'plain:' + Buffer.from(PW).toString('base64') })) }));
 // 넷째 서버: 비밀번호를 저장하지 않음. 지난번에 켰을 때 배포하다가 꺼진 기록이 하나 있다
-{ const f = path.join(ud, 'profiles.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.profiles.push({ id: 'd', name: '웹4', group: '운영', protocol: 'ssh', host: 'localhost', port: 2463, username: 'test', encoding: 'utf8', localDir: local }); fs.writeFileSync(f, JSON.stringify(j)); }
+{ const f = path.join(ud, 'profiles.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.profiles.push({ id: 'd', name: '웹4', group: '운영', protocol: 'ssh', host: 'localhost', port: 2464, username: 'test', encoding: 'utf8', localDir: local }); fs.writeFileSync(f, JSON.stringify(j)); }
 fs.writeFileSync(path.join(roots[0], 'www/옛배포.txt'), '올리다 만 것'); fs.mkdirSync(path.join(ud, 'deploys'));
-fs.writeFileSync(path.join(ud, 'deploys/old1.json'), JSON.stringify({ id: 'old1', scriptId: 'gone', name: '지난 배포', trigger: 'terminal', deploy: true, startedAt: Date.now() - 86400000, status: 'running', servers: [{ pid: 'd', name: '웹4', addr: 'test@localhost:2463', key: 'ssh|localhost|2463|test', status: 'running', step: 1, total: 1, dirs: [], files: [{ path: '/www/옛배포.txt', created: true, state: 'writing' }] }] }));
+fs.writeFileSync(path.join(ud, 'deploys/old1.json'), JSON.stringify({ id: 'old1', scriptId: 'gone', name: '지난 배포', trigger: 'terminal', deploy: true, startedAt: Date.now() - 86400000, status: 'running', servers: [{ pid: 'd', name: '웹4', addr: 'test@localhost:2464', key: 'ssh|localhost|2464|test', status: 'running', step: 1, total: 1, dirs: [], files: [{ path: '/www/옛배포.txt', created: true, state: 'writing' }] }] }));
 let picked = web, asked = 0;
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
 dialog.showMessageBox = async () => { asked++; return { response: 0 }; };

@@ -16,7 +16,7 @@
  "search": "1개 파일에서 1건 · <초> rows=1 first=1안녕하세요 테스트 파일입니다.",
  "search preview highlight": "true modals=2",
  "esc closes only top": "1",
- "bookmark go": "remote=/한글폴더 local=<임시>",
+ "bookmark go": "remote=/한글폴더 local=<tmp>\\즐겨찾기",
  "term files": "tabs 7->7 shown=true state=open remote=/한글폴더 btnConnected=true",
  "term files after cd": "test@127.0.0.1:2222 에 연결 중…|테스트 서버에 오신 것을 환영합니다 (utf8)|$ ls 한글|입력한 명령: ls 한글|한글 출력 테스트: 가나다라마바사 ㄱㄴㄷ 뷁|$ cd '/deep-proj'|test@srv:/deep-proj$ |",
  "term files drag panel to top": "files-top term=bottom",

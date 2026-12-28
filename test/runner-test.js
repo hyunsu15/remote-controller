@@ -1,7 +1,7 @@
 'use strict';
 /** 테스트 실행기 자체 점검: 관련 테스트 고르기, 실패 줄 뽑기, 화면 비교 */
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { parseArgs, failures, countPass, discover } = require('./run');
+const { parseArgs, failures, countPass, discover, pool } = require('./run');
 const { select, SRC } = require('./lib/select');
 const { compare, crop } = require('./lib/shots');
 const ROOT = path.join(__dirname, '..'), tests = discover();
@@ -24,6 +24,14 @@ t('실패 줄과 설명만 뽑음', () => {
   const out = failures('PASS a\nFAIL b  → 1\n  ✔ c\n  ✘ d \n      Error: x\n      at y\n\n결과: 1');
   assert.deepEqual(out, ['FAIL b  → 1', '✘ d', '    Error: x', '    at y']); assert.equal(countPass('PASS a\n  ✔ c\nFAIL b'), 2);
 });
+t('동시에 돌아도 되게 테스트마다 포트가 다름', () => {
+  const by = {};
+  for (const x of tests) {
+    const code = fs.readFileSync(x.file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+    for (const p of new Set(code.match(/(?<![\d.\-:\/])2[2-6]\d\d(?![\d.\-])/g))) if (!/^222[2-7]$/.test(p)) (by[p] = by[p] || []).push(x.name); // 2222~2227 은 같이 쓰는 시험 서버
+  }
+  assert.deepEqual(Object.entries(by).filter(([, n]) => n.length > 1), []); assert(Object.keys(by).length > 20);
+});
 t('인수', () => { assert.deepEqual(parseArgs(['--changed', 'main', '--shard', '2/3', 'edit']), { names: ['edit'], changed: true, base: 'main', shard: [2, 3] }); assert.throws(() => parseArgs(['--shard', '4/3'])); assert.throws(() => parseArgs(['--모름'])); });
 t('화면 비교: 같음 / 미세한 차이 / 달라진 곳', () => {
   const img = () => ({ width: 100, height: 100, data: Buffer.alloc(40000, 100) });
@@ -34,4 +42,17 @@ t('화면 비교: 같음 / 미세한 차이 / 달라진 곳', () => {
   assert.deepEqual(crop(r.box, 100, 100, 24), { x: 0, y: 26, width: 54, height: 58 });
   assert.equal(compare(a, { ...img(), width: 50, height: 200 }).changed, true);
 });
-console.log(`\n${pass}개 통과, ${fail}개 실패`); process.exit(fail ? 1 : 0);
+(async () => {
+  const run = async (n, most, free) => {
+    let now = 0, peak = 0; const order = [];
+    await pool(Array.from({ length: n }, (_, i) => async () => { order.push(i); peak = Math.max(peak, ++now); await new Promise((r) => setTimeout(r, 60)); now--; }), most, { free: () => free, gap: 1 });
+    return { peak, order };
+  };
+  const GB = 2 ** 30, a = await run(6, 3, 4 * GB), b = await run(3, 3, 0.1 * GB);
+  t('동시에 정한 개수까지, 차례대로 모두', () => { assert.equal(a.peak, 3); assert.deepEqual(a.order, [0, 1, 2, 3, 4, 5]); });
+  t('메모리가 모자라면 하나씩', () => { assert.equal(b.peak, 1); assert.deepEqual(b.order, [0, 1, 2]); });
+  let msg = ''; await pool([async () => { throw new Error('서버'); }, async () => {}], 2, { free: () => GB, gap: 1 }).catch((e) => { msg = e.message; });
+  t('시작하지 못한 것이 있으면 알림', () => assert.equal(msg, '서버'));
+  t('동시에 몇 개', () => { assert.equal(parseArgs(['--jobs', '2']).jobs, 2); assert.throws(() => parseArgs(['--jobs', 'x']), /jobs/); });
+  console.log(`\n${pass}개 통과, ${fail}개 실패`); process.exit(fail ? 1 : 0);
+})();

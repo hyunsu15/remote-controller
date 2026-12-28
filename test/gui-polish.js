@@ -127,7 +127,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
   check('내 PC 스크립트: 결과 칸은 접혀 있고 [실행] 이 보임', await seen() && !(await outOn())); check('편집 칸에 맞춤법 표시 없음', await js(`document.querySelector('.sc-content').spellcheck`) === false); await shot('06-script');
   await js(`(() => { const t = document.querySelector('.sc-content'); t.value = '@echo off\\r\\necho HELLO-RUN\\r\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); App.active.run(); return true; })()`);
   const outText = `(() => { const b = App.active.term?.buffer.active; let s = ''; for (let i = 0; b && i < b.length; i++) s += b.getLine(i).translateToString(true) + '\\n'; return s; })()`;
-  check('실행하면 결과 칸이 나오고 출력이 보임', await until(`${outText}.includes('HELLO-RUN')`) && await until(`!App.active.runId`) && await outOn() && await seen(), await js(outText)); await shot('07-script-run');
+  check('실행하면 결과 칸이 나오고 출력이 보임', await until(`${outText}.includes('HELLO-RUN')`) && await until(`!App.active.runId`) && await outOn() && await seen(), await js(outText)); await until(`/종료 .코드/.test(${outText})`); await shot('07-script-run');
   check('결과 칸 글자 폭이 정상', await js(`App.active.term.cols`) > 40, await js(`App.active.term.cols`));
   await js(`[...document.querySelectorAll('.sc-run-head .btn')].find(b => b.textContent === '지우기').click(); true`); check('지우면 다시 접힘', !(await outOn()));
 
@@ -136,7 +136,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
   await js(`App.openTerminal(Profiles.byId('b')); true`); await until(`App.active.state === 'open'`);
   await js(`(async () => { const s = App.tabs.find(t => t.kind === 'scripts'); App.activate(s); await s.reload('${sid}'); s.run(); return true; })()`); await until(`App.active.kind === 'term' && App.active.scriptName`);
   const tabsB = () => js(`App.tabs.filter(t => t.profile?.id === 'b').map(t => t.titleEl.textContent + '|' + (t.noEl.offsetParent ? t.noEl.textContent : '') + '|' + t.btn.title)`);
-  let tb = await tabsB(); check('같은 이름 탭은 둘째부터 번호, 설명에 스크립트 이름', tb[0] === '둘||둘' && tb[1] === '둘|2|둘 (2)\n▶ 스크립트: 점검 스크립트', tb); await shot('08-tabs');
+  let tb = await tabsB(); check('같은 이름 탭은 둘째부터 번호, 설명에 스크립트 이름', tb[0] === '둘||둘' && tb[1] === '둘|2|둘 (2)\n▶ 스크립트: 점검 스크립트', tb); await until(`App.active.scriptChip.classList.contains('done')`, 15000); await shot('08-tabs');
   await js(`App.closeTab(App.tabs.filter(t => t.profile?.id === 'b')[0], { noConfirm: true }).then(() => true)`); tb = await tabsB(); check('하나만 남으면 번호가 없어짐', tb.length === 1 && tb[0].startsWith('둘||둘'), tb);
 
   // 넘친 탭: 지금 탭이 보인다

@@ -10,7 +10,7 @@
  *   quiet() 는 앱이 하던 일(화면 ↔ 메인 요청)이 끝나고 화면이 더 바뀌지 않을 때까지 기다린다.
  *   "아무 일도 일어나지 않는다" 를 볼 때처럼 시간이 꼭 필요할 때만 sleep 을 쓴다.
  */
-const { app, ipcMain, nativeImage } = require('electron');
+const { app, ipcMain, nativeImage } = require('./quiet').electron;
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { compare, crop } = require('./shots');
 
@@ -27,8 +27,9 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   const OUT = arg ? path.resolve(arg) : path.join(REPO, 'test', 'out', 'gui-' + name);
   const BASE = path.join(REPO, 'test', 'out', 'shots', 'gui-' + name);
   const accept = !!process.env.RM_ACCEPT_SHOTS;
-  fs.rmSync(OUT, { recursive: true, force: true });
+  // 폴더는 두고 안만 비운다: 윈도우에서는 지운 폴더를 바로 다시 만들면 막힐 때가 있다
   fs.mkdirSync(OUT, { recursive: true });
+  for (const n of fs.readdirSync(OUT)) fs.rmSync(path.join(OUT, n), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   // 폴더 이름이 늘 같아야 화면 비교에서 경로가 달라 보이지 않는다. 작업 폴더마다 따로 두어 동시에 돌려도 섞이지 않게
   const tmp = path.join(fs.realpathSync.native(os.tmpdir()), 'rm-test-' + crypto.createHash('md5').update(REPO).digest('hex').slice(0, 6), name);
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -38,7 +39,10 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // 다른 창에 가려도 화면을 그리게
 
   const log = []; let failed = 0, passed = 0, started = false, ended = false;
+  // 확인 하나하나에 걸린 시간: 느려진 곳을 찾을 때 test/out/gui-<이름>/times.txt 를 본다
+  const times = []; let lap = Date.now();
   const check = (label, ok, info) => {
+    times.push([Date.now() - lap, label]); lap = Date.now();
     if (ok) passed++; else failed++;
     log.push(`${ok ? 'PASS' : 'FAIL'} ${label}${ok || info === undefined ? '' : '  → ' + JSON.stringify(info)}`);
     return !!ok;
@@ -66,6 +70,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     else if (!accept) for (const k of lost) check(k, false, '확인하지 못함');
     log.push(failed ? `실패 ${failed}개, 통과 ${passed}개` : `모두 통과 (${passed}개)`);
     fs.writeFileSync(path.join(OUT, 'result.txt'), log.join('\n') + '\n');
+    fs.writeFileSync(path.join(OUT, 'times.txt'), times.sort((a, b) => b[0] - a[0]).map(([ms, l]) => `${String(ms).padStart(6)}ms ${l}`).join('\n') + '\n');
     console.log(log.join('\n'));
     if (win && !win.isDestroyed()) win.destroy();
     process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} });
@@ -107,7 +112,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     const menu = () => js(`[...document.querySelectorAll('#ctxMenu > .ctx-item > span:first-child')].map((x) => x.textContent)`);
 
     /** 글 속의 날짜·시각을 늘 같은 값으로 바꾼다 / 되돌린다 */
-    const freeze = () => js(`(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), re = /\\d{4}-\\d\\d-\\d\\d( \\d\\d:\\d\\d(:\\d\\d)?)?/g; window.__frozen = [];
+    const freeze = () => js(`(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), re = /\\d{4}-\\d\\d-\\d\\d( \\d\\d:\\d\\d(:\\d\\d)?)?|\\b\\d\\d:\\d\\d:\\d\\d\\b/g; window.__frozen = [];
       while (w.nextNode()) { const n = w.currentNode, v = n.nodeValue.replace(re, (x) => x.replace(/\\d/g, '0')); if (v !== n.nodeValue) { __frozen.push([n, n.nodeValue, v]); n.nodeValue = v; } } return true; })()`);
     const thaw = () => js(`(() => { for (const [n, old, v] of window.__frozen || []) if (n.nodeValue === v) n.nodeValue = old; window.__frozen = []; return true; })()`);
 

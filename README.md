@@ -418,12 +418,17 @@ npm run test:changed        # 고친 파일과 관련된 테스트만 (main 뒤�
 npm test -- edit gui-xfer   # 이름에 그 글자가 들어간 테스트만
 npm test -- --node          # 화면 테스트 빼고 (--gui 는 화면 테스트만)
 npm test -- --accept        # 일부러 바꾼 화면·값을 새 기준으로
+npm test -- polish --show   # 화면 테스트의 창을 보면서
 ```
 - 시험용 SSH·FTP 서버는 필요할 때 스스로 뜨고 꺼집니다. FTP 는 `pip install pyftpdlib` 가 있어야 합니다. 없으면 건너뛰었다고 알립니다
-- 화면 테스트는 하나씩 차례로 실행합니다. 처음에 실패하면 한 번 더 해 보고, 두 번째에 통과하면 "가끔 실패"로 알립니다
+- 조용히 돕니다. 창은 화면 밖에 있어 보이지 않고 쓰던 창의 초점도 빼앗지 않습니다. 클립보드도 따로 써서, 도는 동안 PC 를 그대로 쓸 수 있습니다 (`test/lib/quiet.js`)
+- 여러 테스트를 동시에 돌립니다. 최대 4개이고, 남은 메모리가 500MB 보다 적으면 더 시작하지 않습니다 (`--jobs 2` 로 정할 수도 있습니다). 새 테스트가 시험 서버를 직접 띄우면 다른 테스트와 겹치지 않는 포트를 씁니다
+- 어디서 오래 걸리는지는 `test/out/times.json`(테스트마다)과 `test/out/gui-<이름>/times.txt`(확인마다)에 남습니다
+- 화면 테스트가 처음에 실패하면 한 번 더 해 보고, 두 번째에 통과하면 "가끔 실패"로 알립니다
 - 화면은 이 PC 에서 지난번에 찍은 것과 비교합니다. 달라지면 실패가 아니라 `◪` 로 알리고 `test/out/gui-<이름>/` 에 달라진 곳의 앞뒤를 남깁니다. `gui-main` 이 확인하는 값의 기준은 `test/gui-main.facts.json` 입니다
 - GitHub 에 올리면 `.github/workflows/test.yml` 이 같은 테스트를 돌립니다
 - 새 화면 테스트는 `test/lib/gui.js` 를 쓰고, 화면 파일을 새로 만들면 `test/lib/select.js` 의 표에 관련 테스트를 적습니다. 시간을 정해 기다리는 `sleep` 대신 `until(조건)` 이나 `quiet()` 를 씁니다
+- 빌드에서 가장 오래 걸리는 압축은 바뀐 부분만 다시 합니다 (`dist/pack-cache`, 지워도 됩니다)
 - 따로 하는 점검: `node test/smoke.js <실행 파일>` (빌드한 앱이 도는지), `powershell -ExecutionPolicy Bypass -File test/launcher-test.ps1 <포터블 exe>` (Windows 실행기와 지우기 프로그램, RemoteManager 를 끄고)
 - `node test/sftp-server.js`, `python test/ftp-server.py` 로 시험 서버만 띄울 수도 있습니다
 

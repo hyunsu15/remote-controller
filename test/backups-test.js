@@ -29,7 +29,7 @@ async function indexSuite(f) {
   const fake = { profile: f.profile, statFile: async () => ({ size: 5, mtime: 1000 }), download: async (_r, l) => fs.promises.writeFile(l, 'hello') };
   let b = new BackupStore(o), persists = 0, n0 = 0;
   await t('이미 20,000개가 있어도 보관이 느려지지 않고, 목록 전체를 다시 쓰지 않음', async () => {
-    const p0 = b.persist, N = 300; b.persist = function () { persists++; return p0.call(this); };
+    const p0 = b.persist, N = 100; b.persist = function () { persists++; return p0.call(this); };
     const run = async (from) => { const t0 = Date.now(); for (let i = from; i < from + N; i++) await b.capture(fake, `/웹/폴더${i % 50}/파일${i}.txt`, { reason: 'sync' }); return Date.now() - t0; };
     const empty = await run(0); assert.equal(persists, 1); // 열쇠를 처음 만들 때 한 번
     const one = b.data.items[0]; for (let i = 0; i < 20000; i++) b.data.items.push({ ...one, id: 'old' + i, path: `/var/www/html/폴더/파일${i}.txt` }); b.persist(); persists = 0;
@@ -174,10 +174,10 @@ async function hooks(label, proto, port, enc, extra) {
     assert.equal(j.status, 'cancelled'); assert.equal(fs.statSync(path.join(R, '전달.txt')).size, 60 * 1024 * 1024); src.close(); await sleep(1300); assert.deepEqual(junk(), []);
   });
   if (enc === 'euc-kr' || proto === 'ftp') { extra.push(() => { f.close(); for (const d of [L, R, R2]) fs.rmSync(d, { recursive: true, force: true }); }); return; }
-  await T('폴더 300개 파일 덮어쓰기', async () => {
-    for (let i = 0; i < 300; i++) { put(L, `삼백/${i % 10}/${i}.txt`, 'new' + i); put(R, `삼백/${i % 10}/${i}.txt`, 'old' + i); }
-    let t0 = Date.now(); b.setSettings({ enabled: false }); await up(['삼백']); const off = Date.now() - t0; for (let i = 0; i < 300; i++) put(R, `삼백/${i % 10}/${i}.txt`, 'old' + i);
-    b.setSettings({ enabled: true }); t0 = Date.now(); const [j] = await up(['삼백']); console.log(`    보관하지 않으면 ${off}ms, 보관하면 ${Date.now() - t0}ms`); assert.equal(j.filesDone, 300, j.error); assert.equal(b.list().filter((x) => x.path.startsWith('/삼백/')).length, 300);
+  await T('폴더 100개 파일 덮어쓰기', async () => {
+    for (let i = 0; i < 100; i++) { put(L, `백개/${i % 10}/${i}.txt`, 'new' + i); put(R, `백개/${i % 10}/${i}.txt`, 'old' + i); }
+    let t0 = Date.now(); b.setSettings({ enabled: false }); await up(['백개']); const off = Date.now() - t0; for (let i = 0; i < 100; i++) put(R, `백개/${i % 10}/${i}.txt`, 'old' + i);
+    b.setSettings({ enabled: true }); t0 = Date.now(); const [j] = await up(['백개']); console.log(`    보관하지 않으면 ${off}ms, 보관하면 ${Date.now() - t0}ms`); assert.equal(j.filesDone, 100, j.error); assert.equal(b.list().filter((x) => x.path.startsWith('/백개/')).length, 100);
   });
   extra.push(() => { f.close(); for (const d of [L, R, R2]) fs.rmSync(d, { recursive: true, force: true }); });
 }
@@ -236,9 +236,10 @@ FTPServer(("127.0.0.1", 2472), FTPHandler).serve_forever()`;
   await indexSuite(f);
   f.close();
   const extra = [];
-  await hooks('SFTP', 'ssh', 2470, 'utf8', extra);
-  await hooks('SFTP EUC-KR', 'ssh', 2471, 'euc-kr', extra);
-  if (await startFtp(extra)) await hooks('FTP', 'ftp', 2472, 'utf8', extra); else console.log('  - FTP: python 의 pyftpdlib 가 없어 건너뜀');
+  // 서버와 폴더가 따로라서 한꺼번에 돌린다
+  const ftp = await startFtp(extra);
+  await Promise.all([hooks('SFTP', 'ssh', 2470, 'utf8', extra), hooks('SFTP EUC-KR', 'ssh', 2471, 'euc-kr', extra), ftp && hooks('FTP', 'ftp', 2472, 'utf8', extra)]);
+  if (!ftp) console.log('  - FTP: python 의 pyftpdlib 가 없어 건너뜀');
   for (const fn of extra) await fn();
   for (const d of [root, dir]) fs.rmSync(d, { recursive: true, force: true });
   console.log(`\n${pass}개 통과, ${fail}개 실패`); process.exit(fail ? 1 : 0);

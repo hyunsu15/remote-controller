@@ -2,7 +2,7 @@
 /**
  * GUI 점검: 전송 칸. 한 줄/펼친 목록 두 상태, 높이 끌기, 실패 표시와 다시 시도(끊겼으면 연결부터), 같은 이름 표시, 좁은 창.
  *   npx electron test/gui-xfer.js <출력폴더>
- * 시험 서버(2301)와 폴더를 스스로 만들어 쓰므로 다른 점검과 동시에 돌려도 된다. 실패가 있으면 종료 코드 1.
+ * 시험 서버(2304)와 폴더를 스스로 만들어 쓰므로 다른 점검과 동시에 돌려도 된다. 실패가 있으면 종료 코드 1.
  */
 const { dialog } = require('electron');
 const fs = require('fs');
@@ -14,8 +14,8 @@ const { ud, mk } = T;
 const root = mk('root'), local = mk('local');
 fs.writeFileSync(path.join(local, '있는파일.txt'), '내용\n');
 const W = { ok: 0, bad: 0, clients: new Set(), size: null };
-startServer(2301, 'utf8', root, { watch: W });
-fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2301, username: 'test', encoding: 'utf8', color: '#57c27a', localDir: local, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') }] }));
+startServer(2304, 'utf8', root, { watch: W });
+fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2304, username: 'test', encoding: 'utf8', color: '#57c27a', localDir: local, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') }] }));
 dialog.showMessageBox = async () => ({ response: 0 });
 
 T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {

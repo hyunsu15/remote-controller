@@ -100,18 +100,20 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('폴더: 바뀐 파일만 덮어쓰기와 설명', /바뀐 파일만 덮어쓰기/.test(n) && (await boxes()).length === 1 && /더 최신/.test(await js(`${top}.textContent`)), n); await shot('05-conflict'); await btn('전체 취소'); await quiet();
 
   // 전송 완료 토스트: 묶음마다 한 번
-  const toasts = () => js(`[...document.querySelectorAll('.toast')].map(t => t.className.replace('toast ', '') + ':' + t.textContent)`);
-  const clear = () => js(`document.querySelector('#toasts').innerHTML = ''; true`);
+  // 알림은 몇 초 뒤 사라지므로 뜰 때 적어 둔다 (컴퓨터가 바쁘면 읽기 전에 사라진다)
+  await js(`window.__seen = []; new MutationObserver((l) => { for (const m of l) for (const t of m.addedNodes) if (t.matches?.('.toast')) __seen.push(t.className.replace('toast ', '') + ':' + t.textContent); }).observe(document.querySelector('#toasts'), { childList: true }); true`);
+  const toasts = () => js(`__seen`);
+  const clear = () => js(`document.querySelector('#toasts').innerHTML = ''; __seen.length = 0; true`);
   const sum = () => js(`document.querySelector('#xferSummary').textContent`);
   const pickAll = (k, a) => js(`(() => { const p = App.active.dock.files.${k}; p.sel.clear(); for (const e of p.view) if (${JSON.stringify(a)}.includes(e.name)) p.sel.add(e.path); p.paintSel(); p.xferBtn.click(); return true; })()`);
   await js(`document.querySelector('#btnXferClear').click(); true`); await quiet(); await clear();
-  await pickAll('local', ['하나.txt']); await until(`document.querySelector('.toast')`); await quiet(); let ts = await toasts();
+  await pickAll('local', ['하나.txt']); await until(`__seen.length`); await quiet(); let ts = await toasts();
   check('업로드 하나: 이름과 받는 폴더', ts.length === 1 && ts[0] === 'ok:✔ 하나.txt 업로드 완료\n→ /', ts); check('아래 줄은 짧게', await sum() === '✔ 하나.txt', await sum()); await shot('05b-toast');
   check('알림이 아래 전송 줄을 가리지 않음', await js(`document.querySelector('#toasts').getBoundingClientRect().bottom <= document.querySelector('#xferPanel').getBoundingClientRect().top`));
   check('파일 선택은 건드리지 않음', await js(`App.active.dock.files.remote.sel.size`) === 0);
-  await clear(); await pickAll('local', ['둘.txt', '셋.txt']); await until(`document.querySelector('.toast')`); await quiet(); ts = await toasts();
+  await clear(); await pickAll('local', ['둘.txt', '셋.txt']); await until(`__seen.length`); await quiet(); ts = await toasts();
   check('여러 개는 토스트 하나로', ts.length === 1 && /^ok:✔ 2개 업로드 완료/.test(ts[0]), ts); check('아래 줄: 끝난 개수만', /3개 완료$/.test(await sum()) && !/진행|대기/.test(await sum()), await sum());
-  await clear(); await until(`App.active.dock.files.remote.view.some(e => e.name === '설정.conf')`); await pickAll('remote', ['설정.conf']); await until(`document.querySelector('.toast')`); ts = await toasts();
+  await clear(); await until(`App.active.dock.files.remote.view.some(e => e.name === '설정.conf')`); await pickAll('remote', ['설정.conf']); await until(`__seen.length`); ts = await toasts();
   check('다운로드: 받은 폴더', ts.length === 1 && /^ok:✔ 설정\.conf 다운로드 완료\n→ /.test(ts[0]) && ts[0].endsWith(path.basename(local)), ts);
   await clear(); await js(`(() => { const F = App.active.dock.files, it = (n) => ({ path: F.local.cwd + '\\\\' + n, name: n, isDir: false, size: 1, mtime: 0 }); F.transfer('up', [it('없는파일.txt'), it('하나2.txt'), { ...F.local.view.find(e => e.name === '하나.txt'), name: '하나3.txt' }], '/'); return true; })()`);
   await until(`document.querySelector('.toast.error')`); await quiet(); ts = await toasts(); check('일부 실패: 몇 개 중 몇 개인지 하나로', ts.length === 1 && /^error:✘ 3개 중 2개 업로드 실패/.test(ts[0]), ts); await shot('05c-fail');
@@ -120,7 +122,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
 
   // 여는 파일에 맞는 안내
   await js(`Settings.set('editorDefault', 'external'); true`); // 내장 편집기는 gui-editor.js 에서
-  const edit = async (n) => { await clear(); await js(`(() => { const F = App.active.dock.files; F.editRemote(F.remote.view.find(e => e.name === '${n}')); return true; })()`); await until(`document.querySelector('.toast')`); return (await toasts()).join(); };
+  const edit = async (n) => { await clear(); await js(`(() => { const F = App.active.dock.files; F.editRemote(F.remote.view.find(e => e.name === '${n}')); return true; })()`); await until(`__seen.length`); return (await toasts()).join(); };
   let o = await edit('묶음.tar.gz'); check('압축 파일: 편집 안내 대신 다운로드', /열었습니다/.test(o) && /다운로드/.test(o) && !/편집/.test(o), o);
   o = await edit('설정.conf'); check('글자 파일: 저장하면 업로드 안내', /편집 후 저장하면/.test(o), o); await clear();
 

@@ -5,16 +5,20 @@
  *   npm run test:changed         고친 파일과 관련된 것만 (기준 커밋을 주면 그 뒤로 바뀐 것: -- --changed main)
  *   npm test -- edit gui-xfer    이름에 그 글자가 들어간 것만
  *   옵션: --node  --gui  --shard 1/3  --list  --accept(지금 화면을 새 기준으로)  --strict(건너뛴 것도 실패로)  --no-retry
+ *         --jobs 2(동시에 몇 개까지)  --show(화면 테스트의 창을 보면서, 하나씩)
+ * 여러 개를 동시에, 다른 프로그램보다 낮은 순위로 돌린다. 남은 메모리가 적으면 알아서 줄인다.
  * 시험용 SSH·FTP 서버(2222~2227, 2121·2122)는 필요할 때 스스로 띄우고 끝나면 끈다.
  */
 const { spawn, spawnSync, execFileSync } = require('child_process');
-const fs = require('fs'), net = require('net'), path = require('path');
+const fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
 const { select, deps } = require('./lib/select');
 
 const ROOT = path.join(__dirname, '..'), OUT = path.join(__dirname, 'out');
 const WIN = process.platform === 'win32';
 const LIMIT = 240000;      // 테스트 하나의 제한 시간
-const PARALLEL = 3;        // 시험 서버를 같이 쓰지 않는 Node 테스트를 동시에 몇 개까지
+const MOST = Math.max(1, Math.min(4, os.cpus().length - 2)); // 동시에 몇 개까지. PC 를 쓰는 사람 몫으로 코어 두 개는 남긴다
+const ROOM = 500 * 1024 * 1024; // 남은 메모리가 이보다 적으면 하나 더 시작하지 않는다 (화면 테스트 하나가 최대 370MB 쯤)
+const TIMES = path.join(OUT, 'times.json'); // 테스트마다 지난번에 걸린 시간
 
 function parseArgs(argv) {
   const o = { names: [] };
@@ -22,7 +26,8 @@ function parseArgs(argv) {
     const a = argv[i], next = argv[i + 1];
     if (a === '--changed') { o.changed = true; if (next && !next.startsWith('-')) { o.base = next; i++; } }
     else if (a === '--shard') { const m = /^(\d+)\/(\d+)$/.exec(next || ''); if (!m || +m[1] < 1 || +m[1] > +m[2]) throw new Error('--shard 는 1/3 처럼 씁니다.'); o.shard = [+m[1], +m[2]]; i++; }
-    else if (['--node', '--gui', '--list', '--accept', '--strict', '--no-retry'].includes(a)) o[a.slice(2)] = true;
+    else if (a === '--jobs') { if (!/^[1-9]\d?$/.test(next || '')) throw new Error('--jobs 는 2 처럼 씁니다.'); o.jobs = +next; i++; }
+    else if (['--node', '--gui', '--list', '--accept', '--strict', '--no-retry', '--show'].includes(a)) o[a.slice(2)] = true;
     else if (a.startsWith('-')) throw new Error('모르는 옵션: ' + a);
     else o.names.push(a);
   }
@@ -106,8 +111,8 @@ const python = () => ['python', 'python3', 'py'].find((c) => { const r = spawnSy
 function runOne(t, opts) {
   return new Promise((resolve) => {
     const t0 = Date.now(), logFile = path.join(OUT, t.name + '.log');
-    const args = t.electron ? [require.resolve('electron/cli.js'), t.file, ...(t.gui ? [path.join(OUT, t.name)] : [])] : [t.file];
-    const p = start(process.execPath, args, logFile, opts.accept ? { RM_ACCEPT_SHOTS: '1' } : {});
+    const args = t.gui ? [t.file, path.join(OUT, t.name)] : [t.file];
+    const p = start(t.electron ? require('electron') : process.execPath, args, logFile, { ...(opts.accept && { RM_ACCEPT_SHOTS: '1' }), ...(opts.show && { RM_SHOW: '1' }) });
     let late = false;
     const timer = setTimeout(() => { late = true; killTree(p); }, LIMIT);
     const done = (code) => {
@@ -121,6 +126,22 @@ function runOne(t, opts) {
     p.on('exit', done);
     p.on('error', () => done(-1));
   });
+}
+
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { return {}; } };
+
+/** 앞에서부터 차례로, 동시에 most 개까지. 메모리가 모자라면 도는 것이 끝나기를 기다린다 (하나는 늘 돈다) */
+async function pool(jobs, most, { free = os.freemem, gap = 1500 } = {}) {
+  const q = [...jobs], running = new Set(); let failed = null;
+  while (q.length || running.size) {
+    if (q.length && !failed && running.size < most && (!running.size || free() > ROOM)) {
+      const p = q.shift()().catch((e) => { failed = failed || e; }).finally(() => running.delete(p));
+      running.add(p);
+      await sleep(q.length ? gap : 0); // 방금 켠 것이 메모리를 차지한 뒤에 다시 재고, 한꺼번에 켜지지 않게
+    } else if (failed && !running.size) break;
+    else await Promise.race([...running, ...(q.length && running.size < most ? [sleep(1000)] : [])]);
+  }
+  if (failed) throw failed;
 }
 
 async function main() {
@@ -150,22 +171,26 @@ async function main() {
     }
     return list;
   };
-  const lane = async (list, n = 1) => { const q = [...list]; await Promise.all(Array.from({ length: n }, async () => { while (q.length) results.push(await runOne(q.shift(), opts)); })); };
-  const shared = (t) => t.ssh || t.ftp;
-  // 화면 테스트는 PC 사정으로 틀릴 수 있어 한 번 더. 두 번째에 통과해도 숨기지 않고 알린다
-  const guiLane = async (list) => {
-    const from = results.length;
-    await lane(list);
-    if (!opts['no-retry']) for (const r of results.slice(from).filter((x) => !x.ok)) {
-      const again = await runOne(list.find((t) => t.name === r.name), opts);
-      if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과) ${r.fails[0]}`); Object.assign(r, again); }
-    }
-  };
-  const of = (gui, own) => tests.filter((t) => t.gui === gui && shared(t) !== own);
-  // 시험 서버를 같이 쓰는 것과 화면 테스트(초점을 다툰다)는 하나씩
-  await Promise.all([withServers(of(false, false), (l) => lane(l)), lane(of(false, true), PARALLEL)]);
-  await guiLane(of(true, true));
-  await withServers(of(true, false), guiLane);
+  // 지난번에 오래 걸린 것부터 시작해야 마지막에 하나만 남아 기다리지 않는다. 처음이면 파일이 큰 것부터
+  const took = readJson(TIMES), cost = (t) => took[t.name] || fs.statSync(t.file).size / 1000;
+  const longest = (list) => [...list].sort((a, b) => cost(b) - cost(a));
+  const one = async (t) => { const r = await runOne(t, opts); results.push(r); return r; };
+  // 시험 서버를 같이 쓰는 것은 서로 부딪치므로 한 줄로, 나머지는 하나씩 따로
+  const shared = (t) => t.ssh || t.ftp, line = longest(tests.filter(shared));
+  const jobs = longest(tests.filter((t) => !shared(t))).map((t) => () => one(t));
+  if (line.length) jobs.unshift(() => withServers(line, async (l) => { for (const t of l) await one(t); }));
+  await pool(jobs, opts.jobs || (opts.show ? 1 : MOST));
+
+  // 화면 테스트는 PC 사정으로 틀릴 수 있어, 다른 것이 다 끝난 뒤 한 번 더. 두 번째에 통과해도 숨기지 않고 알린다
+  if (!opts['no-retry']) for (const r of results.filter((x) => !x.ok)) {
+    const t = tests.find((x) => x.name === r.name); if (!t.gui) continue;
+    fs.copyFileSync(path.join(OUT, r.name + '.log'), path.join(OUT, r.name + '.first.log')); // 처음 실패한 까닭을 볼 수 있게
+    let again; const go = async () => { again = await runOne(t, opts); };
+    if (shared(t)) await withServers([t], go); else await go();
+    if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과) ${r.fails[0]}`); Object.assign(r, again); }
+  }
+  for (const r of results) if (r.ok) took[r.name] = r.ms;
+  fs.writeFileSync(TIMES, JSON.stringify(took, null, 1));
 
   const bad = results.filter((r) => !r.ok);
   for (const r of bad) console.log(`✘ ${r.name}  (test/out/${r.name}.log)\n${r.fails.slice(0, 12).map((x) => '  ' + x).join('\n')}${r.fails.length > 12 ? `\n  … ${r.fails.length - 12}줄 더` : ''}`);
@@ -177,9 +202,10 @@ async function main() {
   if (bad.length || (opts.strict && notes.some((n) => /하지 못했|실행하지 않음|건너뜀/.test(n)))) process.exitCode = 1;
 }
 
-module.exports = { parseArgs, failures, countPass, discover };
+module.exports = { parseArgs, failures, countPass, discover, pool };
 if (require.main === module) {
   const stop = () => { for (const p of kids) killTree(p); process.exit(130); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (_) {} // 띄운 테스트도 물려받는다
   main().catch((e) => { console.error(e.message); process.exitCode = 1; });
 }
