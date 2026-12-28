@@ -237,6 +237,7 @@ class TextEdits {
     ed.next = r.buf;
     ed.rev = rev;
     fs.writeFileSync(ed.local, r.buf);
+    ed.sent = null; // 크기와 시각이 우연히 같아도 안 바뀐 것으로 보고 건너뛰지 않게
     await this.edits.flush(ed);
     return this.result(ed);
   }

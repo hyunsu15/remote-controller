@@ -83,6 +83,12 @@ const t = async (n, fn) => { try { await fn(); pass++; console.log(`  ✔ ${n}`)
     assert.deepEqual(await te.open(id, '/설정.conf', 0, null), { key: d.key, opened: true });
     put('겹.txt', 'x\n'); const [a, b] = await Promise.all([te.open(id, '/겹.txt', 0, null), te.open(id, '/겹.txt', 0, null)]); assert.equal(a, b); te.close(a.key); assert(!fs.existsSync(a.key));
   });
+  await t('열자마자 같은 길이로 고쳐 저장해도 빠뜨리지 않음 (시계가 한 칸도 안 간 사이)', async () => {
+    for (let i = 0; i < 40; i++) {
+      put('빨리.txt', 'a=1\n'); const x = await te.open(id, '/빨리.txt', 0, null); assert.equal((await te.save(x.key, 'a=2\n', ++rev)).state, 'sent'); te.close(x.key);
+      assert.equal(get('빨리.txt') + '', 'a=2\n', `${i}번째`);
+    }
+  });
   await t('EUC-KR 파일에 이모지: 서버 파일은 그대로', async () => {
     const was = get('설정.conf'), n = uploads, r = await te.save(d.key, '가=😀\n', ++rev);
     assert.equal(r.state, 'bad'); assert.equal(r.bad[0].ch, '😀'); assert.equal(uploads, n); assert(get('설정.conf').equals(was));
@@ -113,18 +119,23 @@ const t = async (n, fn) => { try { await fn(); pass++; console.log(`  ✔ ${n}`)
   await t('내용 변환 설정이 있을 때 외부 프로그램으로 고친 것과 같은 바이트', async () => {
     const edit = (s) => s.replace('값', '새 값').replace('end', 'end 한글');
     const files = { 'kr.txt': bytes('값\r\nend\r\n', 'cp949'), 'u8.txt': Buffer.from('값\nend\n'), 'bom.txt': bytes('값\nend\n', 'utf8', true), 'ascii.txt': Buffer.from('x\nend\n'), 'ascii.dat': Buffer.from('x\nend\n') };
-    for (const c of [null, { remote: 'euc-kr', local: 'utf8' }, { remote: 'cp949', local: 'utf8' }, { remote: 'utf8', local: 'euc-kr' }]) {
-      for (const [n, b] of Object.entries(files)) {
-        if (!c && n === 'kr.txt') continue; // 변환이 없으면 외부 편집기 나름
-        put(n, b); const o = await edits.open(id, '/' + n, 0, c); // 예전 방식: PC 쪽 인코딩으로 받은 것을 그 인코딩으로 고쳐 저장
-        const raw = fs.readFileSync(o.local), le = /[^\x00-\x7f]/.test(raw.toString('latin1')) ? (Buffer.from(raw.toString('utf8')).equals(raw) ? 'utf8' : 'cp949') : (c && /\.txt$/.test(n) ? c.local : 'utf8');
-        fs.writeFileSync(o.local, iconv.encode(edit(iconv.decode(raw, le, { stripBOM: false })), le));
-        assert(await until(() => !get(n).equals(b)), n); await until(() => !edits.map.get(o.local).busy); let want = get(n); edits.stop(edits.map.get(o.local));
-        if (n === 'bom.txt' && c && c.remote === 'utf8') want = Buffer.concat([b.subarray(0, 3), want]); // 예전에는 PC 쪽이 EUC-KR 이면 BOM 이 없어졌다. 내장 편집기는 지킨다
-        put(n, b); const x = await te.open(id, '/' + n, 0, c); assert.equal((await te.save(x.key, edit(x.text), ++rev)).state, 'sent'); te.close(x.key);
-        assert.equal(get(n).toString('hex'), want.toString('hex'), `${n} ${JSON.stringify(c)}`);
-      }
-    }
+    // 저장을 알아채는 데 0.7초씩 걸리므로 파일들을 한꺼번에 (설정마다 폴더가 따로)
+    const one = async (c, dir, base, b) => {
+      const n = dir + '/' + base;
+      put(n, b); const o = await edits.open(id, '/' + n, 0, c); // 예전 방식: PC 쪽 인코딩으로 받은 것을 그 인코딩으로 고쳐 저장
+      const raw = fs.readFileSync(o.local), le = /[^\x00-\x7f]/.test(raw.toString('latin1')) ? (Buffer.from(raw.toString('utf8')).equals(raw) ? 'utf8' : 'cp949') : (c && /\.txt$/.test(n) ? c.local : 'utf8');
+      fs.writeFileSync(o.local, iconv.encode(edit(iconv.decode(raw, le, { stripBOM: false })), le));
+      assert(await until(() => !get(n).equals(b)), n); await until(() => !edits.map.get(o.local).busy); let want = get(n); edits.stop(edits.map.get(o.local));
+      if (base === 'bom.txt' && c && c.remote === 'utf8') want = Buffer.concat([b.subarray(0, 3), want]); // 예전에는 PC 쪽이 EUC-KR 이면 BOM 이 없어졌다. 내장 편집기는 지킨다
+      put(n, b); const x = await te.open(id, '/' + n, 0, c); assert.equal((await te.save(x.key, edit(x.text), ++rev)).state, 'sent'); te.close(x.key);
+      assert.equal(get(n).toString('hex'), want.toString('hex'), `${n} ${JSON.stringify(c)}`);
+    };
+    const all = [];
+    [null, { remote: 'euc-kr', local: 'utf8' }, { remote: 'cp949', local: 'utf8' }, { remote: 'utf8', local: 'euc-kr' }].forEach((c, i) => {
+      fs.mkdirSync(path.join(root, 'conv' + i));
+      for (const [n, b] of Object.entries(files)) if (c || n !== 'kr.txt') all.push(one(c, 'conv' + i, n, b)); // 변환이 없으면 외부 편집기 나름
+    });
+    await Promise.all(all); assert.equal(all.length, 19);
   });
   await t('다른 인코딩으로 다시 읽기: 저장도 그 인코딩으로, 되살릴 수 없으면 저장을 막음', async () => {
     put('l1.txt', Buffer.from('caf\xe9 \xff\n', 'latin1')); const x = await te.open(id, '/l1.txt', 0, null); assert.equal(x.lossy, true);
