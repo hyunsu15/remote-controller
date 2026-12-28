@@ -32,7 +32,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   // 폴더 이름이 늘 같아야 화면 비교에서 경로가 달라 보이지 않는다. 작업 폴더마다 따로 두어 동시에 돌려도 섞이지 않게
   const tmp = path.join(fs.realpathSync.native(os.tmpdir()), 'rm-test-' + crypto.createHash('md5').update(REPO).digest('hex').slice(0, 6), name);
   fs.rmSync(tmp, { recursive: true, force: true });
-  const mk = (n) => { const d = path.join(tmp, n); fs.mkdirSync(d, { recursive: true }); return d; };
+  const mk = (n) => { let d = path.join(tmp, n); for (let i = 2; fs.existsSync(d); i++) d = path.join(tmp, n + i); fs.mkdirSync(d, { recursive: true }); return d; };
   const ud = mk('userdata');
   app.setPath('userData', ud);
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // 다른 창에 가려도 화면을 그리게
@@ -43,10 +43,27 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     log.push(`${ok ? 'PASS' : 'FAIL'} ${label}${ok || info === undefined ? '' : '  → ' + JSON.stringify(info)}`);
     return !!ok;
   };
+  /**
+   * 값이 지난번과 같은지. 기준은 test/gui-<이름>.facts.json 에 있고 저장소에 함께 넣는다.
+   * line: '이름: 값'. 날짜·시각·걸린 시간처럼 매번 다른 것은 지우고 견준다. 일부러 바꿨으면 --accept 로 기준을 고친다
+   */
+  const FACTS = path.join(REPO, 'test', `gui-${name}.facts.json`);
+  const known = fs.existsSync(FACTS) ? JSON.parse(fs.readFileSync(FACTS, 'utf8')) : {}, seen = {};
+  const TEMP = [...new Set([fs.realpathSync.native(os.tmpdir()), os.tmpdir()])];
+  const steady = (s) => TEMP.reduce((t, d) => t.replaceAll(d, '<임시>'), s.replaceAll(tmp, '<tmp>')).replace(/\d{4}-\d\d-\d\d/g, '<날짜>')
+    .replace(/(?<![\d.:])\d{1,2}:\d\d(:\d\d)?(?!\d)/g, '<시각>').replace(/\d+(\.\d+)?초/g, '<초>').replace(/[\d.,]+ [KMG]?B\/s/g, '<속도>').replace(/\d{12,}/g, '<번호>');
+  const fact = (line) => {
+    const k = line.indexOf(': '), label = line.slice(0, k), now = steady(line.slice(k + 2));
+    seen[label] = now;
+    if (!accept) check(label, now === known[label], { 기준: known[label], 지금: now });
+  };
   const wait = async (fn, ms = 9000) => { const t = Date.now(); for (;;) { if (await fn()) return true; if (Date.now() - t > ms) return false; await sleep(40); } };
 
   const finish = (win, code) => {
     if (ended) return; ended = true;
+    const lost = Object.keys(known).filter((k) => !(k in seen));
+    if (accept && Object.keys(seen).length && !failed) fs.writeFileSync(FACTS, JSON.stringify(seen, null, 1) + '\n');
+    else if (!accept) for (const k of lost) check(k, false, '확인하지 못함');
     log.push(failed ? `실패 ${failed}개, 통과 ${passed}개` : `모두 통과 (${passed}개)`);
     fs.writeFileSync(path.join(OUT, 'result.txt'), log.join('\n') + '\n');
     console.log(log.join('\n'));
@@ -57,7 +74,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
 
   function helpers(win) {
     const wc = win.webContents;
-    const js = (c) => wc.executeJavaScript(c);
+    const js = (c) => wc.executeJavaScript(c, true);
     const until = (c, ms) => wait(() => js(`!!(${c})`), ms);
     /** 앱이 조용해질 때까지: 요청이 없고 화면이 calm ms 동안 그대로면 끝. 길어도 max 까지 */
     const quiet = async (max = 3000, calm = 90) => {
@@ -135,5 +152,5 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     require('../../src/main/main.js');
   }
 
-  return { OUT, tmp, ud, mk, log, check, sleep, wait, run };
+  return { OUT, tmp, ud, mk, log, check, fact, sleep, wait, run };
 };

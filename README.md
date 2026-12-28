@@ -197,13 +197,23 @@ git push origin main v1.5.0-beta.1
   - 대소문자 구분 / 정규식 / 파일 종류(`*.java, *.xml`), `.git`·`node_modules` 제외
   - 결과를 클릭하면 그 줄을 강조한 미리보기, 더블클릭하면 그 폴더로 이동해 파일 선택
   - FTP는 서버에서 명령을 실행할 수 없어 지원하지 않습니다
-- 서버 파일을 더블클릭하면 기본 프로그램으로 열리고, **저장하면 자동으로 업로드**됩니다
-  - 연 뒤에 서버 파일이 바뀌었으면(크기·수정 시간) 덮어쓰기 전에 물어봅니다
-  - 연결이 끊겼거나 탭을 닫은 뒤 저장하면 알려 주고, 그 서버에 다시 연결하면 이어서 올립니다 (프로그램을 종료하기 전까지)
+- 서버의 글자 파일을 더블클릭하면 **내장 편집기** 탭으로 열립니다. 고친 뒤 `Ctrl+S` 를 누르면 **바뀐 줄을 보여 주고** 서버에 올립니다 (확인 창은 "다음부터 묻지 않기"로 끌 수 있음)
+  - 셸·설정(properties/ini/conf)·YAML·JSON·XML/HTML·CSS·JS·Java/C·Python·SQL·nginx·Dockerfile·Markdown 색칠, 줄 번호, 찾기 `Ctrl+F` / 바꾸기 `Ctrl+H` (정규식), 줄로 가기 `Ctrl+G`, 되돌리기, 긴 줄 접기
+  - 여러 파일을 탭으로 열고, 저장하지 않은 탭에는 **●** 가 붙습니다. 닫거나 프로그램을 끌 때 물어봅니다
+  - **인코딩(UTF-8·EUC-KR/CP949·UTF-16, BOM)과 줄바꿈(CRLF/LF)을 원래대로 지킵니다.** 글자가 깨져 보이면 위쪽에서 다른 인코딩을 고르세요. 그 인코딩에 없는 글자(EUC-KR 파일의 이모지 등)가 있으면 `?` 로 바꾸지 않고 저장을 멈추고 알려 줍니다
+  - 연 뒤에 서버 파일이 바뀌었으면(크기·수정 시간) 덮어쓸지 물어봅니다. 연결이 끊기거나 서버 탭을 닫아도 고친 내용은 남고, 끊긴 동안 저장한 것은 다시 연결하면 이어서 올립니다
+  - 글자 파일이 아니거나 5MB 가 넘으면 외부 프로그램으로 엽니다
+- **외부 프로그램으로 고치기**: 파일 우클릭 → 더보기 → "외부 프로그램으로 열기". 늘 그렇게 하려면 ⚙ 설정 → 파일 → **서버 글자 파일**. 저장하면 자동으로 업로드됩니다
+- **🕘 이전 버전 / 되돌리기**: 서버 파일을 고치거나, 덮어쓰거나(업로드·서버 간 전송·폴더 동기화·옮기기), 지우기 직전의 내용을 내 PC 에 암호화해서 30일 동안 보관하고 그 뒤 자동으로 지웁니다
+  - 서버 파일 우클릭 → **이전 버전…**: 지금 서버 파일과 비교, 되돌리기, 내 PC 에 저장. 되돌리기 전 내용도 보관하므로 다시 돌아올 수 있습니다
+  - 목록의 빈 곳 우클릭 → **지운 파일 · 이전 버전…**: 지운 파일을 찾아 하나씩 또는 한꺼번에 되돌립니다 (폴더째 지운 것도)
+  - 100MB 가 넘는 파일, 그리고 파일 1,000개나 300MB 가 넘는 폴더를 지울 때 그 안의 파일은 보관하지 않습니다 (지우기 전에 알려 줍니다)
+  - 보관하지 못하면 그 파일은 건드리지 않고, 보관하지 않고 계속할지 고르게 합니다. 터미널이나 다른 프로그램에서 바꾼 것은 보관되지 않습니다
+  - ⚙ 설정 → 파일 → **이전 버전 보관**에서 끄거나 모두 지울 수 있습니다. 꺼도 이미 보관한 것은 30일까지 남고, 배포 스크립트는 되돌리기에 필요해서 항상 보관합니다
 - **열기 프로그램 지정**: 확장자가 브라우저 등에 연결되어 편집할 수 없을 때 열 프로그램을 정합니다
   - ⚙ 설정 → 열기 프로그램: **기본 편집 프로그램**(텍스트 파일만 / 모든 파일), **확장자별 규칙**(`html htm`, `Makefile`, `.bashrc`)
   - 파일 우클릭 → **더보기 → "열기 프로그램 선택…"**: 설치된 편집기(VS Code, Notepad++, 메모장 등)나 exe 를 골라 이번만 / 이 파일만 / 이 확장자 모두 / 기본값으로 적용. Windows "연결 프로그램" 창도 열 수 있습니다
-  - 우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > Windows 기본. 인수 칸의 `%f` 는 파일 경로로 바뀝니다
+  - 우선순위: 파일별 지정 > 확장자별 > 기본 편집 프로그램 > 내장 편집기 > Windows 기본. 인수 칸의 `%f` 는 파일 경로로 바뀝니다
 - 새 폴더(F7), 새 파일(Shift+F7, 만든 뒤 바로 열기), 이름 바꾸기(F2), 삭제(Del, 내 PC는 휴지통으로), 권한 변경(chmod), 경로 복사, "이 폴더에서 터미널 열기"
   - 이름을 바꾸거나 같은 패널의 폴더로 옮길 때 같은 이름이 있으면 **덮어쓰지 않고** 알려 줍니다 (옮길 때는 덮어쓰기·새 이름으로·건너뛰기를 고릅니다)
 - **⌨ 터미널 패널 (SSH)**: 탭 왼쪽 위 **⌨ 터미널** 또는 `Ctrl+\``로 IDE처럼 같은 서버의 터미널을 붙였다 숨깁니다. 서버 패널의 폴더로 `cd` 해서 열립니다 (아래 참고)
@@ -331,6 +341,22 @@ git push origin main v1.5.0-beta.1
   - 예약 실행도 처음 보는 서버의 호스트 키는 기억하고 바로 접속합니다. 키가 전과 달라진 서버에는 접속하지 않고 실패로 기록하니, 직접 접속해서 확인하세요
   - 가져온 스크립트의 예약은 꺼진 상태로 들어옵니다
 
+### 배포 도우미 (📜 스크립트)
+서버 자동화 스크립트에 배포 단계를 넣어 백업 → 올리기 → 재시작 → 로그 확인을 한 번에 합니다. 편집 칸 아래 **＋ 배포 단계 추가**로 고르거나 직접 적습니다.
+
+| 지시어 | 하는 일 |
+|---|---|
+| `@upload 내PC경로 => 서버경로` | 파일·폴더 올리기. 덮어쓸 파일은 먼저 백업하고, 백업하지 못하면 올리지 않음. 서버경로가 `/` 로 끝나면 그 폴더 안에, 폴더를 올리면 안의 내용이 들어감 |
+| `@backup 서버파일` | 명령으로 고칠 파일을 미리 백업 |
+| `@check 명령` | 종료 코드가 0 이 아니면 실패. 터미널과 따로 접속 계정의 홈 폴더에서 실행 |
+| `@log 서버파일 => 성공 패턴 !! 실패 패턴` | 올린 뒤 새로 쌓이는 로그에서 성공 패턴을 기다림 (`!!` 뒤는 생략 가능) |
+
+- 문법 오류와 없는 파일은 서버에 접속하기 전에 알려 줍니다
+- 서버가 여럿이면 한 곳씩 차례로 하고, 실패하면 남은 서버는 시작하지 않습니다 (끌 수 있음)
+- **↩ 이전 버전으로 되돌리기**: 실패했을 때나 배포 기록에서 서버별로 또는 모두 되돌립니다. 배포한 뒤 서버에서 바뀐 파일은 따로 알리고, 직접 골라야 되돌립니다. 새로 올린 파일은 지우고 폴더는 남깁니다
+- 명령으로 바꾼 것(DB 변경, 재시작 등)은 되돌리지 않습니다. 백업은 30일 동안 보관합니다
+- 터미널의 ▶ 스크립트와 예약 실행에서도 똑같이 동작합니다
+
 ### 환경 설정 (⚙)
 탭 네 개로 나뉘어 있습니다. 바꾼 것이 있을 때 `Esc` 나 창 바깥을 누르면 버릴지 묻습니다 (서버 추가·편집 창도 같음)
 - **화면**: 테마(어두운 / **밝은** / Windows 설정 따름), 화면·터미널 글자 크기, 터미널 글꼴(설치된 글꼴 중에서 고르거나 직접 입력)
@@ -365,6 +391,8 @@ git push origin main v1.5.0-beta.1
 - `known_hosts.json`: 신뢰한 호스트 키 지문
 - `scripts.json`: 스크립트 (예약 설정 포함)
 - `schedule-log.json`: 예약/백그라운드 실행 기록 (최근 300건)
+- `deploys\`: 배포 기록 (실행마다 파일 하나, 최대 90일·500개. 비밀번호는 남기지 않음)
+- `backups\`: 서버 파일의 이전 버전 (암호화, 30일 뒤 자동 삭제)
 - 화면 설정(테마, 글자 크기 등)은 앱 내부 저장소에 보관됩니다
 
 ## 아직 지원하지 않는 것
@@ -375,35 +403,20 @@ git push origin main v1.5.0-beta.1
 
 ## 개발 / 테스트
 ```
-node test/sftp-server.js          # 테스트용 SSH/SFTP 서버 (2222: UTF-8, 2223: EUC-KR, 2224: 이름 인코딩 섞임,
-                                  #   2225: 로그인 때 비밀번호 변경 강제, 2226: 인증 중 변경 요구, 2227: 만료 5일 전 안내)
-python test/ftp-server.py         # 테스트용 FTP 서버 (2121: UTF-8, 2122: EUC-KR) — pip install pyftpdlib
-npm test                          # 통합 테스트 (63개)
-node test/integration2.js         # 비밀번호 목록/내용 변환/파일 찾기/스크립트 (18개)
-node test/integration3.js         # 미리보기/내용 검색/이어받기/예약 실행 (24개)
-npx electron test/gui-safe.js out # 이름 바꾸기·옮기기 때 같은 이름, 전체 취소, 저장 안 한 스크립트, 서버 구분, 사용자 이름 묻기, 도움말에서 설정 찾기 (시험 서버는 스스로 띄움)
-npx electron test/gui-polish.js out # 주소를 따라가는 서버 이름, 틀린 사용자 이름 고치기, Ctrl+Z, 넘친 탭, 탭 번호, 미리보기에서 찾기, 그룹 옮기기, 일괄 명령 순서 (시험 서버는 스스로 띄움)
-node test/integration4.js         # 비밀번호 변경/로그 실시간 보기/서버 간 전송 (19개, 변경 시험 서버는 스스로 띄움)
-npx electron test/gui-main.js out # 화면 자동 점검 + 스크린샷
-npx electron test/gui-open.js out # 한 번에 열기·켜기/끄기 점검 (SSH 시험 서버는 스스로 띄움, gui-main 과 동시에 실행 가능)
-npx electron test/gui-sync.js out  # 버튼 배치·우클릭 메뉴·저장하고 연결·폴더 동기화 점검 (시험 서버는 스스로 띄움)
-node test/sync-test.js             # 폴더 비교/동기화 (SFTP 는 스스로, FTP 는 ftp-server.py 가 떠 있을 때)
-npx electron test/gui-ux.js out   # 연결 점·전송 창·더보기·다시 연결·한 칸 검색·같은 이름 충돌·빈 목록·가져오기 점검 (시험 서버는 스스로 띄움)
-npx electron test/gui-dialog.js out # 확인 창의 Enter/Esc, 입력 보호, 작은 창 배치, 호스트 키, 설정 탭 점검 (시험 서버는 스스로 띄움)
-npx electron test/gui-term.js out # 터미널 단축키 방식(리눅스식/윈도우식), 출력에서 찾기, "N일 후 만료" 표시 점검 (시험 서버는 스스로 띄움, 클립보드는 되돌려 놓음)
-npx electron test/gui-first.js out # 처음 쓰는 사람 화면: 여러 줄 붙여넣기, 호스트 키 알림, 고른 서버, 한 줄 전송, 좁은 창, 첫 안내, 도움말 찾기 (시험 서버는 스스로 띄움, 클립보드는 되돌려 놓음)
-npx electron test/gui-connect.js out # 맞은 비밀번호만 저장, 접속 실패 안내, 첫 안내, 전송 버튼, 알림 자리, 스크립트 접기, 전송 완료 토스트, 첫 화면 연결 버튼, 도움말 찾기 (시험 서버는 스스로 띄움)
-npx electron test/gui-edit.js out # 서버 파일 고치기(그사이 바뀜·재연결·탭 닫기), 주소 입력 후 Enter, 첫 커서, 좁은 목록의 이름 (시험 서버는 스스로 띄움)
-npx electron test/gui-local.js out # 내 PC 터미널(PowerShell·cmd·Git Bash), 끌어 놓기의 폴더 안/현재 폴더 구분, 서버 목록 선택, 좁은 창, 우클릭 메뉴 (시험 서버는 스스로 띄움)
-npx electron test/gui-xfer.js out  # 전송 칸: 한 줄/펼치기, 높이 끌기, 실패 표시와 다시 시도(끊겼으면 연결부터), 같은 이름 표시, 좁은 창 (시험 서버는 스스로 띄움)
-npx electron test/gui-localterms.js out # 내 PC 터미널 여러 개: 탭·나란히·실행 중 표시·끝내기·단축키·좁은 창 (gui-local 과 동시에 실행 가능)
-node test/localterm-test.js       # 내 PC 터미널 끝내기: 엉뚱한 프로세스를 죽이지 않는지, 딸린 프로그램도 끝나는지, 직접 끝냄/저절로 끝남 구분
-node test/smoke.js <실행 파일>     # 빌드한 앱이 이 운영체제에서 도는지: 화면·셸·파일·스크립트·SFTP (GitHub Actions 가 올리기 전에 세 곳에서 돌림)
-powershell -ExecutionPolicy Bypass -File test/launcher-test.ps1 <포터블 exe> # Windows 실행기와 지우기 프로그램 (RemoteManager 를 끄고)
-node test/edit-test.js            # 서버 파일 고치기: SFTP 는 스스로, FTP 는 ftp-server.py 가 떠 있을 때
-npx electron test/profiles-test.js
-node test/external-test.js        # PuTTY/WinSCP/FileZilla 목록 읽기
+npm test                    # 모든 테스트. 실패한 것과 요약만 나오고, 자세한 출력은 test/out/<이름>.log
+npm run test:changed        # 고친 파일과 관련된 테스트만 (main 뒤로 바뀐 것 전부: npm run test:changed -- main)
+npm test -- edit gui-xfer   # 이름에 그 글자가 들어간 테스트만
+npm test -- --node          # 화면 테스트 빼고 (--gui 는 화면 테스트만)
+npm test -- --accept        # 일부러 바꾼 화면·값을 새 기준으로
 ```
+- 시험용 SSH·FTP 서버는 필요할 때 스스로 뜨고 꺼집니다. FTP 는 `pip install pyftpdlib` 가 있어야 합니다. 없으면 건너뛰었다고 알립니다
+- 화면 테스트는 하나씩 차례로 실행합니다. 처음에 실패하면 한 번 더 해 보고, 두 번째에 통과하면 "가끔 실패"로 알립니다
+- 화면은 이 PC 에서 지난번에 찍은 것과 비교합니다. 달라지면 실패가 아니라 `◪` 로 알리고 `test/out/gui-<이름>/` 에 달라진 곳의 앞뒤를 남깁니다. `gui-main` 이 확인하는 값의 기준은 `test/gui-main.facts.json` 입니다
+- GitHub 에 올리면 `.github/workflows/test.yml` 이 같은 테스트를 돌립니다
+- 새 화면 테스트는 `test/lib/gui.js` 를 쓰고, 화면 파일을 새로 만들면 `test/lib/select.js` 의 표에 관련 테스트를 적습니다. 시간을 정해 기다리는 `sleep` 대신 `until(조건)` 이나 `quiet()` 를 씁니다
+- 따로 하는 점검: `node test/smoke.js <실행 파일>` (빌드한 앱이 도는지), `powershell -ExecutionPolicy Bypass -File test/launcher-test.ps1 <포터블 exe>` (Windows 실행기와 지우기 프로그램, RemoteManager 를 끄고)
+- `node test/sftp-server.js`, `python test/ftp-server.py` 로 시험 서버만 띄울 수도 있습니다
+
 테스트 서버 계정: `test` / `테스트pw`. 테스트 서버는 개발용이므로 운영 환경에서는 쓰지 마세요.
 
 ### 구조
@@ -417,6 +430,9 @@ src/main/localterm.js   내 PC 터미널 (PowerShell/cmd/Git Bash, 맥·리눅�
 src/main/remotefs.js    SFTP/FTP 어댑터 (인코딩 변환, 탐색/전송 채널 분리)
 src/main/transfer.js    전송 대기열 (재귀, 충돌 정책, 취소, 서버 간 전송)
 src/main/sync.js        폴더 비교 (읽기만)
+src/main/texteditor.js  내장 편집기의 읽기·저장 (인코딩·줄바꿈 지키기)
+src/main/backups.js     서버 파일의 이전 버전 보관 (암호화, 30일) · backup-ipc.js 화면과 연결
+src/main/deploysteps.js 배포 지시어 문법 · deploy.js 배포 실행, 기록, 되돌리기
 src/main/pwchange.js    서버 비밀번호 변경 (만료 감지, passwd 자동 응답)
 src/main/tail.js        로그 실시간 보기 (tail -F, SFTP 확인)
 src/main/encoding.js    인코딩 변환 (iconv-lite)
@@ -427,5 +443,7 @@ src/main/search.js      내용 검색 (grep 명령/출력 처리, 내 PC 검색)
 src/main/ssh2-patch.js  ssh2 SFTP 파일명 바이트 모드 패치
 src/renderer/dock.js    터미널 ↔ 파일 결합 패널 (위치, 폴더 맞추기, 따라가기)
 src/renderer/localterm.js 내 PC 탭의 터미널 패널 (여러 개: 탭·나란히)
+src/renderer/editor.js  내장 편집기 탭 · diffview.js 두 내용 비교 창
+src/renderer/backups.js 이전 버전·지운 파일 창 · deploy.js 배포 도우미
 src/renderer/*          화면 (서버·비밀번호 목록, 설정, 터미널, 파일 관리자, 파일 찾기, 전송, 일괄 명령, 스크립트, 비밀번호 변경, 로그 보기)
 ```

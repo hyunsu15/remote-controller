@@ -8,17 +8,19 @@ const fs = require('fs'), path = require('path');
 
 const SRC = {
   'renderer/address.js': ['edit', 'ux'], 'renderer/batch.js': ['polish'], 'renderer/bookmarks.js': ['main', 'local'],
-  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['edit', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
+  'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
+  'renderer/editor.js': ['editor'], 'renderer/diffview.js': ['editor', 'backups'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['backups', 'xfer', 'sync'],
   'renderer/keys.js': ['term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main'], 'renderer/localterm.js': ['local', 'localterms'],
-  'renderer/openwith.js': ['edit', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
+  'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
   'renderer/profiles.js': ['connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
-  'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['safe', 'connect', 'main'], 'renderer/search.js': ['main'],
-  'renderer/settings.js': ['dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync'], 'renderer/tail.js': ['main'],
+  'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
+  'renderer/settings.js': ['editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'],
-  'renderer/transfers.js': ['xfer', 'connect', 'first'],
-  'main/convert.js': ['main'], 'main/editor.js': ['edit'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
-  'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['connect', 'main', 'term'], 'main/scheduler.js': ['main'], 'main/scripts.js': ['safe', 'main'],
-  'main/search.js': ['main'], 'main/sync.js': ['sync'], 'main/tail.js': ['main'], 'main/transfer.js': ['xfer', 'sync', 'main', 'connect'],
+  'renderer/transfers.js': ['backups', 'xfer', 'connect', 'first'],
+  'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
+  'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
+  'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['connect', 'main', 'term'], 'main/scheduler.js': ['deploy', 'main'], 'main/scripts.js': ['deploy', 'safe', 'main'],
+  'main/search.js': ['main'], 'main/sync.js': ['sync'], 'main/tail.js': ['main'], 'main/transfer.js': ['backups', 'deploy', 'xfer', 'sync', 'main', 'connect'],
 };
 
 /** 파일이 require 하는 프로젝트 안의 파일들 (건너건너) */
