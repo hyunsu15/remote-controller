@@ -80,7 +80,7 @@ function start(cmd, args, logFile, env) {
 }
 
 /** 시험 서버. 이미 다른 것이 쓰는 포트면 잠시 기다려 본다 (다른 작업 폴더의 테스트가 끝나기를) */
-async function server(label, ports, cmd, args) {
+async function server(label, ports, cmd, args, again = 3) {
   for (let t = 0; ; t++) {
     const used = []; for (const p of ports) if (await portOpen(p)) used.push(p);
     if (!used.length) break;
@@ -96,6 +96,8 @@ async function server(label, ports, cmd, args) {
     await sleep(100);
   }
   killTree(p);
+  // 다른 실행이 같은 순간에 띄웠으면 서로 부딪친다. 조금씩 다르게 쉬었다가 다시
+  if (again) { await sleep(500 + Math.random() * 3000); return server(label, ports, cmd, args, again - 1); }
   throw new Error(`${label} 을(를) 띄우지 못했습니다: ${fs.readFileSync(path.join(OUT, label + '.log'), 'utf8').trim().split('\n').pop()}`);
 }
 
@@ -133,28 +135,37 @@ async function main() {
 
   fs.mkdirSync(OUT, { recursive: true });
   const t0 = Date.now(), results = [], notes = [], servers = [];
-  try {
-    if (tests.some((t) => t.ssh)) servers.push(await server('시험 SSH 서버', [2222, 2223, 2224, 2225, 2226, 2227], process.execPath, [path.join(__dirname, 'sftp-server.js')]));
-    if (tests.some((t) => t.ftp)) {
+  /** 시험 서버는 쓰는 테스트가 도는 동안만 띄워 둔다 (다른 작업 폴더에서도 같은 포트를 쓴다) */
+  const withServers = async (list, fn) => { try { await fn(await serve(list)); } finally { for (const p of servers.splice(0)) killTree(p); } };
+  const serve = async (list) => {
+    if (list.some((t) => t.ssh)) servers.push(await server('시험 SSH 서버', [2222, 2223, 2224, 2225, 2226, 2227], process.execPath, [path.join(__dirname, 'sftp-server.js')]));
+    if (list.some((t) => t.ftp)) {
       const py = python();
       if (py) servers.push(await server('시험 FTP 서버', [2121, 2122], py, [path.join(__dirname, 'ftp-server.py')]));
       else {
         notes.push('FTP 점검을 하지 못했습니다 (python 과 pyftpdlib 필요: pip install pyftpdlib).');
         // FTP 가 꼭 있어야 하는 것은 돌려도 실패만 한다. 있을 때만 점검하는 것은 그대로 돌린다
-        tests = tests.filter((t) => !(t.ftp && t.ssh) || (notes.push('  실행하지 않음: ' + t.name), false));
+        list = list.filter((t) => !(t.ftp && t.ssh) || (notes.push('  실행하지 않음: ' + t.name), false));
       }
     }
-    const lane = async (list, n = 1) => { const q = [...list]; await Promise.all(Array.from({ length: n }, async () => { while (q.length) results.push(await runOne(q.shift(), opts)); })); };
-    const shared = (t) => t.ssh || t.ftp;
-    // 시험 서버를 같이 쓰는 것과 화면 테스트(초점을 다툰다)는 하나씩
-    await Promise.all([lane(tests.filter((t) => !t.gui && shared(t))), lane(tests.filter((t) => !t.gui && !shared(t)), PARALLEL)]);
-    await lane(tests.filter((t) => t.gui));
-    // 화면 테스트는 다른 창이 끼어들면 틀릴 수 있어 한 번 더. 두 번째에 통과해도 숨기지 않고 알린다
-    if (!opts['no-retry']) for (const r of results.filter((x) => !x.ok && x.name.startsWith('gui-'))) {
-      const again = await runOne(tests.find((t) => t.name === r.name), opts);
+    return list;
+  };
+  const lane = async (list, n = 1) => { const q = [...list]; await Promise.all(Array.from({ length: n }, async () => { while (q.length) results.push(await runOne(q.shift(), opts)); })); };
+  const shared = (t) => t.ssh || t.ftp;
+  // 화면 테스트는 PC 사정으로 틀릴 수 있어 한 번 더. 두 번째에 통과해도 숨기지 않고 알린다
+  const guiLane = async (list) => {
+    const from = results.length;
+    await lane(list);
+    if (!opts['no-retry']) for (const r of results.slice(from).filter((x) => !x.ok)) {
+      const again = await runOne(list.find((t) => t.name === r.name), opts);
       if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과) ${r.fails[0]}`); Object.assign(r, again); }
     }
-  } finally { for (const p of servers) killTree(p); }
+  };
+  const of = (gui, own) => tests.filter((t) => t.gui === gui && shared(t) !== own);
+  // 시험 서버를 같이 쓰는 것과 화면 테스트(초점을 다툰다)는 하나씩
+  await Promise.all([withServers(of(false, false), (l) => lane(l)), lane(of(false, true), PARALLEL)]);
+  await guiLane(of(true, true));
+  await withServers(of(true, false), guiLane);
 
   const bad = results.filter((r) => !r.ok);
   for (const r of bad) console.log(`✘ ${r.name}  (test/out/${r.name}.log)\n${r.fails.slice(0, 12).map((x) => '  ' + x).join('\n')}${r.fails.length > 12 ? `\n  … ${r.fails.length - 12}줄 더` : ''}`);

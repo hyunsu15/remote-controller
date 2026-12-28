@@ -141,6 +141,8 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
 
   /** fn 을 실행하고 결과를 남긴 뒤 끝낸다. after: 정리할 것 */
   function run(fn, { after, noErrors = true } = {}) {
+    // 그냥 두면 오류 창이 떠서 누가 닫을 때까지 멈춘다 (예: 시험 서버 포트를 다른 테스트가 씀)
+    process.on('uncaughtException', (e) => { failed++; log.push('ERROR ' + e.stack); finish(null, 2); });
     // 켜지다 멈추면 어디까지 갔는지 남긴다
     let stage = '프로그램 읽는 중';
     const boot = setTimeout(() => { failed++; log.push(`FAIL 40초 안에 켜지지 않음 (${stage})`); finish(null, 2); }, 40000);

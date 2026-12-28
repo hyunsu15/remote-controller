@@ -28,7 +28,7 @@ dialog.showMessageBoxSync = (_w, o) => { quitAsked = o.message; return 1; }; // 
 
 const J = JSON.stringify;
 
-T.run(async ({ win, js, until, quiet, sleep, title, toasts, menu, shot, check }) => {
+T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, check }) => {
   const untilFs = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await sleep(80); } return false; };
   const btn = (t) => js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent===${J(t)}).click(); true`);
   const modal = () => js(`document.querySelector('.modal-back:last-child')?.textContent || ''`);
@@ -111,8 +111,14 @@ T.run(async ({ win, js, until, quiet, sleep, title, toasts, menu, shot, check })
   const mouse = (type, [x, y]) => cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 });
   const realDrag = async (name, to) => {
     const p = await js(`DT.spot(T.a, ${J(name)}, 'name')`);
-    const got = new Promise((res, rej) => { const f = (_e, m, d) => { if (m === 'Input.dragIntercepted') { dbg.off('message', f); res(d.data); } }; dbg.on('message', f); setTimeout(() => rej(new Error('끌기가 시작되지 않음')), 4000); });
-    await mouse('mousePressed', p); await mouse('mouseMoved', [p[0] + 8, p[1] + 4]); await mouse('mouseMoved', [p[0] + 20, p[1] + 8]);
+    const got = new Promise((res, rej) => { const f = (_e, m, d) => { if (m === 'Input.dragIntercepted') { dbg.off('message', f); res(d.data); } }; dbg.on('message', f); setTimeout(() => rej(new Error('끌기가 시작되지 않음')), 8000); });
+    let begun = false; got.then(() => { begun = true; }, () => {});
+    // PC 의 진짜 마우스가 그 순간 움직이면 끌기로 치지 않을 때가 있어, 시작될 때까지 다시 누른다
+    for (let i = 0; i < 4 && !begun; i++) {
+      if (i) await mouse('mouseReleased', p);
+      await mouse('mousePressed', p); await mouse('mouseMoved', [p[0] + 8, p[1] + 4]); await mouse('mouseMoved', [p[0] + 20, p[1] + 8]);
+      await wait(() => begun, 1500);
+    }
     const data = await got;
     for (const type of ['dragEnter', 'dragOver', 'dragOver', 'drop']) await cmd('Input.dispatchDragEvent', { type, x: to[0], y: to[1], data });
     await mouse('mouseReleased', to); await quiet();
@@ -175,8 +181,8 @@ T.run(async ({ win, js, until, quiet, sleep, title, toasts, menu, shot, check })
   win.close(); await quiet();
   check('창을 닫을 때도 실행 중인 명령을 알림', /실행 중인 내 PC 터미널 명령 1개가 있습니다/.test(quitAsked || ''), quitAsked);
   // 셸이 아직 명령을 시작하기 전이면 Ctrl+C 가 무시되므로, 사람처럼 멈출 때까지 누른다
-  let idle = false; for (let i = 0; i < 6 && !idle; i++) { await type('\x03'); idle = await until(`T.dock.panel.active.busy() === false`, 1500); }
-  check('Ctrl+C 뒤에는 실행 중이 아님', idle);
+  let idle = false; for (let i = 0; i < 6 && !idle; i++) { await type('\x03'); idle = await until(async () => !(await js(`T.dock.panel.active.busy()`)), 1500); }
+  check('Ctrl+C 뒤에는 실행 중이 아님', idle, await js(`(() => { const b = T.dock.panel.active.term.buffer.active, o = []; for (let i = Math.max(0, b.baseY + b.cursorY - 8); i <= b.baseY + b.cursorY; i++) o.push(b.getLine(i).translateToString(true)); return o; })()`));
   quitAsked = null;
   // 숨겨도 유지
   await view('files');

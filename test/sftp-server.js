@@ -33,7 +33,9 @@ const { STATUS_CODE } = utils.sftp;
 
 const USER = 'test';
 const PASS = '테스트pw';
-const hostKey = utils.generateKeyPairSync('ed25519').private;
+// ssh2 가 가끔(약 270번에 한 번) 스스로도 못 읽는 키를 만든다 → 읽히는 것이 나올 때까지
+let hostKey;
+do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey(hostKey) instanceof Error);
 
 /**
  * opts.expire: 'shell' = 로그인하면 셸에서 비밀번호 변경을 강제 (passwd 흉내, 바꾸면 연결 끊김)

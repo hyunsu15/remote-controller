@@ -47,7 +47,7 @@ dialog.showMessageBoxSync = () => 0;
 let saveSeq = 0;
 dialog.showSaveDialog = async (_w, o) => ({ canceled: false, filePath: path.join(ud, `save-${++saveSeq}${path.extname((o && o.defaultPath) || '.json') || '.json'}`) });
 
-T.run(async ({ win, js, quiet, shot }) => {
+T.run(async ({ win, js, until, quiet, shot }) => {
   // 하던 일이 끝나고 화면이 멈출 때까지. 서버 응답을 놓치지 않게 넉넉히 보고, 길어도 ms 까지만
   const wait = (ms) => quiet(ms, Math.min(400, ms / 2));
   win.webContents.on('console-message', (e) => { if (e.level === 'error') log.push(`FAIL 콘솔 오류: ${e.message}`); });
@@ -162,7 +162,7 @@ T.run(async ({ win, js, quiet, shot }) => {
 
   // 원격 스크립트 실행 (su → whoami)
   await js(`__t5.runScript({ name: 'su 테스트', content: 'su -\\nwhoami\\nexit', useDefault: true, responders: [] }); true`);
-  await wait(4000);
+  await until(`/^[✔✘]/.test(__t5.scriptChip.textContent)`, 15000); await wait(500);
   await shot('13-remote-script');
   fact('script chip: ' + await js(`__t5.scriptChip.textContent`));
 

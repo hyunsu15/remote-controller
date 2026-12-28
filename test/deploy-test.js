@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 배포 도우미 (@upload @backup @check @log, 한 서버씩, 되돌리기)
- *   node test/deploy-test.js   — 시험 서버(2460: UTF-8, 2461: UTF-8, 2462: EUC-KR)와 폴더는 스스로 만든다
+ *   node test/deploy-test.js   — 시험 서버(2510: UTF-8, 2511: UTF-8, 2512: EUC-KR)와 폴더는 스스로 만든다
  */
 require('../src/main/ssh2-patch');
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
@@ -24,13 +24,13 @@ const t = async (n, fn) => { try { await fn(); pass++; console.log('  ✔ ' + n)
 
 const onCmd = { a: null, b: null };
 const watch = { a: { ok: 0, bad: 0, clients: new Set() }, b: { ok: 0, bad: 0, clients: new Set() } };
-startServer(2460, 'utf8', roots.a, { watch: watch.a, onCmd: (c) => onCmd.a && onCmd.a(c) });
-startServer(2461, 'utf8', roots.b, { watch: watch.b, onCmd: (c) => onCmd.b && onCmd.b(c) });
-startServer(2462, 'euc-kr', roots.k);
+startServer(2510, 'utf8', roots.a, { watch: watch.a, onCmd: (c) => onCmd.a && onCmd.a(c) });
+startServer(2511, 'utf8', roots.b, { watch: watch.b, onCmd: (c) => onCmd.b && onCmd.b(c) });
+startServer(2512, 'euc-kr', roots.k);
 
 let now = Date.now();
 const P = (id, name, port, encoding = 'auto') => ({ id, name, host: '127.0.0.1', port, protocol: 'ssh', username: 'test', password: PASS, encoding, candidates: [{ key: 'profile', password: PASS }] });
-const profiles = { a: P('a', '웹1', 2460), b: P('b', '웹2', 2461), k: P('k', '한글', 2462, 'euc-kr'), down: P('down', '꺼짐', 2469) };
+const profiles = { a: P('a', '웹1', 2510), b: P('b', '웹2', 2511), k: P('k', '한글', 2512, 'euc-kr'), down: P('down', '꺼짐', 2519) };
 const store = { getFull: (id) => { if (!profiles[id]) throw new Error('없음'); return JSON.parse(JSON.stringify(profiles[id])); } };
 const ctx = { knownHosts: new KnownHosts(path.join(TMP, 'kh.json')), askHostKey: async () => { throw new Error('대화상자가 뜨면 안 됨'); } };
 const bakOpts = { dir: path.join(TMP, 'backups'), seal: (s) => 'x' + s, unseal: (s) => s.slice(1), now: () => now };
@@ -100,8 +100,8 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     let r = await deploy(`@upload ${war} => /a.war\n@upload ${path.join(L, '없음')} => /b`, ['a', 'b']);
     assert(/2번째 줄: 내 PC 에 이 파일·폴더가 없습니다/.test(r.e.runs[0].message), r.e.runs[0].message);
     // {host} 처럼 서버마다 다른 경로도 모든 서버 것을 먼저 확인
-    put(L, '설정-2460.conf', 'x');
-    r = await deploy(`@upload ${path.join(L, '설정-{port}.conf')} => /c.conf`, ['a', 'b']); assert(/설정-2461\.conf/.test(r.e.runs[0].message), r.e.runs[0].message);
+    put(L, '설정-2510.conf', 'x');
+    r = await deploy(`@upload ${path.join(L, '설정-{port}.conf')} => /c.conf`, ['a', 'b']); assert(/설정-2511\.conf/.test(r.e.runs[0].message), r.e.runs[0].message);
     fs.mkdirSync(path.join(L, '빈')); r = await deploy(`@upload ${path.join(L, '빈')} => /c`); assert(/빈 폴더/.test(r.e.runs[0].message));
     assert.equal(watch.a.ok + watch.b.ok, n); assert(!runs.list().length && get('a', 'a.war') === null);
   });
@@ -265,7 +265,7 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
   });
   await t('서버 정보가 바뀌었거나 목록에서 지운 서버', async () => {
     const { run } = await deploy(`@upload ${war} => /opt/three.txt`);
-    profiles.a.port = 2461; let p = await runs.plan(run.id); assert(/서버 정보.*바뀌어/.test(p.servers[0].error), p.servers[0].error); profiles.a.port = 2460;
+    profiles.a.port = 2511; let p = await runs.plan(run.id); assert(/서버 정보.*바뀌어/.test(p.servers[0].error), p.servers[0].error); profiles.a.port = 2510;
     const keep = profiles.a; delete profiles.a; p = await runs.plan(run.id); assert(/삭제된 서버/.test(p.servers[0].error)); profiles.a = keep; await undo(run);
   });
 
