@@ -46,6 +46,7 @@ app.on('browser-window-created', (_e, win) => {
     const F = `App.active.dock.files`;
     try {
       win.setSize(1280, 800); win.show(); win.focus(); await until(`document.querySelectorAll('.profile').length === 1`);
+      await js(`Settings.set('editorDefault', 'external'); true`); // 여기서는 외부 프로그램으로 고치는 흐름을 본다 (내장 편집기는 gui-editor.js)
 
       // 새 서버: 첫 커서, 주소 치고 바로 Enter
       await js(`document.querySelector('#btnAddProfile').click(); true`); await sleep(400);

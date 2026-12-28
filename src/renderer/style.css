@@ -968,6 +968,13 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .edit-view .CodeMirror { position: absolute; inset: 0; height: auto; line-height: 1.5; }
 .edit-view .CodeMirror-readonly .CodeMirror-cursor { display: none; }
 html.light .edit-view .cm-s-default.CodeMirror { background: var(--term-bg); }
+/* CodeMirror 기본 테마에서 밝은 배경에 흐린 것들을 진하게 */
+html.light .CodeMirror-linenumber { color: var(--fg2); }
+.cm-s-default .cm-variable-3, .cm-s-default .cm-type { color: #00703f; }
+.cm-s-default .cm-string-2 { color: #a84300; }
+.cm-s-default .cm-bracket { color: #6b6b45; }
+.cm-s-default .cm-quote { color: #007500; }
+.cm-s-default .cm-error, .cm-s-default .cm-invalidchar { color: #c80000; }
 .cm-searching { background: var(--mark); border-radius: 2px; }
 .tab.dirty .tab-title::before { content: '● '; color: var(--warn); }
 .ed-status { white-space: nowrap; color: var(--fg2); font-size: .92rem; }

@@ -125,7 +125,7 @@ app.on('browser-window-created', (_e, win) => {
       const pos = await js(`(() => { const r = document.querySelector('#ctxMenu .has-sub').getBoundingClientRect(); return [r.left + 20, r.top + 8]; })()`);
       win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(pos[0]), y: Math.round(pos[1]) }); await until(`document.querySelector('.ctx-sub')`, 2000);
       m = await items(true);
-      check('더보기 ▸ 5개 (마우스를 올리면 펼침)', m.length === 5 && ['열기 프로그램', '다른 위치로', '다른 서버로', '권한 변경', '터미널 새 탭'].every((w, i) => m[i].includes(w)), m);
+      check('더보기 ▸ 6개 (마우스를 올리면 펼침)', m.length === 6 && ['외부 프로그램으로 열기', '열기 프로그램 선택', '다른 위치로', '다른 서버로', '권한 변경', '터미널 새 탭'].every((w, i) => m[i].includes(w)), m);
       check('하위 메뉴가 화면 안', await js(`(() => { const r = document.querySelector('.ctx-sub').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`));
       await shot('05-file-menu'); await pick('권한 변경'); check('하위 메뉴 항목이 실행됨', await until(`document.querySelector('.modal-back')`, 2000) && !(await open())); await btn('취소');
       await ctx('remote', 'src'); await pick('더보기'); m = await items(true); check('폴더 우클릭 더보기에 내용으로 찾기', m.some((x) => /내용으로 찾기/.test(x)), m); await js(`hideMenu(); true`);

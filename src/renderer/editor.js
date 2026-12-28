@@ -8,7 +8,7 @@
 const EDITOR_MAX = 5 * 1024 * 1024; // main/texteditor.js 의 MAX 와 같게
 const EDITOR_ENCODINGS = [['utf8', 'UTF-8'], ['cp949', 'EUC-KR (CP949)'], ['utf-16le', 'UTF-16 LE'], ['utf-16be', 'UTF-16 BE'], ['latin1', 'ISO-8859-1']];
 const EOL_NAMES = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
-const FIND_LIMIT = 5000; // 찾은 곳을 세는 한도
+const EDITOR_FIND_LIMIT = 5000; // 찾은 곳을 세는 한도
 
 /** 파일 이름 → 색칠할 말 [CodeMirror 모드, 보이는 이름]. 위에 있는 것이 먼저 */
 const EDITOR_MODES = [
@@ -146,7 +146,7 @@ class EditorTab {
     this.eolEl = el('span.ed-eol', { title: '줄바꿈 방식. 저장할 때 그대로 지킵니다 (CRLF: Windows, LF: 리눅스)' });
     this.encSel = el('select.enc-select', { title: '파일 내용 인코딩. 글자가 깨져 보이면 다른 것을 골라 다시 읽으세요. 저장할 때도 이 인코딩으로 씁니다.', onchange: () => this.changeEncoding(this.encSel.value) },
       EDITOR_ENCODINGS.map(([v, label]) => el('option', { value: v }, label)));
-    this.warn = el('div.ed-warn.hidden', '이 인코딩으로 읽으면 깨지는 글자가 있어 읽기만 할 수 있습니다. 오른쪽 위에서 다른 인코딩을 골라 보세요.');
+    this.warn = el('div.ed-warn.hidden', '이 인코딩으로 읽으면 깨지는 글자가 있어 읽기만 할 수 있습니다. 위쪽에서 다른 인코딩을 골라 보세요.');
     this.posEl = el('span.ed-pos', { title: '줄 번호로 가기 (Ctrl+G)', onclick: () => this.gotoLine() });
     this.modeEl = el('span.muted');
     this.host = el('div.ed-host');
@@ -165,7 +165,12 @@ class EditorTab {
       smartIndent: false, electricChars: false, // 이미 있는 줄의 들여쓰기를 저절로 바꾸지 않게
       dragDrop: false, undoDepth: 2000, styleSelectedText: false,
       extraKeys: {
-        Tab: (cm) => cm.execCommand(cm.somethingSelected() ? 'indentMore' : cm.getOption('indentWithTabs') ? 'insertTab' : 'insertSoftTab'),
+        Tab: (cm) => {
+          if (cm.somethingSelected()) return cm.execCommand('indentMore');
+          if (cm.getOption('indentWithTabs')) return cm.execCommand('insertTab');
+          const p = cm.getCursor(), n = cm.getOption('indentUnit'); // insertSoftTab 은 탭 폭을 쓰므로 직접 넣는다
+          cm.replaceSelection(' '.repeat(n - (CodeMirror.countColumn(cm.getLine(p.line), p.ch, cm.getOption('tabSize')) % n)));
+        },
         'Shift-Tab': 'indentLess',
       },
     });
@@ -219,6 +224,7 @@ class EditorTab {
     this.status.textContent = this.saving ? '저장 중…' : this.lossy ? '읽기 전용' : this.pending ? '서버에 올리지 못함' : d ? '● 저장 안 됨' : '';
     this.status.className = 'ed-status' + (this.pending ? ' err' : d ? ' dirty' : '');
     this.saveBtn.classList.toggle('primary', d && !this.lossy);
+    this.saveBtn.disabled = !!this.lossy;
     this.undoBtn.disabled = !h.undo;
     this.redoBtn.disabled = !h.redo;
     Editors.report();
@@ -383,7 +389,7 @@ class EditorTab {
     } };
     this.cm.addOverlay(this.overlay);
     const cur = this.cm.getSearchCursor(re, { line: 0, ch: 0 }, { multiline: false });
-    while (this.hits.length < FIND_LIMIT && cur.findNext()) this.hits.push([cur.from(), cur.to()]);
+    while (this.hits.length < EDITOR_FIND_LIMIT && cur.findNext()) this.hits.push([cur.from(), cur.to()]);
     if (go && this.hits.length) this.step(1, true); else this.drawCount();
   }
 
@@ -397,7 +403,7 @@ class EditorTab {
   drawCount() {
     const from = this.cm.getCursor('from'), to = this.cm.getCursor('to');
     const at = this.hits.findIndex(([a, b]) => !CodeMirror.cmpPos(a, from) && !CodeMirror.cmpPos(b, to));
-    const n = this.hits.length >= FIND_LIMIT ? FIND_LIMIT + '+' : this.hits.length;
+    const n = this.hits.length >= EDITOR_FIND_LIMIT ? EDITOR_FIND_LIMIT + '+' : this.hits.length;
     this.findCount.classList.toggle('none', !this.hits.length);
     this.findCount.textContent = !this.findIn.value ? '' : !this.hits.length ? '없음' : at < 0 ? `${n}곳` : `${at + 1} / ${n}`;
   }
