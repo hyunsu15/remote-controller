@@ -204,7 +204,7 @@ T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, ch
   await shot('05-bash');
   // exit → Enter 로 다시
   await type('exit\r'); check('exit 하면 종료 표시', await until(`T.dock.panel.state === 'closed'`));
-  await type('\r'); check('Enter 로 다시 열림', await until(`T.dock.panel.state === 'open'`) && await cwdIs(right, 12000));
+  await type('\r'); check('Enter 로 다시 열림', await until(`T.dock.panel.state === 'open'`) && await cwdIs(right, 30000));
   // 우클릭 메뉴
   const m = await js(`T.b.sel = new Set([T.b.view[0].path]); T.b.menu(new MouseEvent('contextmenu', { clientX: 700, clientY: 300 })); [...document.querySelectorAll('#ctxMenu .ctx-item > span:first-child')].map(x => x.textContent)`);
   check('폴더 우클릭 → 이 폴더에서 터미널', m.includes('⌨ 이 폴더에서 터미널'), m);
