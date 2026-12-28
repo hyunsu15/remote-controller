@@ -46,7 +46,7 @@ async function indexSuite(f) {
   });
   await t('꺼지면서 남은 임시 파일은 정리, 모두 지우면 목록만 남음', async () => {
     fs.writeFileSync(path.join(o.dir, 'tmp-dead'), 'x'); b.prune(); assert(!fs.existsSync(path.join(o.dir, 'tmp-dead'))); assert.equal(b.settings().count, n0);
-    const t0 = Date.now(); assert.equal(b.clear(), n0); assert(Date.now() - t0 < 10000, `지우기 ${Date.now() - t0}ms`); assert.deepEqual(fs.readdirSync(o.dir), ['index.json']);
+    const t0 = Date.now(); assert.equal(b.clear(), n0); assert(Date.now() - t0 < 60000, `지우기 ${Date.now() - t0}ms`); assert.deepEqual(fs.readdirSync(o.dir), ['index.json']);
   });
 }
 

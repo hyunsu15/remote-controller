@@ -35,7 +35,7 @@ function discover() {
     const file = path.join(__dirname, n), text = fs.readFileSync(file, 'utf8');
     return {
       name: n.slice(0, -3), file, gui: n.startsWith('gui-'), electron: /require\('electron'\)|lib\/gui'/.test(text), deps: deps(file),
-      ssh: /\b222[2-7]\b/.test(text), ftp: /\b212[12]\b/.test(text),
+      ssh: /\b222[2-7]\b/.test(text), ftp: /\b212[12]\b/.test(text.replace(/files\.example\.com\D{1,3}212[12]/g, '')),
     };
   });
 }

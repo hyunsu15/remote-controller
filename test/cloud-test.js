@@ -245,7 +245,7 @@ async function common(label, f, disk) {
   });
   await t('취소: 바로 멈추고, 반쪽 파일도 조각도 남지 않고, 다음 작업은 된다', async () => {
     const hold = []; s3.fault = ({ q, res }) => q.partNumber && (hold.push(res), true);
-    const r = run(f, { direction: 'up', items: [item(path.join(TMP, 'big'))], destDir: '/' }, (ch, x, tm) => { if (ch === 'xfer:update' && hold.length && x.status === 'running' && !tm.done) { tm.done = 1; tm.cancel(x.id); } });
+    const r = run(f, { direction: 'up', items: [item(path.join(TMP, 'big'))], destDir: '/' }, (ch, x, tm) => { if (ch === 'xfer:update' && hold.length >= 2 && x.status === 'running' && !tm.done) { tm.done = 1; tm.cancel(x.id); } });
     const t0 = Date.now(); assert.ok(await until(() => hold.length >= 2)); const tick = setInterval(() => {}, 50); const { job, tm } = await Promise.race([r, (async () => { await sleep(300); })().then(() => null)]) || { job: null };
     clearInterval(tick); let j = job; if (!j) { s3.fault = null; } // 진행 알림이 없으면 아래에서 직접 취소
     if (!j) { f.abortTransfers(); j = (await r).job; }

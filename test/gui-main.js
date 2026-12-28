@@ -281,7 +281,7 @@ T.run(async ({ win, js, quiet, shot }) => {
     fact('files layout v: ' + await js(`(() => { const l = __t1.files.local.el.getBoundingClientRect(), r = __t1.files.remote.el.getBoundingClientRect(); return 'vertical=' + __t1.files.vertical + ' remoteBelow=' + (r.top >= l.bottom - 1) + ' menu=' + __t1.files.moreItems().some(x => x.label && x.label.includes('좌우로 놓기')); })()`));
     await js(`App.activate(__f3); true`);
     await wait(500);
-    fact('files tab layout v: ' + await js(`(() => { const l = __f3.local.el.getBoundingClientRect(), r = __f3.remote.el.getBoundingClientRect(); return 'remoteBelow=' + (r.top >= l.bottom - 1) + ' lh=' + Math.round(l.height) + ' rh=' + Math.round(r.height); })()`));
+    fact('files tab layout v: ' + await js(`(() => { const l = __f3.local.el.getBoundingClientRect(), r = __f3.remote.el.getBoundingClientRect(); return 'remoteBelow=' + (r.top >= l.bottom - 1) + ' sameHeight=' + (Math.abs(l.height - r.height) < 8); })()`));
     await js(`__f3.toggleTerm(true); __f3.dock.setTermPos('top'); true`);
     await wait(600);
     fact('files tab term top: ' + await js(`(() => __f3.dock.wrap.getBoundingClientRect().top < __f3.body.getBoundingClientRect().top)()`));

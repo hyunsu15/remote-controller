@@ -227,7 +227,7 @@ T.run(async ({ win, js, until, quiet, sleep, title, shot, check }) => {
   const note = () => js(`${F}.remote.listEl.querySelector('.list-empty')?.innerText || ''`);
   const go = (d) => js(`${F}.remote.go(${J(d)})`), filter = (v) => js(`(() => { const p = ${F}.remote; p.filterInput.value = ${J(v)}; p.renderList(); })()`);
   check('파일이 있으면 안내 없음', await note() === '');
-  await go('/빈폴더'); check('빈 폴더 안내', await note() === '빈 폴더입니다.', await note());
+  await go('/빈폴더'); check('빈 폴더 안내', await until(async () => await note() === '빈 폴더입니다.'), await note());
   await js(`(() => { const p = ${F}.remote; if (p.showHidden) p.toggleHidden(); })()`);
   await go('/숨김만'); check('숨김 파일만 있을 때', /숨김 파일만 1개/.test(await note()), await note());
   await js(`[...${F}.remote.listEl.querySelectorAll('.list-empty button')].find(b => b.textContent === '숨김 파일 보기').click(); true`); check('버튼으로 숨김 파일 보기', await js(`${F}.remote.view.length === 1`)); await js(`${F}.remote.toggleHidden(); true`);

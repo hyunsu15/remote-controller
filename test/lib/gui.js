@@ -106,15 +106,21 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     const clear = () => js(`document.querySelector('#toasts').innerHTML = ''; true`);
     const menu = () => js(`[...document.querySelectorAll('#ctxMenu > .ctx-item > span:first-child')].map((x) => x.textContent)`);
 
+    /** 글 속의 날짜·시각을 늘 같은 값으로 바꾼다 / 되돌린다 */
+    const freeze = () => js(`(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), re = /\\d{4}-\\d\\d-\\d\\d( \\d\\d:\\d\\d(:\\d\\d)?)?/g; window.__frozen = [];
+      while (w.nextNode()) { const n = w.currentNode, v = n.nodeValue.replace(re, (x) => x.replace(/\\d/g, '0')); if (v !== n.nodeValue) { __frozen.push([n, n.nodeValue, v]); n.nodeValue = v; } } return true; })()`);
+    const thaw = () => js(`(() => { for (const [n, old, v] of window.__frozen || []) if (n.nodeValue === v) n.nodeValue = old; window.__frozen = []; return true; })()`);
+
     /** 화면을 찍고 지난번 기준과 비교한다. 매번 달라지는 날짜·속도·알림은 가린다. mask: 더 가릴 곳, see: 가리지 않을 곳 (선택자) */
     const shot = async (n, { mask = [], see = [] } = {}) => {
       await quiet(1500);
       const hide = ['.c-mtime', '.xspeed', '.xterm-cursor', '#toasts', ...mask].filter((x) => !see.includes(x)).join(',');
       const css = await wc.insertCSS(`${hide}{visibility:hidden!important} *{caret-color:transparent!important;animation:none!important;transition:none!important}`);
+      await freeze();
       // 바꾼 스타일이 그려진 다음에 찍는다 (안 그러면 그 전 화면이 찍힘)
       await Promise.race([js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'), sleep(300)]); await sleep(40);
       let img = null;
-      try { for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } } finally { await wc.removeInsertedCSS(css); }
+      try { for (let i = 0; i < 4 && !img; i++) { try { img = await wc.capturePage(); if (img.isEmpty()) img = null; } catch (_) { await sleep(200); } } } finally { await wc.removeInsertedCSS(css); await thaw(); }
       if (!img) { log.push('(화면을 찍지 못함: ' + n + ')'); return; }
       const file = path.join(OUT, n + '.png'), base = path.join(BASE, n + '.png');
       fs.writeFileSync(file, img.toPNG());
@@ -135,14 +141,21 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
 
   /** fn 을 실행하고 결과를 남긴 뒤 끝낸다. after: 정리할 것 */
   function run(fn, { after, noErrors = true } = {}) {
+    // 켜지다 멈추면 어디까지 갔는지 남긴다
+    let stage = '프로그램 읽는 중';
+    const boot = setTimeout(() => { failed++; log.push(`FAIL 40초 안에 켜지지 않음 (${stage})`); finish(null, 2); }, 40000);
+    app.whenReady().then(() => { if (!started) stage = '창 만들기 전'; });
     app.on('browser-window-created', (_e, win) => {
-      if (started) return; started = true;
+      if (started) return; started = true; stage = '화면 읽는 중';
       const h = helpers(win);
       const timer = setTimeout(() => { failed++; log.push(`FAIL 시간 초과 (${timeout / 1000}초)`); finish(win, 2); }, timeout);
       win.webContents.on('dom-ready', () => h.js(`window.__errors = []; window.__changed = performance.now();
         addEventListener('error', (e) => __errors.push(e.message)); addEventListener('unhandledrejection', (e) => __errors.push('rejection: ' + (e.reason && e.reason.message || e.reason)));
         new MutationObserver(() => { window.__changed = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); true`));
       win.webContents.once('did-finish-load', async () => {
+        clearTimeout(boot);
+        // 테스트하는 동안 다른 창을 써도 초점을 가진 것처럼: 초점 표시·키 입력·끌기가 PC 를 쓰는지에 따라 달라지지 않게
+        try { win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { log.push('(초점 흉내를 켜지 못함: ' + e.message + ')'); }
         try {
           await fn(h);
           if (noErrors && !win.isDestroyed()) { const e = await h.js('window.__errors'); check('화면 오류 없음', !e.length, e); }

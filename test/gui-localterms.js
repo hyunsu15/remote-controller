@@ -23,8 +23,7 @@ dialog.showMessageBoxSync = (_w, o) => { quitAsked = o.message; return 1; }; // 
 const J = JSON.stringify;
 
 T.run(async ({ win, js, until, quiet, shot, check }) => {
-  // 다른 창이 앞에 있어도 초점이 있는 것처럼 (초점으로 활성 터미널을 정한다)
-  win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  // 활성 터미널은 초점으로 정한다 (다른 창이 앞에 있어도 lib/gui 가 초점이 있는 것처럼 해 둔다)
   const btn = (t) => js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent===${J(t)}).click(); true`);
   const modal = () => js(`document.querySelector('.modal-back:last-child')?.textContent || ''`);
   /** 진짜 마우스로 누르기 (초점 이동까지) */

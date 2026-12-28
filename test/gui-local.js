@@ -105,7 +105,7 @@ T.run(async ({ win, js, until, quiet, sleep, title, toasts, menu, shot, check })
   await js(`DT.cancel(); true`);
 
   // 진짜 마우스 끌기 (브라우저의 끌기 처리까지): 놓을 수 있는 곳 / 없는 곳
-  const dbg = win.webContents.debugger; dbg.attach('1.3');
+  const dbg = win.webContents.debugger; if (!dbg.isAttached()) dbg.attach('1.3');
   const cmd = (m, p) => dbg.sendCommand(m, p);
   await cmd('Input.setInterceptDrags', { enabled: true });
   const mouse = (type, [x, y]) => cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 });
@@ -174,8 +174,9 @@ T.run(async ({ win, js, until, quiet, sleep, title, toasts, menu, shot, check })
   await btn('취소'); await quiet();
   win.close(); await quiet();
   check('창을 닫을 때도 실행 중인 명령을 알림', /실행 중인 내 PC 터미널 명령 1개가 있습니다/.test(quitAsked || ''), quitAsked);
-  await type('\x03'); await until(`T.dock.panel.cwd`); await quiet();
-  check('Ctrl+C 뒤에는 실행 중이 아님', await js(`T.dock.panel.active.busy()`) === false);
+  // 셸이 아직 명령을 시작하기 전이면 Ctrl+C 가 무시되므로, 사람처럼 멈출 때까지 누른다
+  let idle = false; for (let i = 0; i < 6 && !idle; i++) { await type('\x03'); idle = await until(`T.dock.panel.active.busy() === false`, 1500); }
+  check('Ctrl+C 뒤에는 실행 중이 아님', idle);
   quitAsked = null;
   // 숨겨도 유지
   await view('files');
