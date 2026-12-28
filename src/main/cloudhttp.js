@@ -20,7 +20,7 @@ const IDLE_MS = 60000;
 const MAX_XML = 128 * 1024 * 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cancelled = () => new Error('cancelled');
-const RETRY_CODES = new Set(['ECONNRESET', 'EPIPE']);
+const RETRY_CODES = new Set(['ECONNRESET', 'EPIPE', 'ECONNABORTED']) /* 마지막 것: Windows 에서 쓰는 중에 끊겼을 때 */;
 const RETRY_STATUS = new Set([500, 502, 503, 504]);
 
 function netError(e) {

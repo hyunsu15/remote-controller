@@ -75,6 +75,7 @@ const App = {
       t.btn.classList.toggle('in-split', !!sp && vis);
     }
     $('#splitHandle').classList.toggle('hidden', !sp);
+    Profiles.syncConn();
   },
 
   /** tab 을 오른쪽에 나란히. 왼쪽은 현재 탭 (tab 이 현재 탭이면 바로 앞에 보던 탭) */
@@ -378,7 +379,7 @@ const App = {
       { label: '탭 이름 바꾸기…', action: () => this.renameTab(tab) },
       { label: tab.pinned ? '📌 고정 해제' : '📌 탭 고정', action: () => this.togglePin(tab) },
       '-',
-      { label: '닫기', key: Keys.label('app.closeTab'), action: () => this.closeTab(tab) },
+      { label: ['term', 'files'].includes(tab.kind) && tab.profile && tab.state !== 'closed' ? '⏏ 연결 끊기 (탭 닫기)' : '닫기', key: Keys.label('app.closeTab', !!document.activeElement?.closest('.xterm')), action: () => this.closeTab(tab) },
       n > 1 && { label: '다른 탭 모두 닫기', action: () => this.closeTabs(this.tabs.filter((t) => t !== tab)) },
       deadCount && { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, action: () => this.closeTabs(this.tabs.filter((t) => t.state === 'closed')) },
       this.closedStack.length && { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), action: () => this.reopenClosed() },
@@ -562,6 +563,7 @@ async function init() {
   $('#profileSearch').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); Finder.enter(e.ctrlKey ? 'term' : e.shiftKey ? 'files' : undefined); }
     if (e.key === 'Escape') { e.target.value = ''; Profiles.render(); }
+    if (e.key === 'ArrowDown') { const r = $('#profileList .profile'); if (r) { e.preventDefault(); r.focus(); } }
   });
   $('#btnBatch').addEventListener('click', () => App.openBatch());
   $('#btnLocalFiles').addEventListener('click', () => App.openLocal());

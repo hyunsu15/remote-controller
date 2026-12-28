@@ -58,13 +58,13 @@ html.light {
   --line: #c7ccd5;
   --line2: #dfe2e8;
   --fg: #23262d;
-  --fg2: #636a78;
+  --fg2: #565d6a;
   --strong: #0e1116;
   --accent: #2f6fe0;
   --accent2: #2f6fe0;
   --accent-soft: #d6e3fb;
   --accent-soft-h: #c3d6f8;
-  --ok: #1f9d50;
+  --ok: #177a3e;
   --warn: #b77b00;
   --err: #d23c3c;
   --sel: #cfe0fb;
@@ -127,7 +127,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .btn:hover { background: var(--btn-h); }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: .5; cursor: default; }
-.btn.small { padding: .15rem .7rem; font-size: .92rem; }
+.btn.small { padding: .15rem .7rem; font-size: .92rem; min-height: 24px; }
 .btn.primary { background: var(--accent2); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { background: var(--accent); }
 .btn.danger { background: var(--danger-bg); border-color: var(--danger-line); color: #fff; }
@@ -135,7 +135,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .btn.accent { background: var(--accent-soft); border-color: var(--accent2); }
 .btn.accent:hover { background: var(--accent-soft-h); }
 .btn.on { background: var(--accent-soft); border-color: var(--accent); }
-.icon-btn { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 1px 7px; cursor: pointer; color: var(--fg2); font-size: 1.08rem; }
+.icon-btn { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 1px 7px; cursor: pointer; color: var(--fg2); font-size: 1.08rem; min-width: 24px; min-height: 24px; }
 .icon-btn:hover { background: var(--bg4); color: var(--fg); }
 .icon-btn.tiny { font-size: .92rem; padding: 0 5px; }
 .input { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .38rem .6rem; width: 100%; outline: none; user-select: text; }
@@ -159,6 +159,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .profile:hover, .profile:focus { background: var(--bg3); }
 /* 서버 색: 세로 띠 (동그란 점은 연결 상태에만 쓴다) */
 .dot { width: 4px; height: 1.1em; border-radius: 2px; flex: none; display: inline-block; vertical-align: middle; }
+#profileList .profile:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.profile.viewing .go { display: none; }
 .profile > .dot { height: auto; align-self: stretch; margin: 1px 0; }
 .conn-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1.5px solid var(--fg2); opacity: .45; }
 .conn-dot.open { background: var(--ok); border-color: var(--ok); opacity: 1; }
@@ -243,7 +245,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .status { font-size: .92rem; }
 /* 서버 이름이 길면 … 로 줄여 오른쪽 버튼이 밀려나지 않게 */
 .toolbar .status { flex: 1000 1 8rem; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.status.open { color: var(--ok); }
+.status.open { color: var(--fg2); }
 .status.connecting { color: var(--warn); }
 .status.closed { color: var(--err); }
 .script-chip { font-size: .88rem; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--accent2); max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -263,7 +265,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .home-srv .pinfo { flex: 1; min-width: 0; }
 .home-srv .pname { color: var(--fg); }
 .home-srv .btn { margin: 0; flex: none; }
-.welcome .btn { margin-top: 6px; }
+.welcome-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0 18px; }
 .welcome .steps { text-align: left; line-height: 1.7; max-width: 640px; padding-left: 22px; }
 .welcome .steps li { margin-bottom: 10px; }
 .welcome .steps b { color: var(--fg); }
@@ -304,7 +306,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .splitter-h.dock-split { height: 10px; margin: -3px 0; position: relative; z-index: 5; background: var(--line); background-clip: content-box; border-top: 3px solid transparent; border-bottom: 3px solid transparent; box-sizing: border-box; }
 .splitter-h.dock-split:hover, body.dragging .splitter-h.dock-split { background-color: var(--accent2); }
 .btn.tb-mini.font-size { min-width: 2.2em; font-variant-numeric: tabular-nums; color: var(--fg2); }
-.btn.connected::after { content: ' ●'; color: var(--ok, #3fb950); font-size: .7em; }
+/* 숨긴 쪽의 연결이 살아 있을 때만 점을 보인다. 보이는 쪽의 상태는 탭과 왼쪽 목록의 점, 끊기면 빨간 글씨로 */
+.btn.connected:not(.on)::after { content: ' ●'; color: var(--ok, #3fb950); font-size: .7em; }
 .splitter-v.inner { background: var(--line); width: 3px; }
 .files-body.vertical { flex-direction: column; }
 .files-body.vertical > .splitter-v.inner { width: auto; height: 3px; cursor: row-resize; }
@@ -356,6 +359,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
   .pane-tools .wide-only, .pane-tools .spacer { display: none; }
   .pane-tools .filter-input { flex: 1 1 44px; min-width: 44px; width: 44px; }
 }
+@container (max-width: 25rem) { .pane-tools { gap: 2px; } .pane-tools .btn.small { padding: .15rem .25rem; } }
 .filter-input { width: 110px; flex: 0 1 110px; min-width: 60px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
 .ftable { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .flist { flex: 1; overflow: auto; outline: none; }
@@ -392,7 +396,9 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
   .c-name { min-width: 80px; }
   .c-size { width: 5.2rem; }
 }
-@container (max-width: 23rem) { .c-mtime { display: none; } }
+/* 날짜를 줄여 이름 자리를 만든다: 올해는 월-일 시각, 지난해는 연-월-일 */
+@container (max-width: 34rem) { .c-mtime { width: 6.6rem; } .c-mtime .d-opt { display: none; } }
+@container (max-width: 21rem) { .c-mtime { display: none; } }
 .ficon { width: 18px; text-align: center; flex: none; }
 .link-mark { color: var(--fg2); }
 .frow.dir .fname { color: var(--dir); }
@@ -477,6 +483,13 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .modal-btns .btn:focus { outline: 2px solid var(--strong); outline-offset: 1px; } /* Enter 를 누르면 무엇이 눌리는지 보이게 */
 .field-label { color: var(--fg2); margin-bottom: 4px; }
 .hint { color: var(--fg2); font-size: .88rem; margin-top: 3px; }
+.hint-more > summary { cursor: pointer; width: max-content; color: var(--accent); }
+.hint-more[open] > summary { margin-bottom: 3px; }
+.no-servers { padding: 10px 6px; }
+.no-servers .btn { margin-top: 8px; }
+.run-where { margin: 8px 0; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; }
+.run-where > div { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.run-what { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; padding: 6px 10px; background: var(--input); border-radius: 5px; }
 .warn { color: var(--warn); font-size: .92rem; margin-top: 8px; }
 .check { display: flex; align-items: center; gap: 4px; cursor: pointer; margin-top: 6px; }
 .form-row { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
@@ -803,7 +816,7 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 
 /* ---------- 💻 내 PC 파일·터미널 (서버 탭과 구별되는 청록색) ---------- */
 :root { --pc: #2bb3a3; --pc-soft: rgba(43, 179, 163, .16); }
-#btnWelcomeLocal { margin-left: 8px; border-color: var(--pc); background: var(--pc-soft); }
+#btnWelcomeLocal { border-color: var(--pc); background: var(--pc-soft); }
 .tab-dot.local { background: var(--pc); border-radius: 2px; }
 .pc-view > .toolbar { border-top: 2px solid var(--pc); }
 .pc-badge { font-weight: 700; color: var(--pc); padding: 1px 8px; border: 1px solid var(--pc); border-radius: 10px; font-size: .85rem; margin-right: 4px; }

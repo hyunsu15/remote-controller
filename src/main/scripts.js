@@ -344,7 +344,7 @@ class Automation {
     this.tail = '';
     this.lastData = Date.now();
     this.timeoutMs = 120000;
-    this.idleMs = 400;
+    this.idleMs = script.idleMs || 400; // 테스트는 짧게 준다 (스크립트에서는 @idle)
     this.promptRe = PROMPT_RE;
     this.stopped = false;
     this.waiters = [];

@@ -327,8 +327,10 @@ class ScriptsTab {
 
     // 대상 프로파일
     const targets = new Set(sc.targets || []);
-    const profs = Profiles.grouped(State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p))).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
+    const listProfs = () => Profiles.grouped(State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p))).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
+    const profs = listProfs();
     const tlist = el('div.target-list');
+    const runBtn = el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행');
     // 한 서버씩: 직접 고르지 않았으면 배포 단계가 있을 때만 켜진다. 서버를 둘 이상 골랐을 때만 보인다
     let one = sc.oneByOne;
     const oneCb = el('input', { type: 'checkbox' });
@@ -342,12 +344,18 @@ class ScriptsTab {
         profs.map((p) => el('option', { value: p.id }, `${p.group ? p.group + ' / ' : ''}${p.name || p.host}  (${p.username || ''}@${p.host})`)));
       f.target.value = sc.target || '';
     } else {
-      if (!profs.length) tlist.append(el('span.muted', 'SSH 서버가 없습니다.'));
-      for (const p of profs) {
-        const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
-        cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); syncOne(); });
-        tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ' ' + Profiles.addrOf(p))));
-      }
+      const drawTargets = () => {
+        const ps = listProfs();
+        tlist.replaceChildren();
+        runBtn.disabled = !ps.length;
+        if (!ps.length) tlist.append(noServers(drawTargets));
+        for (const p of ps) {
+          const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
+          cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); syncOne(); });
+          tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ' ' + Profiles.addrOf(p))));
+        }
+      };
+      drawTargets();
     }
 
     // 자동 응답 표
@@ -414,7 +422,7 @@ class ScriptsTab {
     const schedFold = fold('⏰ 예약 실행 · 실행 기록', Schedule.describe(sc.schedule), sc.schedule && sc.schedule.enabled, row('', sched.el));
     parts.push(schedFold);
     parts.push(el('div.inline.sc-actions',
-      el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행'),
+      runBtn,
       this.saveBtn = el('button.btn', { onclick: () => this.save() }, '💾 저장 (Ctrl+S)'),
       el('span.spacer'),
       sc.id ? el('button.btn.danger', { onclick: () => this.remove(sc) }, '삭제') : null));
@@ -461,7 +469,7 @@ class ScriptsTab {
     let chk;
     try { chk = await api.call('deploy:check', sc, targets.map((p) => p.id)); } catch (e) { return toast('실행하지 않았습니다. ' + e.message, 'error', 8000); }
     if (chk.deploy || (targets.length > 1 && chk.oneByOne)) return Deploy.start(this, sc, targets, chk);
-    if (targets.length > 1 && !(await confirmBox('스크립트 실행', `${targets.length}개 서버에서 "${sc.name}" 을(를) 실행합니다. 계속할까요?`, { ok: '실행' }))) return;
+    if (targets.length > 1 && !(await confirmBox('스크립트 실행', runWhere(targets, '📜 ' + sc.name), { ok: `${targets.length}개 서버에서 실행`, careful: true }))) return;
     for (const p of targets) {
       const tab = App.openTerminal(p);
       tab.scriptName = sc.name;

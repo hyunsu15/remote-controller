@@ -200,10 +200,22 @@ function normRemote(p) {
 }
 
 /* ======================= SFTP ======================= */
+const waiting = new WeakMap(); // 채널마다 답을 기다리는 요청들
+/** ssh2 는 닫힌(닫히는 중인) 채널로 보낸 요청에 답을 주지 않는다. 화면이 끝없이 기다리지 않게 끊기면 바로 오류로 끝낸다 */
 function sftpCall(sftp, method, ...args) {
   return new Promise((resolve, reject) => {
-    sftp[method](...args, (err, res) => (err ? reject(sftpErr(err)) : resolve(res)));
+    if (sftp.gone || sftp.outgoing.state !== 'open') return reject(lost());
+    const live = waiting.get(sftp), end = (fn, v) => { live.delete(reject); fn(v); };
+    live.add(reject);
+    sftp[method](...args, (err, res) => (err ? end(reject, sftp.gone ? lost() : sftpErr(err)) : end(resolve, res)));
   });
+}
+const lost = () => new Error('서버 연결이 끊겼습니다.');
+/** 채널을 쓰기 시작할 때 한 번. conn 이 끊기거나 채널이 닫히면 기다리던 요청을 모두 끝낸다 */
+function watchChannel(sftp, conn) {
+  const live = new Set(); waiting.set(sftp, live);
+  const gone = () => { sftp.gone = true; for (const no of live) no(lost()); live.clear(); };
+  sftp.on('close', gone); conn.on('close', gone);
 }
 function sftpErr(err) {
   const map = { 2: '파일이나 폴더가 없습니다', 3: '권한이 없습니다', 4: '작업 실패' };
@@ -234,6 +246,7 @@ class SftpFS extends BaseFS {
   _newChannel() {
     return new Promise((resolve, reject) => this.conn.sftp((e, s) => {
       if (e) return reject(e);
+      watchChannel(s, this.conn);
       s.on('error', () => {}); // 채널 오류로 프로세스가 죽지 않도록
       resolve(s);
     }));

@@ -105,8 +105,8 @@ class Pane {
       B('★', '즐겨찾기 / 최근 폴더', (e) => this.bookmarkMenu(e)),
       this.tab.dropLocal ? el('button.icon-btn.pane-more', { title: '더보기 — 홈 폴더, 폴더 선택, 숨김 파일', onclick: (e) => this.moreMenu(e) }, '⋯') : null);
     // 고른 것이 있을 때만 보이는 버튼 (자리는 남겨 두어 목록이 움직이지 않게)
-    this.renameBtn = el('button.btn.small.idle', { onclick: () => this.rename(), title: '이름 바꾸기 (F2)' }, '이름 변경');
-    this.removeBtn = el('button.btn.small.idle', { onclick: () => this.remove(), title: this.isRemote ? '서버에서 영구 삭제 (Delete)' : '휴지통으로 보냅니다 (Delete)' }, '삭제');
+    this.renameBtn = el('button.btn.small.idle', { onclick: () => this.rename(), title: '이름 바꾸기 (F2)' }, '이름 바꾸기');
+    this.removeBtn = el('button.btn.small.idle', { onclick: () => this.remove(), title: this.isRemote ? '서버에서 삭제 (Delete)' : '휴지통으로 보냅니다 (Delete)' }, '삭제');
     this.tools = el('div.pane-tools',
       el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로', el('span.wide-only', ' 만들기')),
       this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
@@ -183,13 +183,22 @@ class Pane {
   }
 
   /** 성공하면 true, 실패하면 false */
-  async go(p, { keepSel = false, noHistory = false, netRetry = false, quiet = false } = {}) {
+  /**
+   * 폴더를 연다. 겹치면 나중에 부른 것이 이긴다: 늦게 도착한 답(전송 뒤의 새로 고침 등)이 원래 폴더로 되돌려 놓지 않게.
+   * 밀려난 것은 이긴 쪽이 끝나기를 기다려 그 결과를 돌려준다
+   */
+  go(p, opts = {}) { const run = this.goNow = this.goTo(p, opts, () => (this.goNow === run ? null : this.goNow)); return run; }
+
+  /** newer(): 그 뒤에 부른 것이 있으면 그 Promise */
+  async goTo(p, { keepSel = false, noHistory = false, netRetry = false, quiet = false }, newer) {
     if (!p) return;
     if (!this.isRemote && (p === '내 PC')) p = '::drives';
     if (this.isRemote && !this.tab.fsId) return;
     this.setBusy('불러오는 중…');
+    this.going = p;
     try {
       const entries = await this.fetchList(p);
+      if (newer()) return newer();
       if (!noHistory && this.cwd && this.cwd !== p) { this.history.push(this.cwd); if (this.history.length > 100) this.history.shift(); }
       const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
       this.cwd = p;
@@ -210,12 +219,16 @@ class Pane {
         if (Settings.get('rememberLastDir') && !this.tab.profile.temp) localStorage.setItem('lastDir_' + this.tab.profile.id, p);
       } else {
         this.tab.lastLocal = p;
+        // 공유 폴더는 기억하지 않는다: 연결이 안 되는 곳이면 다음에 열 때 한참 기다리게 된다
+        const pr = this.tab.profile;
+        if (pr && !pr.temp && p !== '::drives' && !NetShare.isUnc(p) && Settings.get('rememberLastDir')) localStorage.setItem('lastLocal_' + pr.id, p);
         if (this.tab.onLocalCwd) this.tab.onLocalCwd(this, p);
       }
       this.requestCompact();
       if (!this.isRemote && NetShare.isUnc(p)) NetShare.remember(p);
       return true;
     } catch (e) {
+      if (newer()) return newer();
       this.setBusy(null);
       // 공유 폴더가 로그인을 요구하면 로그인 창 (한 번만: 로그인 직후 또 실패하면 오류만)
       if (!this.isRemote && !netRetry && NetShare.onGoError(this, p, e)) return false;
@@ -223,7 +236,7 @@ class Pane {
       if (document.activeElement !== this.pathInput) this.pathInput.value = this.displayPath(); // 입력 중이면 친 값을 남겨 고칠 수 있게
       return false;
     } finally {
-      this.setBusy(null);
+      if (!newer()) { this.setBusy(null); this.going = null; }
     }
   }
 
@@ -237,7 +250,11 @@ class Pane {
     this.listEl.focus();
   }
 
-  refresh() { return this.go(this.cwd, { keepSel: true, noHistory: true }); }
+  /** 다른 폴더로 가는 중이면 그것을 막지 않는다. 가지 못했을 때만 지금 폴더를 새로 고친다 */
+  refresh() {
+    if (this.going && this.going !== this.cwd) return this.goNow.then((ok) => ok || this.refresh());
+    return this.go(this.cwd, { keepSel: true, noHistory: true });
+  }
   back() { const p = this.history.pop(); if (p) this.go(p, { noHistory: true }); }
 
   async up() {
@@ -406,7 +423,7 @@ class Pane {
         e.isLink ? el('span.link-mark', ' →') : null,
         this.minorEnc && e.nameEnc === this.minorEnc ? el('span.enc-badge', { title: `이 이름은 ${encLabel(e.nameEnc)} 로 저장되어 있습니다. 자동 감지가 이름마다 따로 읽어 함께 보여 줍니다.` }, e.nameEnc === 'cp949' ? 'EUC-KR' : 'UTF-8') : null),
       el('div.fc.c-size', e.isDir ? '' : fmtSize(e.size)),
-      el('div.fc.c-mtime', fmtDate(e.mtime)),
+      mtimeCell(e.mtime),
     ];
     if (this.isRemote) cells.push(el('div.fc.c-perm.mono', e.perm || ''), el('div.fc.c-owner', e.owner ? `${e.owner}${e.group ? ':' + e.group : ''}` : ''));
     const row = el('div.frow' + (e.isDir ? '.dir' : '') + (e.badName ? '.bad' : ''), {
@@ -510,7 +527,7 @@ class Pane {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
       if (this.tab.onPaneKey && this.tab.onPaneKey(e, this)) run(() => {});
-      else if (M('local.undo')) run(() => toast(this.isRemote ? '서버 파일은 우클릭 → 이전 버전…, 지운 파일은 빈 곳 우클릭 → 지운 파일 · 이전 버전… 에서 되돌립니다.' : '이 화면에서는 되돌리기를 쓸 수 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 3500));
+      else if (M('local.undo')) run(() => this.undoKey());
       else if (M('files.newFile')) run(() => this.create('file'));
       else if (M('files.newFolder')) run(() => this.create('dir'));
       else if (M('files.rename')) run(() => this.rename());
@@ -567,7 +584,7 @@ class Pane {
         { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
         { label: '⇄ 다른 서버로 보내기…', action: () => this.tab.sendToOther(s) },
         this.tab.canChmod !== false && { label: '권한 변경 (chmod)', action: () => this.chmod() },
-        one && one.isDir && { label: '🕘 이 폴더의 지운 파일 · 이전 버전…', action: () => Backups.folder(this.tab, dir) },
+        one && one.isDir && { label: '🕘 이 폴더의 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this.tab, dir) },
         one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, dir) },
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
@@ -579,7 +596,7 @@ class Pane {
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
-      { label: '🕘 지운 파일 · 이전 버전…', action: () => Backups.folder(this.tab, this.cwd) },
+      { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this.tab, this.cwd) },
       { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
@@ -639,7 +656,7 @@ class Pane {
       [...seg.children].forEach((b) => b.classList.toggle('on', b.dataset.k === kind));
       after.checked = kind === 'file' ? localStorage.getItem('mkfileOpen') !== 'no' : localStorage.getItem('mkdirEnter') === 'yes';
       afterLabel.textContent = kind === 'file' ? ' 만든 뒤 바로 열기' : ' 만든 뒤 그 폴더로 들어가기';
-      hint.textContent = `현재 폴더(${this.cwd})에 ${kind === 'file' ? '빈 파일' : '폴더'}을 만듭니다.` + (kind === 'file' && this.isRemote ? ' 열어서 저장하면 자동으로 업로드됩니다.' : '');
+      hint.textContent = `현재 폴더(${this.cwd})에 ${kind === 'file' ? '빈 파일을' : '폴더를'} 만듭니다.` + (kind === 'file' && this.isRemote ? ' 열어서 저장하면 자동으로 업로드됩니다.' : '');
     };
     for (const [k, label] of [['file', '📄 파일'], ['dir', '📁 폴더']]) {
       seg.append(el('button', { type: 'button', dataset: { k }, onclick: () => {
@@ -651,24 +668,32 @@ class Pane {
       } }, label));
     }
     sync();
-    const name = await modal({
+    let p = null, name = '', busy = false;
+    // 만들지 못하면 창을 닫지 않고 이유를 입력칸 아래에 보인다
+    const make = async () => {
+      name = input.value.trim();
+      if (!name) return fieldError(input, '이름을 입력하세요.');
+      const bad = (this.posix ? /[\\/]/ : /[\\/:*?"<>|]/).exec(name);
+      if (bad) return fieldError(input, `이름에 ${bad[0]} 를 쓸 수 없습니다.`);
+      if (busy) return false;
+      busy = true;
+      try {
+        const to = this.join(this.cwd, name);
+        if (kind === 'file') await (this.isRemote ? api.call('fs:createFile', this.tab.fsId, to) : api.call('local:createFile', to));
+        else await (this.isRemote ? api.call('fs:mkdir', this.tab.fsId, to) : api.call('local:mkdir', to));
+        p = to;
+        return true;
+      } catch (e) { return fieldError(input, /EEXIST/.test(e.message) ? '같은 이름이 이미 있습니다.' : '만들지 못했습니다: ' + e.message); } finally { busy = false; }
+    };
+    await modal({
       title: `새로 만들기 (${this.isRemote ? '서버' : '내 PC'})`,
       body: el('div', seg, el('div.field-label', '이름'), input, el('label.check', after, afterLabel), hint),
-      buttons: [{ label: '취소', value: null }, { label: '만들기', primary: true, value: () => input.value.trim() }],
+      buttons: [{ label: '취소', value: null }, { label: '만들기', primary: true, validate: make, value: true }],
       onOpen: () => setTimeout(selectName, 10),
     });
-    if (!name) return;
-    if (/[\\/]/.test(name)) return toast('이름에 / 또는 \\ 를 쓸 수 없습니다.', 'error');
-    if (!this.posix && /[<>:"|?*]/.test(name)) return toast('Windows 이름에 쓸 수 없는 문자가 있습니다: < > : " | ? *', 'error');
+    if (!p) return;
+    this.renamed = null;
     localStorage.setItem(kind === 'file' ? 'mkfileOpen' : 'mkdirEnter', after.checked ? 'yes' : 'no');
-    const p = this.join(this.cwd, name);
-    const what = kind === 'file' ? '파일' : '폴더';
-    try {
-      if (kind === 'file') await (this.isRemote ? api.call('fs:createFile', this.tab.fsId, p) : api.call('local:createFile', p));
-      else await (this.isRemote ? api.call('fs:mkdir', this.tab.fsId, p) : api.call('local:mkdir', p));
-    } catch (e) {
-      return toast(`${what} 생성 실패: ` + (/EEXIST/.test(e.message) ? '같은 이름이 이미 있습니다.' : e.message), 'error', 6000);
-    }
     if (kind === 'dir' && after.checked) return this.go(p);
     await this.refresh();
     this.selectByPath(p);
@@ -705,8 +730,20 @@ class Pane {
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
     if (!to) return;
+    this.renamed = { from: e.path, to };
     await this.refresh();
     this.selectByPath(to);
+  }
+
+  /** Ctrl+Z: 마지막에 한 일이 이름 바꾸기면 원래 이름으로 */
+  async undoKey() {
+    const r = this.renamed;
+    if (!r) return toast(this.isRemote ? '되돌릴 이름 바꾸기가 없습니다. 서버 파일은 우클릭 → 이전 버전…, 삭제한 파일은 ⋯ 파일 더보기 → 삭제한 파일 · 이전 버전… 에서 되돌립니다.' : '되돌릴 이름 바꾸기가 없습니다. 이 PC 에서 삭제한 파일은 휴지통에 있습니다.', 'info', 3500);
+    this.renamed = null;
+    try { await this.renameTo(r.to, r.from); } catch (e) { return toast('이름을 되돌리지 못했습니다: ' + e.message, 'error', 6000); }
+    await this.refresh();
+    this.selectByPath(r.from);
+    toast(`↶ 이름을 되돌렸습니다: ${r.from.split(/[\\/]/).pop()}`, 'ok');
   }
 
   /** over: 같은 이름의 파일을 덮어쓴다 (없으면 오류) */
@@ -727,17 +764,29 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 영구 삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : '되돌릴 수 없습니다.'}\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : '되돌릴 수 없습니다.'}\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
-    if (!(await confirmBox(this.isRemote ? '서버에서 영구 삭제' : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net || this.isRemote ? '영구 삭제' : '휴지통으로 이동', danger: true }))) return;
+    // "영구" 는 정말 되돌릴 수 없는 것이 있을 때만
+    const del = plan && plan.safe ? '삭제' : '영구 삭제';
+    if (!(await confirmBox(this.isRemote ? '서버에서 ' + del : net ? '공유 폴더에서 영구 삭제' : '휴지통으로 이동', msg, { ok: net || this.isRemote ? del : '휴지통으로 이동', danger: true }))) return;
     this.setBusy('삭제 중…');
+    const since = Date.now(), dir = this.cwd;
+    let done = false;
     try {
       if (this.isRemote) await Backups.remove(this.tab, s, plan.opts);
       else if (net) await api.call('local:rmPermanent', s.map((x) => x.path));
       else await api.call('local:trash', s.map((x) => x.path));
+      done = true;
     } catch (e) { toast('삭제 실패: ' + e.message, 'error', 6000); }
     this.setBusy(null);
     await this.refresh();
+    const left = s.filter((x) => this.entries.some((e) => e.path === x.path)).length; // 보관하지 못해 그대로 둔 것
+    if (!done || left === s.length) return;
+    this.renamed = null;
+    const what = s.length - left === 1 && s.length === 1 ? s[0].name : `${s.length - left}개`;
+    if (!this.isRemote) toast(net ? `삭제했습니다: ${what}` : `휴지통으로 옮겼습니다: ${what}`, 'ok');
+    else if (plan.kept) toastAct(`삭제했습니다: ${what}`, '↶ 되돌리기', () => Backups.undoDelete(this.tab, dir, s, since));
+    else toast(`삭제했습니다: ${what}`, 'ok');
   }
 
   async chmod() {
@@ -997,10 +1046,10 @@ class FilesTab {
   buildTip() {
     if (localStorage.getItem('srvTipDone')) return null;
     const B = (t) => el('b', t);
-    const text = el('span.srv-tip-text', '💡 ', B('끌어다 놓으면'), ' 업로드·다운로드 · 서버 파일을 ', B('더블클릭'), '해 고치고 저장하면 자동으로 올라감 · 다른 일은 ', B('우클릭'), ' · 도움말 ', el('kbd', Keys.label('app.help') || 'F1'));
+    const text = el('span.srv-tip-text', '💡 ', B('끌어다 놓으면'), ' 업로드·다운로드 · 서버 파일을 ', B('더블클릭'), '해 고치고 저장하면 바뀐 줄을 확인한 뒤 올라감 · 다른 일은 ', B('우클릭'), ' · 도움말 ', el('kbd', Keys.label('app.help') || 'F1'));
     text.title = text.textContent; // 칸이 좁아 잘리면 마우스를 올려 전부 볼 수 있게
     return el('div.pc-tip.srv-tip.hidden', text,
-      el('button.btn.small.primary', { type: 'button', onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); } }, '알겠어요'));
+      el('button.btn.small.primary', { type: 'button', onmousedown: (e) => e.preventDefault() /* 치고 있던 곳(터미널)의 커서를 그대로 */, onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); } }, '알겠어요'));
   }
 
   /** 첫 안내는 접속된 뒤에, 한 번에 한 탭에서만 */
@@ -1017,7 +1066,7 @@ class FilesTab {
     return [
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
-      { label: '🕘 지운 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
+      { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',
       { label: '내 PC 패널', sub: this.local.moreItems() },
@@ -1117,7 +1166,7 @@ class FilesTab {
     if (this.dock) this.dock.onHostShow();
   }
 
-  openLabel() { return `● ${this.kindLabel}  ${Profiles.who(this.profile, this.loginUser || this.profile.username)}`; }
+  openLabel() { return `${this.kindLabel}  ${Profiles.who(this.profile, this.loginUser || this.profile.username)}`; }
 
   setStatus(state, text) {
     this.state = state;
@@ -1183,8 +1232,8 @@ class FilesTab {
     this.profile = p;
     // 로컬 패널 먼저
     if (!this.local.cwd) {
-      let ld = this.initialLocal || p.localDir;
-      if (!ld || !(await api.call('local:exists', ld))) ld = await api.call('local:home');
+      let ld = this.initialLocal || p.localDir || (Settings.get('rememberLastDir') && !p.temp && localStorage.getItem('lastLocal_' + p.id));
+      if (!ld || !(await api.call('local:exists', ld))) ld = await api.call('local:start');
       this.local.go(ld);
     }
     if (this.waitTerm) {

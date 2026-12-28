@@ -161,7 +161,7 @@ class BackupStore {
       };
       if (info.runId) item.runId = info.runId;
       if (info.mode) item.mode = info.mode;
-      // 한글 이름은 서버의 바이트 그대로도 적어 둔다: 지운 파일을 되돌릴 때 이름 인코딩이 달라지지 않게
+      // 한글 이름은 서버의 바이트 그대로도 적어 둔다: 삭제한 파일을 되돌릴 때 이름 인코딩이 달라지지 않게
       if (f.toRaw && /[^\x00-\x7f]/.test(remotePath)) item.raw = f.toRaw(remotePath);
       this.add(item);
       ok = true;
@@ -232,7 +232,7 @@ class BackupStore {
       this.rememberRaw(f, x);
       const before = await this.capture(f, x.path, { reason: 'restore', force: true, ...info });
       const gone = before.existed === false;
-      if (gone) await mkdirs(f, posix.dirname(x.path)); // 폴더째 지운 파일
+      if (gone) await mkdirs(f, posix.dirname(x.path)); // 폴더째 삭제한 파일
       try { await f.upload(tmp, x.path, null, x.mtime || undefined); }
       catch (e) { throw new Error(`되돌리지 못했습니다: ${e.message}${before.id ? ' (되돌리기 직전의 내용은 이전 버전 목록에 보관되어 있습니다)' : ''}`); }
       if (gone && x.mode && f.canChmod) { try { await f.chmod(x.path, x.mode); } catch (_) {} } // 실행 권한 등

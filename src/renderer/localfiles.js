@@ -116,7 +116,7 @@ class LocalFilesTab {
     const text = el('span.srv-tip-text', '💡 반대쪽으로 ', B('끌어다 놓으면 복사'), ', ', el('kbd', 'Shift'), ' 를 누르면 ', B('이동'), ' · 잘못했으면 ', B('↶ 되돌리기'), ' · 자주 쓰는 폴더는 ', B('⭐ 즐겨찾기'), '로 · 자세한 사용법은 ', B('⋯ 파일 더보기'));
     text.title = text.textContent;
     const tip = el('div.pc-tip.one-line' + (localStorage.getItem('pcTipDone') ? '.hidden' : ''), text,
-      el('button.btn.small.primary', { type: 'button', onclick: () => { tip.classList.add('hidden'); localStorage.setItem('pcTipDone', '1'); } }, '알겠어요'));
+      el('button.btn.small.primary', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => { tip.classList.add('hidden'); localStorage.setItem('pcTipDone', '1'); } }, '알겠어요'));
     return tip;
   }
 

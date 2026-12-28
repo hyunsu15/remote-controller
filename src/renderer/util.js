@@ -55,6 +55,14 @@ function fmtDate(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** 목록의 날짜 칸. 칸이 좁으면 올해 것은 연도를, 지난해 것은 시각을 숨긴다 (style.css .d-opt) */
+function mtimeCell(ms) {
+  const s = fmtDate(ms);
+  if (!s) return el('div.fc.c-mtime');
+  const now = s.startsWith(new Date().getFullYear() + '-');
+  return el('div.fc.c-mtime', { title: s }, now ? [el('span.d-opt', s.slice(0, 5)), s.slice(5)] : [s.slice(0, 10), el('span.d-opt', s.slice(10))]);
+}
+
 function fmtDuration(sec) {
   if (!isFinite(sec) || sec < 0) return '';
   sec = Math.round(sec);
@@ -76,10 +84,16 @@ const PLAIN_WORDS = {
   크게: ['크기'], 작게: ['크기'], 키우: ['크기'], 줄이: ['크기'], 확대: ['크기'], 축소: ['크기'], 배율: ['크기'], 사이즈: ['크기'], 줌: ['크기'],
   다크: ['어두운'], 어둡: ['어두운'], 검은: ['어두운'], 검정: ['어두운'], 야간: ['어두운'], dark: ['어두운'],
   라이트: ['밝은'], 밝게: ['밝은'], 하얀: ['밝은'], 흰: ['밝은'], light: ['밝은'], 모드: ['테마'], 배경: ['테마'], 색: ['테마'],
-  패스워드: ['비밀번호'], 암호: ['비밀번호'], 로그인: ['비밀번호', '연결'], 접속: ['연결'], 재접속: ['다시 연결'], 재연결: ['다시 연결'],
-  올리: ['업로드'], 보내: ['업로드'], 내려받: ['다운로드'], 받기: ['다운로드'], 지우: ['삭제'], 제거: ['삭제'],
-  수정: ['편집', '고치'], 검색: ['찾기'], 붙이: ['붙여넣'], 복붙: ['붙여넣'], 깨져: ['깨질'], 깨짐: ['깨질'], 실행취소: ['되돌리기'], 핫키: ['단축키'],
+  패스워드: ['비밀번호'], 비번: ['비밀번호'], 암호: ['비밀번호'], 변경: ['바꾸'], 로그인: ['비밀번호', '연결'], 접속: ['연결'], 재접속: ['다시 연결'], 재연결: ['다시 연결'],
+  올리: ['업로드'], 보내: ['업로드'], 내려받: ['다운로드'], 받기: ['다운로드'], 지우: ['삭제'], 지운: ['삭제'], 제거: ['삭제'], 복구: ['되돌리'], 복원: ['되돌리'], 휴지통: ['삭제', '되돌리'], 로그아웃: ['연결 끊기'], 종료: ['연결 끊기'],
+  수정: ['편집', '고치'], 검색: ['찾기'], 붙이: ['붙여넣'], 복붙: ['붙여넣'], 깨져: ['깨질'], 깨짐: ['깨질'], 실행취소: ['되돌리기'], 실수: ['되돌리'], 살리: ['되돌리'], 살려: ['되돌리'], 복사하: ['복사'],
+  안됨: ['안 될', '실패'], 안돼: ['안 될', '실패'], 안되: ['안 될', '실패'], 안됩: ['안 될', '실패'], 끊겨: ['끊길', '끊기', '끊겨'], 끊어: ['끊길', '끊기'], 끊김: ['끊길', '끊기'], 핫키: ['단축키'],
 };
+/** 찾는 말을 낱말로. "복사하는 법" 의 "법" 처럼 뜻이 없는 말은 다른 말이 있으면 뺀다 */
+function searchWords(text) {
+  const all = text.toLowerCase().split(/\s+/).filter(Boolean), some = all.filter((w) => !/^(방법|법|하는|어떻게|왜|좀|하기|안|못)$/.test(w));
+  return some.length ? some : all;
+}
 /** 소문자로 바꾼 text 에 친 말 w 가 (비슷한 말까지 쳐서) 있는지. "글자를" 처럼 조사가 붙어도 찾는다 */
 function hasWord(text, w) {
   const bare = w.length > 2 ? w.replace(/(에서|[을를이가은는도로에])$/, '') : w;
@@ -100,6 +114,12 @@ function toast(text, type = 'info', ms = 3500) {
   $('#toasts').append(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);
+  return t;
+}
+
+/** 버튼이 하나 붙은 알림: 방금 한 일을 되돌릴 때 */
+function toastAct(text, label, fn, type = 'ok', ms = 10000) {
+  const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label))], type, ms);
   return t;
 }
 
@@ -193,12 +213,12 @@ async function promptText(title, label, value = '', opts = {}) {
   return v;
 }
 
-/** danger: Enter 를 눌러도 실행되지 않고(초점은 취소), 버튼을 직접 골라야 한다 */
-function confirmBox(title, text, { ok = '확인', cancel = '취소', danger = false } = {}) {
+/** danger: Enter 를 눌러도 실행되지 않고(초점은 취소), 버튼을 직접 골라야 한다. careful: 빨갛지는 않지만 초점은 취소 */
+function confirmBox(title, text, { ok = '확인', cancel = '취소', danger = false, careful = false } = {}) {
   return modal({
     title,
     body: el('div.pre', text),
-    buttons: [{ label: cancel, value: false }, { label: ok, value: true, primary: !danger, danger }],
+    buttons: [{ label: cancel, value: false, focus: careful }, { label: ok, value: true, primary: !danger, danger }],
   }).then((v) => !!v);
 }
 

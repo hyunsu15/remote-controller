@@ -1,5 +1,5 @@
 'use strict';
-/* 서버 파일의 이전 버전: 목록·비교·되돌리기, 지운 파일 찾기, 지우기 전 안내, 설정 칸. 보관은 main/backups.js 가 한다 */
+/* 서버 파일의 이전 버전: 목록·비교·되돌리기, 삭제한 파일 찾기, 지우기 전 안내, 설정 칸. 보관은 main/backups.js 가 한다 */
 
 /** 언제 보관한 것인지 (무엇을 하기 직전의 내용인지) */
 const BACKUP_REASON = { edit: '고치기 전', upload: '업로드로 덮어쓰기 전', sync: '폴더 동기화 전', move: '옮겨 와서 덮어쓰기 전', delete: '삭제 전', restore: '되돌리기 전', deploy: '배포 전' };
@@ -86,7 +86,7 @@ const Backups = {
     try { const to = await api.call('backup:saveAs', x.id); if (to) toast('저장했습니다: ' + to, 'ok', 4000); } catch (e) { toast('저장하지 못했습니다: ' + e.message, 'error', 6000); }
   },
 
-  /* ---------------- 지운 파일 · 이전 버전 (폴더) ---------------- */
+  /* ---------------- 삭제한 파일 · 이전 버전 (폴더) ---------------- */
   async folder(tab, dir) {
     if (!this.ready(tab)) return;
     let rows = [], busy = false, stop = false, closed = false, seq = 0;
@@ -102,14 +102,14 @@ const Backups = {
     const draw = () => {
       const v = visible(), n = goneOf(v).length;
       if (!busy) {
-        all.textContent = `지운 파일 모두 되돌리기 (${n}개)`;
+        all.textContent = `삭제한 파일 모두 되돌리기 (${n}개)`;
         all.disabled = !n;
-        all.title = '지금 보이는 지운 파일을 마지막으로 보관한 내용으로 다시 만듭니다';
-        sum.textContent = `${only.checked ? '지운 파일' : '보관한 파일'} ${v.length}개`;
+        all.title = '지금 보이는 삭제한 파일을 마지막으로 보관한 내용으로 다시 만듭니다';
+        sum.textContent = `${only.checked ? '삭제한 파일' : '보관한 파일'} ${v.length}개`;
       }
       list.replaceChildren(...v.slice(0, this.SHOW).map((g) => el('div.bak-row', { dataset: { path: g.path } },
         el('span.bak-name', { title: g.path }, rel(g.path)),
-        el('span' + (g.there === false ? '.bak-gone' : '.muted'), g.there === false ? '지워짐' : g.there ? '서버에 있음' : '확인 못 함'),
+        el('span' + (g.there === false ? '.bak-gone' : '.muted'), g.there === false ? '삭제됨' : g.there ? '서버에 있음' : '확인 못 함'),
         el('span', { title: this.reason(g.last) }, `${fmtDate(g.last.at)} · ${this.reason(g.last)}`), el('span', fmtSize(g.last.size)), el('span.muted', this.expiry(g.last)),
         el('span.bak-act', g.there !== true && el('button.btn.small', { type: 'button', disabled: busy, onclick: () => one(g) }, '되돌리기'),
           el('button.btn.small', { type: 'button', disabled: busy, onclick: async () => { await this.versions(tab, g.path); if (!closed) load(); } }, `버전 ${g.count}개…`)))));
@@ -124,7 +124,7 @@ const Backups = {
     };
     const restoreAll = async () => {
       const todo = goneOf(visible());
-      if (!(await confirmBox('지운 파일 되돌리기', `지운 파일 ${todo.length}개를 마지막으로 보관한 내용으로 다시 만듭니다.\n\n${todo.slice(0, 10).map((g) => '· ' + rel(g.path)).join('\n')}${todo.length > 10 ? `\n… 외 ${todo.length - 10}개` : ''}`, { ok: '되돌리기' }))) return;
+      if (!(await confirmBox('삭제한 파일 되돌리기', `삭제한 파일 ${todo.length}개를 마지막으로 보관한 내용으로 다시 만듭니다.\n\n${todo.slice(0, 10).map((g) => '· ' + rel(g.path)).join('\n')}${todo.length > 10 ? `\n… 외 ${todo.length - 10}개` : ''}`, { ok: '되돌리기' }))) return;
       busy = true; stop = false;
       all.textContent = '멈추기';
       const bad = [];
@@ -141,12 +141,12 @@ const Backups = {
       if (!closed) load();
     };
     await modal({
-      title: '지운 파일 · 이전 버전', width: 980,
+      title: '삭제한 파일 · 이전 버전', width: 980,
       body: el('div.bak',
         el('div.mono.small.break', dir),
-        el('div.sync-opts', scope, el('label.check', only, ' 지운 파일만'), sum, all, filter),
+        el('div.sync-opts', scope, el('label.check', only, ' 삭제한 파일만'), sum, all, filter),
         list,
-        el('div.hint', '이 프로그램으로 고치거나 덮어쓰거나 지운 파일의 직전 내용입니다. 터미널이나 다른 프로그램에서 바꾼 것은 없습니다.')),
+        el('div.hint', '이 프로그램으로 고치거나 덮어쓰거나 삭제한 파일의 직전 내용입니다. 터미널이나 다른 프로그램에서 바꾼 것은 없습니다.')),
       first: list, buttons: [{ label: '닫기', value: null }], // 거르는 칸의 Enter 로 닫히지 않게 primary 로 하지 않음
       onOpen: () => { load(); },
     });
@@ -162,14 +162,15 @@ const Backups = {
     const lost = [
       p.over === 'many' && `폴더 안의 파일은 너무 많아 보관하지 않습니다 (한도 ${p.maxFiles.toLocaleString()}개, ${fmtSize(p.maxBytes)}).`,
       p.over === 'read' && '폴더를 다 읽지 못해 안의 파일은 보관하지 않습니다.',
+      p.links && `바로 가기(링크) ${p.links}개는 보관하지 않습니다.`,
       p.big && `${fmtSize(p.maxSize)}가 넘는 파일 ${p.big}개는 보관하지 않습니다.`,
     ].filter(Boolean);
-    const kept = files + inDirs;
+    const kept = files + inDirs, empty = !kept && !lost.length; // 안에 파일이 없는 폴더뿐
     const text = [
-      kept ? `지우기 전 내용을 이 PC 에 ${p.keepDays}일 동안 보관합니다${inDirs ? ` (폴더 안의 파일 ${inDirs}개, ${fmtSize(p.dirBytes)} 포함)` : ''}.\n서버 목록의 빈 곳을 우클릭 → "지운 파일 · 이전 버전…" 에서 되돌릴 수 있습니다.` : '',
-      lost.length ? `⚠ ${lost.join('\n⚠ ')}\n   이것은 되돌릴 수 없습니다.` : kept ? '' : '되돌릴 수 없습니다.',
+      kept ? `지우기 전 내용을 이 PC 에 ${p.keepDays}일 동안 보관합니다${inDirs ? ` (폴더 안의 파일 ${inDirs}개, ${fmtSize(p.dirBytes)} 포함)` : ''}.\n지운 뒤에도 ⋯ 파일 더보기 → "삭제한 파일 · 이전 버전…" 에서 되돌릴 수 있습니다.` : '',
+      lost.length ? `⚠ ${lost.join('\n⚠ ')}\n   이것은 되돌릴 수 없습니다.` : empty ? '안에 파일이 없습니다. (빈 폴더는 따로 보관하지 않습니다)' : '',
     ].filter(Boolean).join('\n\n');
-    return { text, opts: { keepDirs: !p.over } };
+    return { text, kept, safe: !lost.length, opts: { keepDirs: !p.over } };
   },
 
   /** 서버에서 지우기. 보관하지 못해 지우지 않은 것이 있으면 그대로 둘지 묻는다 */
@@ -179,6 +180,22 @@ const Backups = {
     if (unkept.length && await this.goOn(`${unkept.length}개는 지우기 전 내용을 보관하지 못해 지우지 않았습니다.\n\n${unkept.slice(0, 8).map((x) => `· ${this.name(x.path)}: ${x.error}`).join('\n')}${unkept.length > 8 ? `\n… 외 ${unkept.length - 8}개` : ''}\n\n보관하지 않고 지우면 되돌릴 수 없습니다.`, '그대로 두기', '보관하지 않고 지우기')) {
       await send(unkept, { noBackup: true });
     }
+  },
+
+  /** 방금 지운 것(since 뒤에 보관한 것)을 다시 만든다. dir: 지운 폴더 자리, items: 지운 항목 */
+  async undoDelete(tab, dir, items, since) {
+    if (!this.ready(tab)) return;
+    tab.remote.setBusy('되돌리는 중…');
+    let n = 0; const bad = [];
+    try {
+      const rows = (await api.call('backup:under', tab.fsId, dir)).filter((g) => g.there !== true && g.last.at >= since - 5000 && // 화면과 본체의 시계는 조금 다를 수 있다
+        items.some((x) => g.path === x.path || g.path.startsWith(x.path + '/')));
+      for (const g of rows) { try { await api.call('backup:restore', tab.fsId, g.last.id); n++; } catch (e) { bad.push(`${this.name(g.path)}: ${e.message}`); } }
+      if (bad.length || !n) toast(n || bad.length ? `${n}개를 되돌렸고, ${bad.length}개는 하지 못했습니다 — ${bad[0]}` : '되돌릴 것이 없습니다. 이미 되돌렸거나 서버에 같은 이름이 있습니다.', 'error', 8000);
+      else toast(`↶ 되돌렸습니다: ${items.length > 1 ? n + '개' : items[0].name + (n > 1 ? ` (파일 ${n}개)` : '')}`, 'ok');
+    } catch (e) { toast('되돌리지 못했습니다: ' + e.message, 'error', 8000); }
+    tab.remote.setBusy(null);
+    await this.refresh(tab, tab.remote.cwd === dir ? items[0].path : null);
   },
 
   /** 보관하지 못했을 때: 기본은 멈추기 */
@@ -225,7 +242,7 @@ const Backups = {
     api.call('backup:settings').then(show).catch((e) => { use.textContent = e.message; });
     return {
       node: row('이전 버전 보관', el('div', el('label.check', on, ' 서버 파일을 고치거나 덮어쓰거나 지우기 전에 원래 내용을 보관'), el('div.inline', use, clear)),
-        '이 PC 에 암호화해서 30일 동안 두었다가 자동으로 지웁니다. 되돌리려면 서버 파일 우클릭 → 이전 버전…, 지운 파일은 목록의 빈 곳 우클릭 → 지운 파일 · 이전 버전…. 100MB 가 넘는 파일은 보관하지 않습니다. 끄면 새로 보관하지 않고, 이미 보관한 것은 30일이 될 때까지 남습니다. 배포 스크립트는 되돌리기에 꼭 필요해서 이 설정을 꺼도 항상 보관합니다.'),
+        '이 PC 에 암호화해서 30일 동안 두었다가 자동으로 지웁니다.', '되돌리려면 서버 파일 우클릭 → 이전 버전…, 삭제한 파일은 ⋯ 파일 더보기 → 삭제한 파일 · 이전 버전…. 100MB 가 넘는 파일은 보관하지 않습니다. 끄면 새로 보관하지 않고, 이미 보관한 것은 30일이 될 때까지 남습니다. 배포 스크립트는 되돌리기에 꼭 필요해서 이 설정을 꺼도 항상 보관합니다.'),
       changed: () => was !== null && on.checked !== was,
       save: async () => { if (was !== null && on.checked !== was) await api.call('backup:setSettings', { enabled: on.checked }); },
     };

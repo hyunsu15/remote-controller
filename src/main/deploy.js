@@ -396,7 +396,7 @@ class DeployTarget {
           + (missing ? `로그 파일이 없습니다: ${p}` : seen ? `마지막 줄: ${seen}` : '새로 쌓인 줄이 없습니다.'));
       }
       this.progress(`로그 기다리는 중 ${Math.round((Date.now() - t0) / 1000)}초${seen ? ' · ' + seen.slice(0, 60) : ''}`);
-      await this.io(sleep(POLL_MS));
+      await this.io(sleep(this.runs.pollMs || POLL_MS));
     }
   }
 
@@ -405,7 +405,7 @@ class DeployTarget {
 
 /* ================= 실행 기록과 되돌리기 ================= */
 class DeployRuns {
-  /** opts: { dir, backups, store, sshCtx(), send(channel, ...) } */
+  /** opts: { dir, backups, store, sshCtx(), send(channel, ...), pollMs(테스트에서 @log 를 더 자주 볼 때) } */
   constructor(opts) {
     Object.assign(this, opts);
     this.runs = new Map();

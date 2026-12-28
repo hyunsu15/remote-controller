@@ -35,7 +35,7 @@ const HINTS = [
     '네트워크로 서버에 닿을 수 없습니다. 인터넷·VPN 연결과 서버 주소를 확인하세요.'],
   [/ETIMEDOUT|Timed out|연결 시간 초과|Timeout/i,
     '서버가 응답하지 않습니다. 주소·포트가 맞는지, 방화벽이나 VPN 이 필요한 망인지 확인하세요.'],
-  [/ECONNRESET|연결이 닫혔습니다|Connection lost|socket hang up|EPIPE/i,
+  [/ECONNRESET|ECONNABORTED|연결이 닫혔습니다|Connection lost|socket hang up|EPIPE/i,
     '서버가 연결을 끊었습니다. 접속 허용 IP 제한이나 동시 접속 수 제한일 수 있습니다. 잠시 후 다시 연결해 보세요.'],
   [/ENOSPC|No space|\b552\b|disk full|quota/i,
     '저장 공간(디스크 용량·할당량)이 부족합니다. 공간을 비운 뒤 다시 시도하세요.'],

@@ -515,6 +515,11 @@ function registerIpc() {
 
   /* ---- 로컬 파일 ---- */
   handle('local:home', () => localfs.home());
+  /** 처음 여는 내 PC 폴더: 받은 파일이 쌓여도 되는 다운로드 폴더. 사용자 폴더는 시스템 폴더가 많아 헷갈린다 */
+  handle('local:start', () => {
+    try { const p = app.getPath('downloads'); if (fs.existsSync(p)) return p; } catch (_) {}
+    return localfs.home();
+  });
   handle('local:list', (p) => localfs.list(p));
   handle('local:parent', (p) => localfs.parent(p));
   handle('local:mkdir', (p) => fs.promises.mkdir(p));
@@ -644,15 +649,17 @@ function registerIpc() {
   /* ---- 일괄 명령 ---- */
   handle('batch:run', async (runId, profileIds, command, timeoutSec) => {
     const ctx = sshCtx();
-    await Promise.all(profileIds.map(async (pid) => {
+    return Promise.all(profileIds.map(async (pid) => { // 반환: 서버마다 성공했는지
       let prof;
       try {
         prof = store.getFull(pid);
         send('batch:result', runId, pid, { status: 'running' });
         const r = await execOnce(prof, ctx, command, (timeoutSec || 120) * 1000);
         send('batch:result', runId, pid, { status: 'done', ...r });
+        return r.code === 0;
       } catch (e) {
         send('batch:result', runId, pid, { status: 'error', error: withHint(e.message) });
+        return false;
       }
     }));
   });

@@ -118,10 +118,15 @@ const Settings = {
     return { el: el('div', el('div.inline', sel, text), preview), get };
   },
 
+  /** 한 줄. hint: 늘 보이는 짧은 설명, more: "자세히" 를 눌러야 보이는 설명 */
+  row(label, input, hint, more) {
+    return el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint || more ? el('div.hint', hint || null, more ? el('details.hint-more', el('summary', '자세히'), more) : null) : null));
+  },
+
   /** 설정 창에 들어갈 칸들 */
   form() {
     const d = { ...this.data };
-    const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
+    const row = Settings.row;
     const seg = (key, opts) => {
       const wrap = el('div.seg');
       for (const [v, label] of opts) {
@@ -172,31 +177,31 @@ const Settings = {
       dlRow,
       row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '⋯ 파일 더보기에서도 바꿀 수 있습니다.'),
       row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP·클라우드 포함 모두'], ['off', '끄기']]),
-        'IDE처럼 하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여주고, 더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP와 클라우드 저장소는 느려질 수 있습니다.'),
+        '하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여 줍니다.', '더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP와 클라우드 저장소는 느려질 수 있습니다.'),
       row('', el('label.check', remember, ' 서버마다 마지막으로 본 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),
       bak.node,
       ow.node)],
       term: ['연결 · 터미널', el('div.set-page',
       row('서버를 열 때', seg('openMode', [['both', '터미널 + 파일'], ['term', '터미널만'], ['files', '파일만']]),
-        'SSH 서버를 더블클릭하거나 [연결]을 눌렀을 때 보일 화면입니다. 연 뒤에도 탭 바로 아래 🗂 파일 · ⌨ 터미널 버튼으로 언제든 켜고 끌 수 있습니다. FTP 서버와 클라우드 저장소(S3·WebDAV)는 항상 파일만 엽니다.'),
+        'SSH 서버를 연결했을 때 보일 화면입니다.', '연 뒤에도 탭 바로 아래 🗂 파일 · ⌨ 터미널 버튼으로 언제든 켜고 끌 수 있습니다. FTP 서버와 클라우드 저장소(S3·WebDAV)는 항상 파일만 엽니다.'),
       row('', el('label.check', autoRe, ' 연결이 끊기면 자동으로 다시 연결 (터미널·파일 탭)'),
-        '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
+        null, '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
       row('터미널 단축키', seg('termStyle', [...Object.entries(TERM_STYLES).map(([m, x]) => [m, x.label]), ...(style0 === 'custom' ? [['custom', '직접 지정']] : [])]),
-        el('div', Keys.termStyleTable(),
+        '윈도우식은 Ctrl+C / Ctrl+V 로 복사·붙여넣기, 리눅스식은 Ctrl+Shift+C / Ctrl+Shift+V 입니다.', el('div', Keys.termStyleTable(),
           'Ctrl+C 는 두 방식 모두 글자를 선택했으면 복사, 아니면 실행 중인 명령을 멈춥니다. vi·screen 같은 전체 화면 프로그램 안에서는 복사·붙여넣기 말고는 Ctrl 키를 그 프로그램에 그대로 넘깁니다. 윈도우식에서 vi 의 블록 선택(Ctrl+V)은 Ctrl+Q 를 쓰세요. 키를 하나씩 바꾸려면 F1 → 단축키.')),
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
       row('', el('label.check', confirmPaste, ' 터미널에 여러 줄을 붙여넣기 전에 내용을 보여 주고 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
-        '→ 또는 End 로 전부, Ctrl+→ 로 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
+        '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
       perf: ['성능', el('div.set-page',
       row('기억할 줄 수', seg('termScrollback', [[1000, '1천'], [3000, '3천 (기본)'], [5000, '5천'], [10000, '1만'], [30000, '3만']]),
-        '터미널에서 위로 올려 볼 수 있는 지나간 출력입니다. 많을수록 메모리를 더 씁니다: 가득 찬 터미널 하나에 1천 줄마다 약 2MB. 줄이면 넘치는 줄은 지워집니다.'),
+        '터미널에서 위로 올려 볼 수 있는 지나간 출력입니다.', '많을수록 메모리를 더 씁니다: 가득 찬 터미널 하나에 1천 줄마다 약 2MB. 줄이면 넘치는 줄은 지워집니다.'),
       row('커서 깜빡임', seg('cursorBlink', [['rest', '쉬면 멈춤 (기본)'], ['on', '늘 깜빡임'], ['off', '깜빡이지 않음']]),
-        '깜빡이는 동안 CPU 를 조금씩 씁니다. "쉬면 멈춤"은 10초 동안 입력이 없으면 켜진 채로 멈추고, 키를 누르면 다시 깜빡입니다.'),
+        null, '깜빡이는 동안 CPU 를 조금씩 씁니다. "쉬면 멈춤"은 10초 동안 입력이 없으면 켜진 채로 멈추고, 키를 누르면 다시 깜빡입니다.'),
       boot.nodes)],
       security: ['보안', el('div.set-page',
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
-        '접속한 곳이 전과 같은 서버인지 확인하는 서버마다 다른 고유 키(호스트 키)입니다. 처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
+        '접속한 곳이 전과 같은 서버인지 확인하는 고유 키(호스트 키)입니다.', '처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
     return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
   },
@@ -211,8 +216,8 @@ const Settings = {
     const changed = () => was !== null && JSON.stringify(now()) !== was;
     return {
       nodes: [
-        row('파일 작업 스레드', threads, PC.win ? '한꺼번에 처리하는 파일 작업 수입니다. 느린 네트워크 드라이브를 여러 개 쓰면 늘려 보세요. 하나에 메모리를 8MB쯤 씁니다. 프로그램을 다시 켜면 적용됩니다.'
-          : 'Windows 에서만 적용됩니다.'),
+        row('파일 작업 스레드', threads, PC.win ? '프로그램을 다시 켜면 적용됩니다.' : 'Windows 에서만 적용됩니다.',
+          '한꺼번에 처리하는 파일 작업 수입니다. 느린 네트워크 드라이브를 여러 개 쓰면 늘려 보세요. 하나에 메모리를 8MB쯤 씁니다.'),
         row('그래픽 가속', el('label.check', gpu, ' 그래픽 카드로 화면 그리기'), '화면이 느리거나 끊길 때 켜 보세요. 메모리를 40MB쯤 더 씁니다. 프로그램을 다시 켜면 적용됩니다.'),
       ],
       changed,
@@ -222,7 +227,7 @@ const Settings = {
 
   /** 찾는 말이 모두 들어 있는 설정 항목 (비슷한 말도, hasWord). 이름에 그대로 있는 것 먼저. 반환 [{ tab, tabLabel, i, label }] */
   search(text, pages) {
-    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchWords(text);
     if (!words.length) return [];
     const out = [];
     for (const [tab, [tabLabel, page]] of Object.entries(pages)) {

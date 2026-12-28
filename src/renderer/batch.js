@@ -4,6 +4,19 @@
 const BatchRuns = new Map(); // runId → BatchTab
 let batchSeq = 0;
 
+/** 고를 SSH 서버가 없을 때: 그 자리에서 추가. after: 추가한 뒤 다시 그리기 */
+function noServers(after) {
+  return el('div.no-servers', el('div.muted', '등록된 SSH 서버가 없습니다.'),
+    el('button.btn.small.primary', { type: 'button', onclick: async () => { await Profiles.edit(null); after(); } }, '＋ 서버 추가'));
+}
+
+/** 여러 서버에서 실행하기 전 확인 창의 내용: 무엇을, 어느 서버에서 */
+function runWhere(profiles, what) {
+  return el('div', el('div', `다음 ${profiles.length}개 서버에서 실행합니다.`),
+    el('div.run-where', profiles.map((p) => el('div', el('span.dot', { style: { background: p.color || '#5b8def' } }), el('b', p.name || p.host), el('span.muted.small', [p.group, Profiles.addrOf(p)].filter(Boolean).join(' · '))))),
+    el('div.run-what.mono', what));
+}
+
 class BatchTab {
   constructor() {
     this.kind = 'batch';
@@ -49,7 +62,8 @@ class BatchTab {
   renderHosts() {
     this.hostList.innerHTML = '';
     const ssh = State.profiles.filter((p) => Profiles.isSSH(p));
-    if (!ssh.length) this.hostList.append(el('div.muted', 'SSH 서버가 없습니다.'));
+    this.runBtn.disabled = !ssh.length || !!this.running;
+    if (!ssh.length) this.hostList.append(noServers(() => this.renderHosts()));
     for (const [g, list] of Profiles.grouped(ssh)) {
       const gcb = el('input', { type: 'checkbox', checked: list.every((p) => this.checked.has(p.id)) });
       gcb.addEventListener('change', () => { list.forEach((p) => (gcb.checked ? this.checked.add(p.id) : this.checked.delete(p.id))); this.save(); this.renderHosts(); });
@@ -80,11 +94,11 @@ class BatchTab {
   async run() {
     const command = this.cmd.value.trim();
     const ids = State.profiles.filter((p) => Profiles.isSSH(p) && this.checked.has(p.id)).map((p) => p.id);
-    if (!command) return toast('명령을 입력하세요.', 'error');
+    if (!command) { this.cmd.focus(); return toast('명령을 입력하세요.', 'error'); }
     if (!ids.length) return toast('대상 서버를 선택하세요.', 'error');
     const noPw = ids.map((id) => Profiles.byId(id)).filter((p) => !p.has_password && !p.keyPath && !Profiles.usesList(p));
     if (noPw.length) return alertBox('비밀번호 필요', `다음 서버는 저장된 비밀번호/키가 없어 일괄 실행할 수 없습니다:\n${noPw.map((p) => '· ' + (p.name || p.host)).join('\n')}`);
-    if (ids.length > 1 && !(await confirmBox('일괄 실행', `${ids.length}개 서버에서 실행합니다:\n\n${command}`, { ok: '실행' }))) return;
+    if (ids.length > 1 && !(await confirmBox('일괄 실행', runWhere(ids.map((id) => Profiles.byId(id)), command), { ok: `${ids.length}개 서버에서 실행`, careful: true }))) return;
 
     this.history = [command, ...this.history.filter((h) => h !== command)].slice(0, 50);
     localStorage.setItem('batchHistory', JSON.stringify(this.history));
@@ -106,12 +120,13 @@ class BatchTab {
       this.cards.set(id, card);
       this.results.append(card.root);
     }
+    this.running = true;
     this.runBtn.disabled = true;
-    try { await api.call('batch:run', runId, ids, command, parseInt(this.timeout.value, 10) || 60); }
-    finally { this.runBtn.disabled = false; }
-    const vals = [...this.cards.values()];
-    const ok = vals.filter((c) => c.status.classList.contains('ok')).length;
-    toast(`일괄 실행 완료: 성공 ${ok} / ${vals.length}`, ok === vals.length ? 'ok' : 'error');
+    let done;
+    try { done = await api.call('batch:run', runId, ids, command, parseInt(this.timeout.value, 10) || 60); }
+    finally { this.running = false; this.runBtn.disabled = false; }
+    const ok = done.filter(Boolean).length; // 화면의 카드는 결과가 조금 늦게 도착할 수 있어 세지 않는다
+    toast(`일괄 실행 완료: 성공 ${ok} / ${done.length}`, ok === done.length ? 'ok' : 'error');
   }
 
   onResult(pid, r) {

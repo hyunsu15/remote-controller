@@ -68,8 +68,7 @@ const Profiles = {
     }
     if (!State.profiles.length && !q) {
       list.append(el('div.empty', '등록된 서버가 없습니다.', el('br'),
-        el('button.btn.small.primary', { style: { marginTop: '8px' }, onclick: () => this.edit(null) }, '＋ 서버 추가'), el('br'),
-        el('button.btn.small', { style: { marginTop: '6px' }, title: 'PuTTY · WinSCP · FileZilla 에 저장해 둔 서버를 가져옵니다', onclick: () => this.importApps() }, '📥 다른 프로그램에서 가져오기')));
+        el('button.btn.small', { style: { marginTop: '8px' }, onclick: () => this.edit(null) }, '＋ 서버 추가')));
     } else if (q && !list.childElementCount) {
       list.append(el('div.empty', '맞는 서버가 없습니다.', el('div.small', { style: { marginTop: '6px' } }, '바로 연결하려면 사용자@주소 로 입력하세요.', el('br'), '예) root@192.168.0.10')));
     }
@@ -148,6 +147,14 @@ const Profiles = {
     this.renderHome();
   },
 
+  /** ↑↓ 로 위아래 서버로 */
+  arrow(e) {
+    const d = { ArrowUp: -1, ArrowDown: 1 }[e.key], rows = d ? [...document.querySelectorAll('#profileList .profile')] : [], to = rows[rows.indexOf(e.currentTarget) + d];
+    if (!d || e.target !== e.currentTarget) return;
+    e.preventDefault();
+    if (to) to.focus();
+  },
+
   selId: localStorage.getItem('selServer'),
   select(id) {
     this.selId = id;
@@ -199,7 +206,7 @@ const Profiles = {
       onmousedown: () => this.select(p.id),
       onfocus: () => this.select(p.id),
       ondblclick: () => this.connectDefault(p),
-      onkeydown: (e) => { if (e.key === 'Enter') this.connectDefault(p); if (e.key === 'Delete') this.remove(p); if (e.key === 'F2') this.edit(p); },
+      onkeydown: (e) => { if (e.key === 'Enter') this.connectDefault(p); if (e.key === 'Delete') this.remove(p); if (e.key === 'F2') this.edit(p); this.arrow(e); },
       oncontextmenu: (e) => { e.preventDefault(); this.menu(p, e.clientX, e.clientY); },
     },
     el('span.dot', { style: { background: p.color || '#5b8def' } }),
@@ -243,6 +250,10 @@ const Profiles = {
         c.title = `이 서버로 탭 ${n}개가 열려 있습니다`;
       }
       const st = best.get(row.dataset.id) || '';
+      // 지금 보고 있는 서버면 [탭 보기]는 할 일이 없으므로 숨긴다. 끊겨 있으면 [다시 연결]
+      const go = row.querySelector('.go');
+      if (n) go.textContent = st === 'closed' ? '다시 연결' : '탭 보기';
+      row.classList.toggle('viewing', !!n && st !== 'closed' && !!App.active && !!App.active.profile && App.active.profile.id === row.dataset.id);
       const d = row.querySelector('.conn-dot');
       if (d.dataset.st === st) continue;
       d.dataset.st = st;
@@ -281,6 +292,8 @@ const Profiles = {
       ]),
       { label: '＋  새 탭으로 열기', action: () => App.openServer(p) },
       ...(this.isSSH(p) ? ['both', 'term', 'files'].filter((m) => m !== def).map((m) => ({ label: `＋  새 탭: ${NAME[m]}`, action: () => App.openServer(p, m) })) : []),
+      '-',
+      { label: tabs.length > 1 ? `⏏  연결 끊기 (탭 ${tabs.length}개 닫기)` : '⏏  연결 끊기 (탭 닫기)', action: () => (tabs.length > 1 ? App.closeTabs(tabs) : App.closeTab(tabs[0])) },
     ];
   },
 
@@ -504,7 +517,7 @@ const Profiles = {
     f.encoding = el('select.input', el('option', { value: 'auto' }, '자동 감지 (권장)'), State.encodings.map((e) => el('option', { value: e.id }, e.label)));
     f.encoding.value = p.encoding || 'auto';
     f.remoteDir = el('input.input', { value: p.remoteDir || '', placeholder: '(선택) /var/www  — 비우면 홈 폴더' });
-    f.localDir = el('input.input', { value: p.localDir || '', placeholder: '(선택) D:\\work — 비우면 사용자 폴더' });
+    f.localDir = el('input.input', { value: p.localDir || '', placeholder: '(선택) D:\\work — 비우면 마지막에 본 폴더, 처음에는 다운로드' });
     const pickLocal = el('button.btn.small', { type: 'button', onclick: async () => {
       const r = await api.call('dialog:openDir'); if (r) f.localDir.value = r;
     } }, '찾아보기');

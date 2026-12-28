@@ -187,12 +187,22 @@ class TerminalTab {
     this.loginPw = { ...override }; // 물어본 사용자 이름·비밀번호
     clearTimeout(this.readyTimer);
     this.readyTimer = setTimeout(() => this.markReady(), 1200);
+    this.seePrompt('');
+  }
+
+  /** "$ " 처럼 폴더가 없는 프롬프트: $ # % > 로 끝난 채 잠깐 조용하면 준비된 것으로 보고, 위의 1.2초를 다 기다리지 않는다 */
+  seePrompt(s) {
+    if (this.ready) return;
+    this.tail = ((this.tail || '') + s).slice(-200);
+    clearTimeout(this.promptTimer);
+    if (/[$#%>❯] ?$/.test(this.tail.replace(/\x1b(?:\[[\d;?]*[a-zA-Z]|\][^\x07]*\x07)/g, ''))) this.promptTimer = setTimeout(() => this.markReady(), 120);
   }
 
   markReady() {
     if (this.ready || this.pwHold || this.state !== 'open' || !this.loginPw) return;
     clearTimeout(this.readyTimer);
     this.ready = true;
+    this.tail = '';
     const ov = this.loginPw;
     this.loginPw = null;
     if (this.link) this.link.onTermReady(ov);
@@ -449,7 +459,7 @@ class TerminalTab {
     this.term.write(`\r\n\x1b[36m${'─'.repeat(side)}${label}${'─'.repeat(rest)}\x1b[0m\r\n`);
   }
 
-  openLabel() { return '● ' + Profiles.who(this.profile, this.loginUser || this.profile.username); }
+  openLabel() { return Profiles.who(this.profile, this.loginUser || this.profile.username); }
 
   setStatus(state, text) {
     this.state = state;
@@ -534,7 +544,7 @@ class TerminalTab {
     this.connect(auto === true);
   }
 
-  onData(s) { this.term.write(s); this.trackPrompt(s); }
+  onData(s) { this.term.write(s); this.trackPrompt(s); this.seePrompt(s); }
 
   /** reason: 'exit'(사용자가 exit/logout) | 'lost'(연결 끊김) */
   onExit(msg, reason) {
@@ -544,7 +554,7 @@ class TerminalTab {
     const byUser = reason === 'exit';
     this.setStatus('closed', byUser ? '셸 종료' : '연결 끊김');
     // 프롬프트도 못 보고 바로 끝난 셸: 터미널을 막아 둔 계정(SFTP 전용)
-    clearTimeout(this.readyTimer);
+    clearTimeout(this.readyTimer); clearTimeout(this.promptTimer); this.tail = '';
     if (!this.ready && this.link) this.link.onTermFail(this.loginPw, byUser && !this.pwHold, msg);
     const wait = byUser ? 0 : this.retry.start();
     this.term.write(`\r\n\x1b[33m[${msg}]\x1b[0m \x1b[90m${this.retryText(wait)}\x1b[0m\r\n`);
@@ -572,7 +582,7 @@ class TerminalTab {
       if (!ok) { if (files) files.editsTold = false; return false; }
     }
     this.retry.stop();
-    clearTimeout(this.readyTimer);
+    clearTimeout(this.readyTimer); clearTimeout(this.promptTimer);
     this.ro.disconnect();
     if (this.dock) await this.dock.dispose();
     if (this.termId) { TermRegistry.delete(this.termId); await api.call('term:close', this.termId).catch(() => {}); }

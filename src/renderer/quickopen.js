@@ -135,15 +135,16 @@ const QuickOpen = {
       else if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); choose(ev.ctrlKey ? 'open' : ev.shiftKey ? 'transfer' : 'go'); }
     });
 
+    const other = pane.tab.local && pane.tab.remote ? (pane.isRemote ? pane.tab.local : pane.tab.remote) : null;
     modal({
       title: `🔍 이름으로 찾기 — ${pane.isRemote ? '서버' : '내 PC'}, 하위 폴더까지`,
       width: 820,
       body: el('div', input, status, list,
         el('div.hint', '단어를 띄어 쓰면 모두 들어간 것만, 경로(service/impl)나 줄임말(usi → UserServiceImpl)로도 찾습니다.'),
         el('div.hint', 'Enter: 이동 · Ctrl+Enter: 열기 · Shift+Enter: ' + (pane.isRemote ? '다운로드' : '업로드') + ' · .git / node_modules 등은 제외')),
-      buttons: [{ label: '닫기', value: null }],
+      buttons: [other && other.cwd && { label: `${other.isRemote ? '서버' : '내 PC'}에서 찾기`, value: 'other' }, { label: '닫기', value: null }].filter(Boolean),
       onOpen: (_box, close) => { closeFn = close; },
-    });
+    }).then((r) => { if (r === 'other') this.open(other, input.value); });
     setTimeout(() => input.focus(), 0);
     load(false);
   },
