@@ -5,11 +5,19 @@
  *  - 그래도 터미널에서 돌던 프로그램은 같이 끝난다
  *  - 직접 끝낸 것(exit, Ctrl+D)과 저절로 끝난 것을 구분한다
  */
-const { execFileSync } = require('child_process');
+const { execFileSync, fork } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { LocalTerminal, shells } = require('../src/main/localterm');
+
+// 스스로 끝내면 아직 닫히지 않은 콘솔을 기다리다 멈출 때가 있다. 자식에서 점검하고 결과를 받으면 바로 끝낸다
+if (!process.send) {
+  const kid = fork(__filename);
+  kid.on('message', (m) => { process.exitCode = m.failed ? 1 : 0; kid.kill('SIGKILL'); });
+  kid.on('exit', (_c, sig) => { if (process.exitCode === undefined) process.exitCode = sig ? 2 : 1; });
+  return;
+}
 
 let failed = 0;
 const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : '  → ' + JSON.stringify(info)}`); };
@@ -58,7 +66,8 @@ async function ending(shell, bad) {
   execFileSync('taskkill', ['/f', '/pid', String(b.pty.pid)]); // 쉬는 중에 밖에서 끝냄
   c.write('ping -n 60 127.0.0.1\r'); await sleep(300); c.inputAt -= 20 * 60000; // 20분 전에 친 명령이 도는 중
   execFileSync('taskkill', ['/f', '/pid', String(c.pty.pid)]);
-  await until(() => a.ended && b.ended && c.ended);
+  // 명령이 도는 채로 셸이 죽으면 윈도우가 콘솔을 닫는 데 하나에 1~12초 걸린다. 여러 개면 차례로 닫혀 더 늦다
+  await until(() => a.ended && b.ended && c.ended, 60000);
   check(`${shell}: 실패한 명령 뒤의 exit 도 직접 끝낸 것`, a.ended && a.ended[1] === 'exit', a.ended);
   check(`${shell}: 쉬는 중에 죽으면 저절로 끝난 것`, b.ended && b.ended[1] === 'crash' && /예기치 않게.*코드 1$/.test(b.ended[0]), b.ended);
   check(`${shell}: 명령 중에 죽어도, 쉰 시간 표시`, c.ended && c.ended[1] === 'crash' && /마지막 입력 20분 뒤/.test(c.ended[0]), c.ended);
@@ -74,5 +83,5 @@ async function ctrlD() {
 (async () => {
   try { await Promise.all([closing(), ending('powershell', 'dir C:\\없는폴더'), ending('cmd', 'dir C:\\없는폴더'), ctrlD()]); } catch (e) { failed++; console.log('중단: ' + e.stack); }
   console.log(failed ? '실패 ' + failed : '모두 통과');
-  process.exit(failed ? 1 : 0);
+  process.send({ failed });
 })();

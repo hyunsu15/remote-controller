@@ -61,7 +61,7 @@ T.run(async ({ win, js, until, wait, quiet, sleep, type, shot, check }) => {
   const both = `App.active?.dock?.files?.state==='open' && App.active.dock.files.remote.view.length && App.active.dock.files.local.entries.length`;
   try {
     win.setSize(1280, 800); win.show(); win.focus();
-    await until(`document.querySelectorAll('.profile').length === 2`);
+    await until(`document.querySelectorAll('.profile').length === 2`); await js(`Settings.set('editorDefault', 'external'); true`); // 내장 편집기로 고칠 때의 보관은 gui-editor.js 에서
     await js(`localStorage.setItem('relayNoAsk', '1'); App.goServer(Profiles.byId('a')); true`); await until(both, 15000); await js(`document.querySelector('.srv-tip button')?.click(); true`); await quiet();
 
     // 고치기 전 내용

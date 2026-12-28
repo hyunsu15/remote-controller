@@ -75,10 +75,11 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   function helpers(win) {
     const wc = win.webContents;
     const js = (c) => wc.executeJavaScript(c, true);
-    const until = (c, ms) => wait(() => js(`!!(${c})`), ms);
+    const until = (c, ms) => wait(typeof c === 'function' ? c : () => js(`!!(${c})`), ms);
     /** 앱이 조용해질 때까지: 요청이 없고 화면이 calm ms 동안 그대로면 끝. 길어도 max 까지 */
     const quiet = async (max = 3000, calm = 90) => {
       const t = Date.now();
+      await js('window.__changed = performance.now(); true'); // 방금 보낸 키·클릭이 화면에 닿을 틈을 준다
       await wait(async () => pending === 0 && await js(`performance.now() - (window.__changed || 0) > ${calm}`), max);
       return Date.now() - t;
     };
