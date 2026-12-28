@@ -9,7 +9,7 @@ const { execFileSync, fork } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { LocalTerminal, shells } = require('../src/main/localterm');
+const { LocalTerminal, shells, settled } = require('../src/main/localterm');
 
 // 스스로 끝내면 아직 닫히지 않은 콘솔을 기다리다 멈출 때가 있다. 자식에서 점검하고 결과를 받으면 바로 끝낸다
 if (!process.send) {
@@ -83,8 +83,17 @@ async function ctrlD() {
   check('bash: Ctrl+D 는 직접 끝낸 것', t.ended && t.ended[1] === 'exit', t.ended);
 }
 
+/** 앱을 끌 때: 셸이 끝났다는 알림을 받은 뒤에 끝낸다. 꺼지는 중에 오면 node-pty 가 앱을 죽인다 */
+async function quitting() {
+  let ended = 0; const list = [await open('cmd'), await open('cmd')];
+  for (const t of list) { t.pty.onExit(() => ended++); t.close(); }
+  const t0 = Date.now(); await settled(8000);
+  check('앱을 끌 때 셸이 모두 끝나기를 기다림', ended === 2, { ended, ms: Date.now() - t0 });
+  const t1 = Date.now(); await settled(); check('열린 셸이 없으면 기다리지 않음', Date.now() - t1 < 20, Date.now() - t1);
+}
+
 (async () => {
-  try { await Promise.all([closing(), ending('powershell', 'dir C:\\없는폴더'), ending('cmd', 'dir C:\\없는폴더'), ctrlD()]); } catch (e) { failed++; console.log('중단: ' + e.stack); }
+  try { await Promise.all([closing(), ending('powershell', 'dir C:\\없는폴더'), ending('cmd', 'dir C:\\없는폴더'), ctrlD()]); await quitting(); } catch (e) { failed++; console.log('중단: ' + e.stack); }
   console.log(failed ? '실패 ' + failed : '모두 통과');
   process.send({ failed });
 })();

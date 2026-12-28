@@ -680,13 +680,14 @@ if (!gotLock) {
     registerIpc();
     createWindow();
   });
-  app.on('window-all-closed', () => {
+  app.on('window-all-closed', async () => {
     if (scheduler) scheduler.stop();
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();
     for (const t of tails.values()) t.stop();
     edits.stopAll();
     for (const f of fsSess.values()) f.close();
+    await require('./localterm').settled(); // 창은 이미 닫혔다
     app.quit();
   });
 }

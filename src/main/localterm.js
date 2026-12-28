@@ -107,6 +107,22 @@ function quietWorker(p) {
   if (w && typeof w.on === 'function') w.on('error', () => {});
 }
 
+/**
+ * 셸이 끝났다는 알림이 앱이 꺼지는 중에 오면 node-pty 가 앱을 강제로 죽인다 (conpty.cc 의 Napi::Error::Fatal).
+ * 그래서 끌 때는 닫은 셸들이 끝날 때까지 기다린다. 보통 0.1초쯤이고, 끝나지 않는 셸이 있어도 ms 까지만.
+ */
+const alive = new Set();
+function watchExit(p) {
+  alive.add(p);
+  p.onExit(() => alive.delete(p));
+}
+async function settled(ms = 1500) {
+  if (!alive.size) return;
+  const end = Date.now() + ms;
+  while (alive.size && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 30)); // 알린 스레드가 마저 끝나게
+}
+
 const EXIT_WAIT = 10000; // 입력한 지 이 안에 끝나면 그 입력(exit)으로 끝낸 것으로 본다
 
 class LocalTerminal {
@@ -144,6 +160,7 @@ class LocalTerminal {
     } catch (e) { throw new Error(`${sh.label} 을(를) 실행하지 못했습니다: ${e.message}`); }
     noLateKill(this.pty);
     quietWorker(this.pty);
+    watchExit(this.pty);
     this.shell = sh;
     let tail = '';
     this.pty.onData((s) => {
@@ -209,4 +226,4 @@ class LocalTerminal {
   }
 }
 
-module.exports = { LocalTerminal, shells, cdCommand };
+module.exports = { LocalTerminal, settled, shells, cdCommand };

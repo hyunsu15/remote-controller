@@ -72,9 +72,12 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     fs.writeFileSync(path.join(OUT, 'result.txt'), log.join('\n') + '\n');
     fs.writeFileSync(path.join(OUT, 'times.txt'), times.sort((a, b) => b[0] - a[0]).map(([ms, l]) => `${String(ms).padStart(6)}ms ${l}`).join('\n') + '\n');
     console.log(log.join('\n'));
+    app.quit = () => {}; // 창이 닫혀 앱이 먼저 꺼지면 실패한 테스트도 코드 0 으로 끝난다
     if (win && !win.isDestroyed()) win.destroy();
     process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} });
-    app.exit(code ?? (failed ? 1 : 0));
+    const bye = () => app.exit(code ?? (failed ? 1 : 0));
+    const lt = require.cache[require.resolve('../../src/main/localterm')]; // 앱과 똑같이 셸이 끝나기를 기다린다
+    if (lt) lt.exports.settled().then(bye, bye); else bye();
   };
 
   function helpers(win) {
