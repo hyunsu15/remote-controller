@@ -182,7 +182,7 @@ const Settings = {
         '◀ 다운로드 버튼·F6·우클릭 다운로드에 적용됩니다. 내 PC 패널로 끌어다 놓으면 놓은 곳으로 받습니다.'),
       dlRow,
       row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '⋯ 파일 더보기에서도 바꿀 수 있습니다.'),
-      row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP·클라우드 포함 모두'], ['off', '끄기']]),
+      row('폴더 한 줄로 합쳐 보기', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP·클라우드 포함 모두'], ['off', '끄기']]),
         '하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여 줍니다.', '더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP와 클라우드 저장소는 느려질 수 있습니다.'),
       row('', el('label.check', xferAlert, ' 전송을 작업 표시줄에 표시하고, 끝나면 알리기'),
         null, '보내거나 받는 동안 작업 표시줄 아이콘에 진행률이 보이고, 실패하면 빨갛게 바뀝니다. 다른 창을 보고 있을 때 끝나면 깜빡이고, 10초 넘게 걸린 것은 ' + PC.os + ' 알림으로도 알립니다.'),
@@ -201,7 +201,8 @@ const Settings = {
       row('', el('label.check', confirmPaste, ' 터미널에 여러 줄을 붙여넣기 전에 내용을 보여 주고 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
-      perf: ['성능', el('div.set-page',
+      perf: ['고급', el('div.set-page',
+      el('div.hint', '보통은 바꾸지 않아도 됩니다.'),
       row('기억할 줄 수', seg('termScrollback', [[1000, '1천'], [3000, '3천 (기본)'], [5000, '5천'], [10000, '1만'], [30000, '3만']]),
         '터미널에서 위로 올려 볼 수 있는 지나간 출력입니다.', '많을수록 메모리를 더 씁니다: 가득 찬 터미널 하나에 1천 줄마다 약 2MB. 줄이면 넘치는 줄은 지워집니다.'),
       row('커서 깜빡임', seg('cursorBlink', [['rest', '쉬면 멈춤 (기본)'], ['on', '늘 깜빡임'], ['off', '깜빡이지 않음']]),
@@ -224,8 +225,8 @@ const Settings = {
     const changed = () => was !== null && JSON.stringify(now()) !== was;
     return {
       nodes: [
-        row('파일 작업 스레드', threads, PC.win ? '프로그램을 다시 켜면 적용됩니다.' : 'Windows 에서만 적용됩니다.',
-          '한꺼번에 처리하는 파일 작업 수입니다. 느린 네트워크 드라이브를 여러 개 쓰면 늘려 보세요. 하나에 메모리를 8MB쯤 씁니다.'),
+        row('동시에 처리할 파일 작업 수', threads, PC.win ? '프로그램을 다시 켜면 적용됩니다.' : 'Windows 에서만 적용됩니다.',
+          '느린 네트워크 드라이브를 여러 개 쓰면 늘려 보세요. 하나에 메모리를 8MB쯤 씁니다.'),
         row('그래픽 가속', el('label.check', gpu, ' 그래픽 카드로 화면 그리기'), '화면이 느리거나 끊길 때 켜 보세요. 메모리를 40MB쯤 더 씁니다. 프로그램을 다시 켜면 적용됩니다.'),
       ],
       changed,
@@ -298,8 +299,8 @@ const Settings = {
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
     try { await bak.save(); } catch (e) { return toast('이전 버전 보관 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
     let restart = false;
-    try { restart = await boot.save(); } catch (e) { return toast('성능 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
-    if (restart) toast('설정을 저장했습니다. 스레드 수와 그래픽 가속은 프로그램을 다시 켜면 적용됩니다.', 'ok', 5000);
+    try { restart = await boot.save(); } catch (e) { return toast('고급 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
+    if (restart) toast('설정을 저장했습니다. 파일 작업 수와 그래픽 가속은 프로그램을 다시 켜면 적용됩니다.', 'ok', 5000);
     else toast('설정을 저장했습니다.', 'ok', 1500);
   },
 };

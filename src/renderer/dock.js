@@ -63,7 +63,7 @@ class Dock {
       onclick: () => this.termCd(this.filesDir()),
       onmouseenter: (e) => { e.currentTarget.title = this.cdTitle(); },
       title: this.cdTitle(),
-    }, '📂 터미널을 이 폴더로');
+    }, '📂 터미널도 이 폴더로 이동');
     this.followBtn = el('button.btn.small', { onclick: (e) => this.followMenu(e) });
     this.drawFollow();
     // [🗂 파일][⌨ 터미널] 켜기/끄기

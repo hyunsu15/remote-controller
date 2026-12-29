@@ -403,7 +403,7 @@ class LocalTerms {
   moreItems(btn) {
     const L = this.dock, dock = L.menuItems('term'), t = this.active;
     return [
-      L.both && this.bar.classList.contains('narrow') && { label: '📂 터미널을 이 폴더로', action: () => L.termCd(L.filesDir()) },
+      L.both && this.bar.classList.contains('narrow') && { label: '📂 터미널도 이 폴더로 이동', action: () => L.termCd(L.filesDir()) },
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => t.find.open() },
       { label: '이 터미널의 셸 바꾸기', sub: t.shellItems() },
       { label: '⟳ 새로 시작', key: Keys.label('app.reconnect'), action: () => t.askReconnect() },
