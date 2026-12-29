@@ -58,7 +58,7 @@ async function hooks(label, proto, port, enc, extra) {
   const p = pf(proto, port, label), f = await connect(p);
   const b = new BackupStore({ dir: path.join(dir, 'h' + port), seal: (s) => s, unseal: (s) => s });
   const T = (n, fn) => t(`${label}: ${n}`, fn);
-  const BIG = (proto === 'ftp' ? 60 : 24) * 1024 * 1024; // 보관하는 도중을 볼 수 있을 만큼 (FTP 는 더 빨라서 크게)
+  const BIG = (proto === 'ftp' ? 60 : 24) * 1024 * 1024; // 보관하는 도중을 볼 수 있을 만큼. FTP 는 진행률이 0.5초마다 와서, 시험 서버가 1초에 20MB 까지만 보낸다 (빠른 컴퓨터에서 그 전에 끝나지 않게)
   const put = (d, rel, x, min = -60) => { const q = path.join(d, rel); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, x); const at = new Date(Date.now() + min * 60000); fs.utimesSync(q, at, at); return q; };
   const get = (d, rel) => { try { return fs.readFileSync(path.join(d, rel), 'utf8'); } catch (_) { return null; } };
   const kept = async (rp) => Promise.all(b.list({ path: rp }).map(async (x) => x.reason + ':' + (await b.read(x.id)).toString()));
@@ -189,10 +189,11 @@ const ftpRoot = mk('rm-bakftp-');
 async function startFtp(extra) {
   const py = `import sys
 from pyftpdlib.authorizers import DummyAuthorizer
-from pyftpdlib.handlers import FTPHandler
+from pyftpdlib.handlers import FTPHandler, ThrottledDTPHandler
 from pyftpdlib.servers import FTPServer
 a = DummyAuthorizer(); a.add_user("test", "\ud14c\uc2a4\ud2b8pw", sys.argv[1], perm="elradfmwMT")
-FTPHandler.authorizer = a; FTPHandler.encoding = "utf8"
+class Slow(ThrottledDTPHandler): write_limit = 20 * 1048576
+FTPHandler.dtp_handler = Slow; FTPHandler.authorizer = a; FTPHandler.encoding = "utf8"
 FTPServer(("127.0.0.1", 2472), FTPHandler).serve_forever()`;
   const c = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-c', py, ftpRoot], { stdio: 'ignore' });
   let dead = false; c.on('error', () => { dead = true; }); c.on('exit', () => { dead = true; });
