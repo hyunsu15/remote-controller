@@ -165,7 +165,10 @@ const Transfers = {
     let row = this.rows.get(j.id);
     if (!row) {
       // 버튼은 상태가 바뀔 때만 새로 그린다 (진행률을 고칠 때마다 바뀌면 누르는 순간 사라져 안 눌린다)
-      row = el('div.xrow', el('div.xmain'), el('div.xact'));
+      row = el('div.xrow', {
+        ondblclick: (e) => { if (!e.target.closest('button')) this.show(this.jobs.get(j.id)); },
+        oncontextmenu: (e) => { e.preventDefault(); this.rowMenu(e, this.jobs.get(j.id)); },
+      }, el('div.xmain'), el('div.xact'));
       this.rows.set(j.id, row);
       $('#xferList').prepend(row);
     }
@@ -210,6 +213,38 @@ const Transfers = {
     }
   },
 
+  /** 내 PC 에 받은 것: 탐색기에서 그 자리를 보여 준다. 서버로 보낸 것: 그 폴더를 연다 */
+  async show(j) {
+    if (!j || j.status !== 'done') return;
+    if (j.out) return this.reveal(j);
+    const tab = !isLocalJob(j) && FilesTabs.get(j.tabUid), pane = tab && tab.remote;
+    if (isLocalJob(j)) return this.reveal({ out: j.destDir });
+    if (!pane) return toast('이 전송을 시작한 파일 탭이 닫혀 있습니다.', 'info');
+    const top = App.tabs.find((t) => t === tab || (t.dock && t.dock.panel === tab));
+    if (top) App.activate(top);
+    await pane.go(j.destDir);
+    pane.selectByPath(pane.join(j.destDir, j.savedAs || j.name));
+  },
+  async reveal(j) {
+    if (!(await api.call('local:exists', j.out))) return toast('그 자리에 없습니다. 옮겼거나 지웠을 수 있습니다: ' + j.out, 'error', 5000);
+    return api.call('local:reveal', j.out);
+  },
+  async openFile(j) { try { await api.call('local:open', j.out); } catch (e) { toast('열기 실패: ' + e.message, 'error', 6000); } },
+
+  rowMenu(e, j) {
+    if (!j) return;
+    const done = j.status === 'done', again = ['error', 'cancelled'].includes(j.status);
+    showMenu(e.clientX, e.clientY, tidyMenu([
+      done && j.out && !j.isDir && { label: '파일 열기', action: () => this.openFile(j) },
+      done && { label: j.out || isLocalJob(j) ? `폴더 열기 (${PC.files})` : '서버의 그 폴더로 가기', action: () => this.show(j) },
+      LIVE.includes(j.status) && { label: '취소', action: () => api.call('xfer:cancel', j.id) },
+      again && { label: '다시 시도', action: () => this.retry([j]) },
+      '-',
+      j.error && { label: '오류 내용 복사', action: () => api.call('clip:write', `${j.name}: ${j.error}`) },
+      { label: '받는 쪽 경로 복사', action: () => api.call('clip:write', j.out || j.destDir) },
+    ]));
+  },
+
   /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 알리지 않는다 */
   tellDone(j) {
     const key = [j.tabUid, j.direction, j.destDir].join('|');
@@ -232,6 +267,11 @@ const Transfers = {
       const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
       const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs;
       const text = `✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}`;
+      if (done[0].out) {
+        const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label);
+        const t = toast([text, el('div.toast-btns', B('폴더 열기', () => this.reveal(done[0])), done.length === 1 && !done[0].isDir && done[0].out !== done[0].destDir ? B('파일 열기', () => this.openFile(done[0])) : null)], 'ok', 7000);
+        return t;
+      }
       const pane = j.direction === 'scopy' && (FilesTabs.get(j.tabUid) || {}).remote;
       if (!pane || pane.cwd === j.destDir) return toast(text, 'ok', renamed ? 5000 : 2500);
       const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); pane.go(j.destDir); } }, '그 폴더 열기'))], 'ok', 7000);

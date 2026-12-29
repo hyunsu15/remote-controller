@@ -119,6 +119,7 @@ class TransferManager {
         changed: 0, deleted: 0, // 폴더 동기화
         backing: false, bakFailed: 0, bigNote: '', // 이전 내용 보관: 하는 중, 못 해서 건드리지 않은 파일 수, 커서 보관하지 않은 파일
         redo: opts.redo || new Set(), noBackup: !!opts.noBackup,
+        out: '', // 내 PC 에 받은 파일·폴더의 진짜 경로 (받기, 내 PC 안 복사·이동)
         current: '', startedAt: 0, endedAt: 0,
         srcMtime: it.mtime || 0,
         // 텍스트 파일 내용 변환 {remote, local, exts} | null
@@ -920,6 +921,7 @@ class TransferManager {
     } else {
       plan.push({ src: job.src, dst: rootDst, size: job.totalBytes, mtime: job.srcMtime });
     }
+    job.out = job.item.plan ? job.destDir : rootDst;
 
     const busy = (p) => this.writing.has(this.writeKey(job, p));
     const failed = await this.eachFile(job, plan, async (item, x) => {
@@ -933,7 +935,7 @@ class TransferManager {
         if (job.item.plan && st.isDirectory()) throw new Error('같은 이름의 폴더가 이미 있습니다: ' + dst);
         const r = await this.resolveConflict(job, item, dst, { size: st.size, mtime: st.mtimeMs }, () => path.basename(uniqueLocal(dst, busy)));
         if (r === 'skip') { job.skipped++; x.at(item.size); return; }
-        if (r === 'rename') { dst = uniqueLocal(dst, busy); await x.hold(dst); this.noteRename(job, path.basename(dst)); }
+        if (r === 'rename') { dst = uniqueLocal(dst, busy); if (!job.isDir && !job.item.plan) job.out = dst; await x.hold(dst); this.noteRename(job, path.basename(dst)); }
         if (r === 'resume' && !convertThis && st.size < item.size) offset = st.size; // 변환 대상은 처음부터
       }
       x.ready();
