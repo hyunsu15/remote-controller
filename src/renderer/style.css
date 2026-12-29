@@ -417,7 +417,8 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .conn-fail-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 6px; }
 .conn-fail-msg { color: var(--err); overflow-wrap: anywhere; user-select: text; }
 .conn-fail-hint { margin-top: 4px; white-space: pre-wrap; user-select: text; }
-.conn-fail-steps { margin: 8px 0 0; padding-left: 1.5rem; line-height: 1.6; user-select: text; }
+.form-intro b { color: var(--strong); }
+.conn-fail-steps { text-align: left; margin: 8px 0 0; padding-left: 1.5rem; line-height: 1.6; user-select: text; }
 .conn-fail-btns { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
 .conn-fail-raw { margin-top: 8px; font-size: .85rem; color: var(--fg2); }
 .conn-fail-raw summary { cursor: pointer; }

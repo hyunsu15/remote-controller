@@ -523,7 +523,7 @@ const Profiles = {
       title: `${p.name || p.host} — 로그인하지 못했습니다`,
       width: 520,
       body: el('div',
-        el('div.err.auth-msg', this.failText(p, message)),
+        el('div.err.auth-msg', this.failText(p, message).replace(/서버 편집의 "로그인 방법"에서 키 파일을 고르세요|다시 연결한 뒤 (?=\[🔑)/, (s) => (s[0] === '서' ? '아래 [🔑 키 파일로 로그인…]을 누르세요' : '아래 '))),
         el('div.field-label', `${p.host} 의 ${L.user}`), user,
         isTemp ? null : el('div.hint', '고치면 접속된 뒤 서버 정보에도 저장합니다.'),
         pwPart, keyPart, K ? swap : null),
@@ -746,7 +746,7 @@ const Profiles = {
     const testOut = el('span.small.conn-test-out');
     const testBtn = el('button.btn.small', { type: 'button', onclick: () => testConn() }, '🔌 연결 테스트');
     const body = el('div.form', groupList,
-      isNew ? el('div.form-intro', rich(`서버를 준 곳(회사 담당자, 호스팅·클라우드 업체)에서 받은 ${hot('주소 · 사용자 · 비밀번호(또는 키 파일)')}를 넣으세요.`)) : null,
+      isNew ? el('div.form-intro', '서버를 준 곳(회사 담당자, 호스팅·클라우드 업체)에서 받은 ', el('b', '주소 · 사용자 · 비밀번호(또는 키 파일)'), '를 넣으세요.') : null,
       row('연결 방식', f.protocol),
       hostRow, urlRow, regionRow, bucketRow, styleRow,
       userRow, modeRow,
