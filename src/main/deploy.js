@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 배포 도우미: 서버 자동화 스크립트의 @upload @backup @check @log 를 실행하고, 이전 버전으로 되돌린다.
+ * 배포 도우미: 서버 자동화 스크립트의 @local @upload @backup @check @log 를 실행하고, 이전 버전으로 되돌린다.
  *  - DeployRuns   : 실행마다 userData/deploys/<id>.json 하나. 서버별 진행 상황과 건드린 파일, 백업 번호를 적어 둔다
  *  - DeployTarget : 서버 한 곳에서의 실행. scripts.js 의 Automation 이 단계마다 부른다
  * 원칙: 백업과 기록을 남기지 못하면 쓰지 않는다. 되돌리기는 사용자가 누를 때만 하고, 폴더는 지우지 않는다.
@@ -14,11 +14,13 @@ const enc = require('./encoding');
 const { createRemoteFS, normRemote } = require('./remotefs');
 const { serverKey } = require('./editor');
 const { parseSteps, makeResolver, toRegex, stripAnsi } = require('./scripts');
-const { isDeploy, logMark, scanLocal, SHELL_STEPS } = require('./deploysteps');
+const { isDeploy, logMark, scanLocal, prepCount, localCwd, localLimit, firstBuild, checkDirs, SHELL_STEPS } = require('./deploysteps');
+const { runLocal, cdTarget } = require('./localstep');
 
 const DAY = 24 * 60 * 60 * 1000;
 const KEEP_RUNS = 500;
 const POLL_MS = 700; // @log 가 파일 크기를 확인하는 간격
+const LOCAL_OUT = 8000; // 내 PC 명령의 출력은 끝부분만 남긴다
 const FINAL = { done: 'ok', error: 'error', stopped: 'stopped' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,8 +57,8 @@ async function learnNames(f, paths) {
 
 /* ================= 서버 한 곳에서의 실행 ================= */
 class DeployTarget {
-  constructor(runs, run, srv, { profile, session, resolve, ctx }) {
-    Object.assign(this, { runs, run, srv, profile, session, resolve, ctx });
+  constructor(runs, run, srv, { script, profile, session, resolve, ctx }) {
+    Object.assign(this, { runs, run, srv, script, profile, session, resolve, ctx });
     this.redact = redactor(profile, session.password);
     this.marks = new Map(); // 로그 파일 → 읽기 시작할 곳
     this.last = new Map();  // 서버 경로 → 우리가 마지막으로 본 크기·수정 시간
@@ -107,6 +109,8 @@ class DeployTarget {
 
   abort() {
     this.stopNow();
+    if (this.run.single) this.runs.stopLocal(this.run.id);
+    if (this.local) this.local.stop();
     try { if (this.fs) this.fs.abortTransfers(); } catch (_) {}
     try { if (this.stream) this.stream.close(); } catch (_) {}
   }
@@ -116,6 +120,8 @@ class DeployTarget {
     this.auto = auto;
     this.srv.startedAt = Date.now();
     this.runs.touch(this.run);
+    // 터미널에서 바로 실행했을 때는 여기서 빌드한다. 스크립트 창과 예약은 접속하기 전에 이미 끝냈다
+    if (prepCount(auto.steps)) await this.io(this.runs.prepare(this.run, this.script, [this.profile], (l, cmd) => { this.echo(l, cmd); if (cmd) this.progress('내 PC 에서 실행 중: ' + l); }));
     if (!auto.steps.some((s) => ['upload', 'backup', 'log'].includes(s.t))) return;
     // 터미널이 방금 접속에 성공한 비밀번호 그대로 (다시 묻지 않는다)
     const p = { ...this.profile, protocol: 'ssh' };
@@ -126,7 +132,7 @@ class DeployTarget {
     this.runs.creds.set(this.srv.key, this.session.password);
     // 명령을 실행하기 전의 단계들은 미리 다 확인한다 (첫 파일을 올린 뒤에야 둘째 경로가 틀린 걸 알지 않게)
     for (const s of auto.steps) {
-      if (SHELL_STEPS.includes(s.t)) break;
+      if (SHELL_STEPS.includes(s.t) || (s.t === 'local' && auto.steps.indexOf(s) >= prepCount(auto.steps))) break;
       if (s.t === 'upload') await this.planUpload(s);
       if (s.t === 'backup') await this.needFile(s);
     }
@@ -150,10 +156,26 @@ class DeployTarget {
   }
 
   async exec(s) {
+    if (s.t === 'local') return this.localCmd(s);
     if (s.t === 'upload') return this.upload(s);
     if (s.t === 'backup') return this.backup(s);
     if (s.t === 'check') return this.check(s);
     if (s.t === 'log') return this.log(s);
+  }
+
+  /** 내 PC 명령의 출력을 터미널에 */
+  echo(line, cmd) { this.session.send('term:data', this.session.id, `\r\x1b[K${cmd ? `\x1b[36m[내 PC] ${this.redact(line)}\x1b[0m` : this.redact(line)}\r\n`); }
+
+  /** 뒤쪽에 있거나 {host} 를 쓰는 @local: 서버마다 그 순서에 */
+  async localCmd(s) {
+    const steps = this.auto.steps, i = steps.indexOf(s), cmd = this.resolve(s.arg);
+    if (i < prepCount(steps) || cdTarget(cmd)) return; // 접속하기 전에 했거나, 폴더만 옮기는 줄
+    this.echo(cmd, true);
+    let last = '';
+    this.local = runLocal(cmd, { cwd: localCwd(steps, i, this.resolve), timeoutMs: localLimit(steps, i), onLine: (l) => { l = stripAnsi(l); if (l.trim()) last = l.trim(); this.echo(l); } });
+    const code = await this.io(this.local.done).finally(() => { this.local = null; });
+    this.note(`내 PC 명령 ${code === 0 ? '성공' : `실패 (종료 코드 ${code})`}: ${cmd}`, code === 0 ? 36 : 31);
+    if (code !== 0) throw new Error(`내 PC 명령이 실패했습니다 (종료 코드 ${code}): ${cmd}${last ? ' — ' + last.slice(0, 200) : ''}`);
   }
 
   /** 끝난 뒤 정리. 실패해도 오류를 내지 않는다 */
@@ -412,6 +434,7 @@ class DeployRuns {
     this.active = new Set(); // 배포하거나 되돌리는 중인 서버
     this.creds = new Map();  // 이번에 켠 동안 접속에 성공한 비밀번호 (저장하지 않는 서버도 되돌릴 수 있게, 메모리에만)
     this.plans = new Map();
+    this.preps = new Map();  // 실행 번호 → 접속하기 전에 하는 내 PC 명령
     this.load();
   }
 
@@ -428,6 +451,7 @@ class DeployRuns {
         // 배포하는 중에 앱이 꺼졌다
         r.status = 'stopped';
         r.endedAt = r.endedAt || r.startedAt;
+        if (r.local && r.local.status === 'running') Object.assign(r.local, { status: 'stopped', message: '실행하는 중에 프로그램이 꺼졌습니다.' });
         for (const s of r.servers) {
           if (s.status === 'waiting') Object.assign(s, { status: 'skipped', message: '시작하지 않음' });
           if (s.status === 'running') Object.assign(s, { status: 'stopped', message: '배포하는 중에 프로그램이 꺼졌습니다.' });
@@ -467,20 +491,27 @@ class DeployRuns {
   }
 
   /* ---------------- 실행 ---------------- */
-  /** 접속하지 않고 알 수 있는 것을 모두 확인: 문법(줄 번호), 내 PC 파일. 잘못이 있으면 오류 */
-  async check(script, profiles = []) {
-    const steps = parseSteps(script.content);
+  /**
+   * 접속하지 않고 알 수 있는 것을 모두 확인: 문법(줄 번호), 내 PC 파일. 잘못이 있으면 오류.
+   * 빌드(@local)가 만들 파일은 아직 없어도 된다. built: 접속하기 전의 빌드가 끝난 뒤
+   */
+  async check(script, profiles = [], { built } = {}) {
+    const steps = parseSteps(script.content), prep = prepCount(steps);
+    if (!built) checkDirs(steps);
+    const made = built ? prep + firstBuild(steps.slice(prep)) : firstBuild(steps); // 이 단계 뒤의 파일은 새로 만들어질 수 있다
     const uploads = new Map();
     for (const p of profiles.length ? profiles : [null]) {
       const resolve = p ? makeResolver({ profile: p }) : (s) => s;
       for (const s of steps.filter((x) => x.t === 'upload')) {
         const local = resolve(s.local), remote = resolve(s.remote), key = local + '\n' + remote;
         if (uploads.has(key) || (!p && /\{(user|host|port)\}/.test(local))) continue;
+        if (steps.indexOf(s) > made) { uploads.set(key, { line: s.line, local, remote, late: true }); continue; }
         const f = await scanLocal(local, s.line);
         uploads.set(key, { line: s.line, local: f.local, remote, dir: f.dir, files: f.files.length, bytes: f.bytes });
       }
     }
-    return { deploy: isDeploy(steps), oneByOne: oneByOne(script, steps), uploads: [...uploads.values()] };
+    const locals = steps.map((s, i) => ({ cmd: s.arg, once: i < prep, local: s.t === 'local' })).filter((x) => x.local && !cdTarget(x.cmd)).map(({ cmd, once }) => ({ cmd, once }));
+    return { deploy: isDeploy(steps), oneByOne: oneByOne(script, steps), uploads: [...uploads.values()], locals };
   }
 
   /** 서버 여러 곳의 실행을 시작한다고 적어 둔다. 서버마다 target() 으로 실행하고, 다 끝나면 finish() */
@@ -502,6 +533,60 @@ class DeployRuns {
     return run;
   }
 
+  /**
+   * 맨 앞의 @local 들을 서버에 접속하기 전에 한 번만 실행한다. 여러 번 불러도 한 번만. 실패하면 오류 → 서버는 시작하지 않는다.
+   * onLine(글, 명령인지): 출력을 볼 곳이 따로 있을 때 (터미널)
+   */
+  prepare(run, script, profiles, onLine = () => {}) {
+    const steps = parseSteps(script.content), n = prepCount(steps);
+    if (!n) return Promise.resolve();
+    if (this.preps.has(run.id)) return this.preps.get(run.id).done;
+    const job = { stopped: false, now: null };
+    const todo = steps.slice(0, n).filter((s) => s.t === 'local' && !cdTarget(s.arg));
+    const L = run.local = { status: 'running', step: 0, total: todo.length, message: '', out: '', startedAt: Date.now() };
+    let shown = 0, timer = null;
+    const show = () => { clearTimeout(timer); timer = null; shown = Date.now(); this.emit(run); };
+    const add = (l, cmd) => {
+      l = stripAnsi(l);
+      L.out = (L.out + (cmd ? '> ' : '') + l + '\n').slice(-LOCAL_OUT);
+      onLine(l, cmd);
+      if (!cmd && l.trim()) L.last = l.trim().slice(0, 200);
+      if (!timer) timer = setTimeout(show, Math.max(0, 200 - (Date.now() - shown)));
+    };
+    job.done = (async () => {
+      try {
+        for (const s of todo) {
+          if (job.stopped) throw new Error('stopped');
+          const i = steps.indexOf(s);
+          L.step++; L.message = s.arg; L.last = '';
+          add(s.arg, true);
+          job.now = runLocal(s.arg, { cwd: localCwd(steps, i), timeoutMs: localLimit(steps, i), onLine: add });
+          const code = await job.now.done;
+          if (code !== 0) throw new Error(`내 PC 명령이 실패했습니다 (종료 코드 ${code}): ${s.arg}${L.last ? ' — ' + L.last : ''}`);
+        }
+        await this.check(script, profiles, { built: true }); // 올릴 파일이 정말 만들어졌는지
+        Object.assign(L, { status: 'ok', message: '' });
+      } catch (e) {
+        Object.assign(L, e.message === 'stopped' ? { status: 'stopped', message: '중지됨' } : { status: 'error', message: e.message });
+        throw e;
+      } finally {
+        L.endedAt = Date.now(); delete L.last;
+        clearTimeout(timer);
+        this.touch(run);
+      }
+    })();
+    job.done.catch(() => {});
+    this.preps.set(run.id, job);
+    return job.done;
+  }
+
+  stopLocal(runId) {
+    const job = this.preps.get(runId);
+    if (!job) return;
+    job.stopped = true;
+    if (job.now) job.now.stop();
+  }
+
   /** 접속한 세션에서 이 스크립트를 실행할 준비. 배포와 상관없는 실행이면 null */
   target({ script, runId, profile, session, resolve, ctx, trigger }) {
     if (!runId && !isDeploy(parseSteps(script.content))) return null;
@@ -512,7 +597,7 @@ class DeployRuns {
     if (!srv) throw new Error('이 서버는 이번 실행의 대상이 아니거나 이미 실행했습니다.');
     Object.assign(srv, { key, addr: `${profile.username ? profile.username + '@' : ''}${profile.host}:${profile.port || 22}` }); // 접속할 때 입력한 사용자 이름까지
     this.active.add(key);
-    return new DeployTarget(this, run, srv, { profile, session, resolve, ctx });
+    return new DeployTarget(this, run, srv, { script, profile, session, resolve, ctx });
   }
 
   /** 접속하지 못한 서버, 제한 시간이 지난 서버를 실패로 */
@@ -529,7 +614,8 @@ class DeployRuns {
     if (run.status !== 'running') return this.view(run);
     for (const s of run.servers) if (s.status === 'waiting') Object.assign(s, { status: 'skipped', message: '시작하지 않음' });
     run.endedAt = Date.now();
-    run.status = run.servers.every((s) => s.status === 'ok') ? 'ok' : run.servers.some((s) => s.status === 'error') ? 'error' : 'stopped';
+    this.preps.delete(runId);
+    run.status = run.local && run.local.status === 'error' ? 'error' : run.servers.every((s) => s.status === 'ok') ? 'ok' : run.servers.some((s) => s.status === 'error') ? 'error' : 'stopped';
     this.touch(run);
     if (this.send) this.send('deploy:done', this.view(run));
     return this.view(run);

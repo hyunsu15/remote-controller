@@ -85,6 +85,7 @@ class ScriptsTab {
             showMenu(r.left, r.bottom + 2, [
               { label: '서버 자동화 (SSH 터미널)', action: () => this.newScript('remote') },
               { label: '배포 (백업 → 올리기 → 재시작 → 로그 확인)', action: () => this.newScript('deploy') },
+              { label: '빌드 → 접속 → 배포 (내 PC 에서 빌드부터)', action: () => this.newScript('build') },
               { label: `내 PC 스크립트 (${PC.win ? 'cmd/ps1/py/js/sh' : 'sh/py/js'})`, action: () => this.newScript('local') },
             ]);
           } }, '+ 새로')),
@@ -248,6 +249,7 @@ class ScriptsTab {
         const cb = el('input', { type: 'checkbox', checked: true });
         cb.addEventListener('change', () => { cb.checked ? sel.add(it.idx) : sel.delete(it.idx); });
         list.append(el('label.pick-item', { style: { paddingLeft: '4px' } }, cb, el('span.sc-kind' + (it.kind === 'local' ? '.local' : ''), it.kind === 'local' ? '내 PC' : '서버'), el('span', it.name),
+          it.kind !== 'local' && it.runsHere ? el('span.dup-mark', { title: '이 스크립트에는 이 PC 에서 실행하는 명령(@local)이 들어 있습니다. 실행하기 전에 내용을 확인하세요' }, '내 PC 명령 있음') : null,
           it.dup ? el('span.dup-mark', { title: '같은 이름이 있어 이름 뒤에 (2) 를 붙여 추가합니다' }, '같은 이름 있음') : null));
       }
       const ok = await modal({
@@ -295,7 +297,7 @@ class ScriptsTab {
 
   async newScript(kind) {
     if (!(await this.leave())) return;
-    if (kind === 'deploy') return this.select({ ...(await api.call('deploy:example')), name: '새 배포', targets: [] });
+    if (kind === 'deploy' || kind === 'build') return this.select({ ...(await api.call('deploy:example', kind === 'build')), name: kind === 'build' ? '새 빌드·배포' : '새 배포', targets: [] });
     this.select(kind === 'local'
       ? { name: '새 내 PC 스크립트', kind: 'local', interp: State.info.defaultInterp, content: PC.win ? '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n' : 'echo "$RM_USER@$RM_HOST"\n', useDefault: true, responders: [] }
       : { name: '새 서버 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });

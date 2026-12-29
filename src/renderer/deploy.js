@@ -4,6 +4,9 @@
 const DEPLOY_HELP = `
 
 배포 단계 (편집 칸 아래 "＋ 배포 단계 추가"로 넣으면 편합니다)
+@local 내PC명령             내 PC 에서 실행 (빌드 등). 종료 코드가 0 이 아니면 실패. @local cd 폴더 는 다음 @local 에도 이어집니다
+                         맨 앞에 적은 것은 서버에 접속하기 전에 한 번만 하고, 실패하면 서버는 건드리지 않습니다
+                         30분까지 기다립니다 (앞에 @timeout 을 적으면 그만큼). 입력을 묻는 명령은 쓸 수 없습니다
 @upload 내PC경로 => 서버경로   파일이나 폴더 올리기. 덮어쓸 파일은 먼저 백업하고, 백업하지 못하면 올리지 않습니다
                          파일: 서버경로가 / 로 끝나면 그 폴더 안에. 폴더: 안의 내용이 서버 폴더 안에 들어갑니다
 @backup 서버파일            명령으로 고칠 파일을 미리 백업 (되돌리기에 포함)
@@ -21,39 +24,45 @@ const Deploy = {
   ST: { waiting: ['·', '대기 중'], running: ['▶', '진행 중'], ok: ['✔', '완료'], error: ['✘', '실패'], stopped: ['■', '중지됨'], skipped: ['―', '시작 안 함'] },
   NOTE: '명령으로 바꾼 것(DB 변경, 재시작 등)은 되돌리지 않습니다. 되돌린 뒤 필요한 명령(재시작 등)은 직접 실행하세요.',
 
-  has: (content) => /^\s*@(upload|backup|check|log)(\s|$)/im.test(content || ''),
+  has: (content) => /^\s*@(local|upload|backup|check|log)(\s|$)/im.test(content || ''),
 
   /* ---------- 편집 칸에 배포 단계 넣기 ---------- */
   async addStep(ta) {
-    const type = el('select.input', [['upload', '파일·폴더 올리기 (있던 파일은 먼저 백업)'], ['log', '로그에 성공 메시지가 나올 때까지 기다리기'], ['check', '확인 명령 (실패하면 배포를 멈춤)'], ['backup', '서버 파일 백업만 (명령으로 고치기 전에)']].map(([v, l]) => el('option', { value: v }, l)));
+    const type = el('select.input', [['local', '내 PC 에서 명령 실행 (빌드 등)'], ['upload', '파일·폴더 올리기 (있던 파일은 먼저 백업)'], ['log', '로그에 성공 메시지가 나올 때까지 기다리기'], ['check', '확인 명령 (실패하면 배포를 멈춤)'], ['backup', '서버 파일 백업만 (명령으로 고치기 전에)']].map(([v, l]) => el('option', { value: v }, l)));
     const local = el('input.input', { placeholder: PC.win ? '예) C:\\배포\\myapp.war' : '예) /home/me/deploy/myapp.war', spellcheck: false });
     const remote = el('input.input', { spellcheck: false }), cmd = el('input.input.mono', { placeholder: '예) systemctl is-active myapp', spellcheck: false });
+    type.value = 'upload';
+    const dir = el('input.input', { placeholder: PC.win ? '예) C:\\work\\myapp' : '예) /home/me/work/myapp', spellcheck: false });
     const ok = el('input.input', { placeholder: '예) Started', spellcheck: false }), fail = el('input.input', { placeholder: '(선택) 예) ERROR|Exception', spellcheck: false });
-    const pick = (label, channel) => el('button.btn.small', { type: 'button', onclick: async () => { const r = await api.call(channel); if (r) { local.value = r; draw(); } } }, label);
+    const pick = (label, channel, to = local) => el('button.btn.small', { type: 'button', onclick: async () => { const r = await api.call(channel); if (r) { to.value = r; draw(); } } }, label);
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint));
     const rh = el('div.hint'), view = el('div.dep-line.mono');
+    const ch = el('div.hint');
     const rows = {
+      dir: row('폴더', el('div.inline', dir, pick('폴더…', 'dialog:openDir', dir)), el('div.hint', '이 폴더에서 실행합니다. 앞에서 이미 정했으면 비워 두세요.')),
       local: row('내 PC', el('div.inline', local, pick('파일…', 'dialog:openFile'), pick('폴더…', 'dialog:openDir'))),
       remote: row('서버 경로', remote, rh),
-      cmd: row('명령', cmd, el('div.hint', '터미널과 따로 접속 계정의 홈 폴더에서 실행합니다. 종료 코드가 0 이 아니면 거기서 멈춥니다.')),
+      cmd: row('명령', cmd, ch),
       ok: row('성공 패턴', ok, el('div.hint', '새로 쌓이는 줄에서 찾습니다 (정규식, 앞에 (?i) 를 붙이면 대소문자 무시).')),
       fail: row('실패 패턴', fail),
     };
-    const USE = { upload: ['local', 'remote'], backup: ['remote'], check: ['cmd'], log: ['remote', 'ok', 'fail'] };
+    const USE = { local: ['dir', 'cmd'], upload: ['local', 'remote'], backup: ['remote'], check: ['cmd'], log: ['remote', 'ok', 'fail'] };
     const HOLD = { upload: '예) /opt/myapp/myapp.war', backup: '예) /opt/myapp/conf/app.properties', log: '예) /opt/myapp/logs/myapp.log' };
     const q = (s) => (/=>/.test(s) ? `"${s}"` : s);
     const line = () => {
       const [l, r] = [local.value.trim(), remote.value.trim()];
-      return { upload: `@upload ${q(l)} => ${r}`, backup: `@backup ${r}`, check: `@check ${cmd.value.trim()}`, log: `@log ${q(r)} => ${ok.value.trim()}${fail.value.trim() ? ' !! ' + fail.value.trim() : ''}` }[type.value];
+      return { local: `${dir.value.trim() ? `@local cd ${dir.value.trim()}\n` : ''}@local ${cmd.value.trim()}`, upload: `@upload ${q(l)} => ${r}`, backup: `@backup ${r}`, check: `@check ${cmd.value.trim()}`, log: `@log ${q(r)} => ${ok.value.trim()}${fail.value.trim() ? ' !! ' + fail.value.trim() : ''}` }[type.value];
     };
     const draw = () => {
       for (const [k, r] of Object.entries(rows)) r.classList.toggle('hidden', !USE[type.value].includes(k));
       remote.placeholder = HOLD[type.value] || '';
       rh.textContent = type.value === 'upload' ? '파일은 / 로 끝내면 그 폴더 안에 같은 이름으로 올립니다. 폴더를 고르면 그 안의 내용이 이 폴더 안에 들어갑니다.' : '';
+      cmd.placeholder = type.value === 'local' ? (PC.win ? '예) .\\gradlew.bat clean build' : '예) ./gradlew clean build') : '예) systemctl is-active myapp';
+      ch.textContent = (type.value === 'local' ? '스크립트 맨 앞에 두면 서버에 접속하기 전에 한 번만 실행합니다.' : '터미널과 따로 접속 계정의 홈 폴더에서 실행합니다.') + ' 종료 코드가 0 이 아니면 거기서 멈춥니다.';
       view.textContent = line();
     };
     const body = el('div', row('할 일', type), ...Object.values(rows), el('div.field-label', '넣을 줄'), view,
-      el('div.hint', '재시작 같은 명령은 편집 칸에 그냥 한 줄로 적으면 됩니다.'));
+      el('div.hint', '서버에서 칠 명령(재시작 등)은 편집 칸에 그냥 한 줄로 적으면 됩니다.'));
     body.addEventListener('input', () => { $$('.field-err', body).forEach((x) => x.remove()); draw(); });
     draw();
     const v = await modal({
@@ -61,8 +70,8 @@ const Deploy = {
       buttons: [{ label: '취소', value: null }, { label: '넣기', primary: true, value: line,
         validate: async () => {
           try { await api.call('deploy:check', { content: line() }, []); return true; } catch (e) {
-            const at = USE[type.value].map((k) => ({ local, remote, cmd, ok, fail })[k]);
-            fieldError(at.find((i) => i !== fail && !i.value.trim()) || (/내 PC/.test(e.message) ? local : at[at.length > 1 && type.value === 'upload' ? 1 : 0]), e.message.split('\n')[0].replace(/^1번째 줄: /, ''));
+            const at = USE[type.value].map((k) => ({ dir, local, remote, cmd, ok, fail })[k]);
+            fieldError(at.find((i) => i !== fail && i !== dir && !i.value.trim()) || (type.value === 'local' ? (/폴더가 없/.test(e.message) ? dir : cmd) : /내 PC/.test(e.message) ? local : at[at.length > 1 && type.value === 'upload' ? 1 : 0]), e.message.split('\n')[0].replace(/^\d번째 줄: /, ''));
             return false;
           }
         } }],
@@ -79,12 +88,15 @@ const Deploy = {
   /** 고른 서버에서 실행. 서버마다 터미널 탭을 열고, 진행 상황은 스크립트 창에 보인다 */
   async start(view, sc, targets, chk) {
     const word = chk.deploy ? '배포' : '실행';
+    const prep = chk.locals.some((x) => x.once); // 접속하기 전에 내 PC 에서 할 일
     const ok = await modal({
       title: chk.deploy ? '🚀 배포' : '스크립트 실행', width: 600,
       body: el('div',
         el('div', targets.length > 1 ? (chk.oneByOne ? `서버 ${targets.length}곳에 이 순서로 한 곳씩 ${word}합니다. 실패하면 남은 서버는 시작하지 않습니다.` : `서버 ${targets.length}곳에서 한꺼번에 ${word}합니다. 한 곳이 실패해도 나머지는 계속됩니다.`) : `"${sc.name}" 을(를) 실행합니다.`),
         el('ol.dep-servers', targets.map((p) => el('li', el('b', p.name || p.host), el('span.muted.small', ' ' + Profiles.addrOf(p))))),
-        chk.uploads.length ? [el('div.field-label', '올릴 것'), el('div.dep-ups', chk.uploads.map((u) => el('div', el('span.mono', u.local), ' → ', el('span.mono', u.remote), el('span.muted.small', `  ${u.dir ? `파일 ${u.files}개, ` : ''}${fmtSize(u.bytes)}`))))] : null,
+        chk.locals.length ? [el('div.field-label', '내 PC 에서 실행할 명령'), el('div.dep-ups', chk.locals.map((x) => el('div', el('span.mono', x.cmd), x.once ? null : el('span.muted.small', '  서버마다')))),
+          prep ? el('div.hint', '접속하기 전에 한 번만 실행하고, 실패하면 서버는 건드리지 않습니다.') : null] : null,
+        chk.uploads.length ? [el('div.field-label', '올릴 것'), el('div.dep-ups', chk.uploads.map((u) => el('div', el('span.mono', u.local), ' → ', el('span.mono', u.remote), el('span.muted.small', u.late ? '  내 PC 명령이 끝난 뒤 확인' : `  ${u.dir ? `파일 ${u.files}개, ` : ''}${fmtSize(u.bytes)}`))))] : null,
         chk.deploy ? el('div.hint', '덮어쓰는 파일은 먼저 백업하므로 이전 버전으로 되돌릴 수 있습니다 (30일). ' + this.NOTE) : null),
       buttons: [{ label: '취소', value: false }, { label: chk.deploy ? '배포 시작' : '실행', primary: true, focus: true, value: true }],
     });
@@ -92,7 +104,7 @@ const Deploy = {
     let run;
     try { run = await api.call('deploy:begin', sc, targets.map((p) => p.id)); } catch (e) { return toast(`${word}를 시작하지 못했습니다: ` + e.message, 'error', 6000); }
     this.runs.set(run.id, run);
-    this.show(view, run.id);
+    this.show(view, run.id, prep);
     const one = async (p) => {
       const tab = App.openTerminal(p);
       tab.scriptName = sc.name;
@@ -106,6 +118,9 @@ const Deploy = {
       await this.ended(run.id, p.id);
     };
     try {
+      // 빌드가 실패하면 까닭은 진행 상황에 보인다
+      if (prep) { try { await api.call('deploy:prepare', run.id, sc, targets.map((p) => p.id)); } catch (_) { return; } }
+      if (this.stopping.has(run.id)) return;
       if (!chk.oneByOne) await Promise.all(targets.map(one));
       else {
         for (const p of targets) {
@@ -144,6 +159,7 @@ const Deploy = {
 
   stop(runId) {
     this.stopping.add(runId);
+    api.call('deploy:stopLocal', runId);
     for (const s of this.runs.get(runId).servers) {
       const tab = this.tabs.get(runId + s.pid);
       if (s.status === 'running' && tab && tab.termId) api.call('term:stopScript', tab.termId);
@@ -154,7 +170,7 @@ const Deploy = {
   /* ---------- 진행 상황 (스크립트 창 아래쪽) ---------- */
   panel() { return el('div.dep-panel.hidden'); },
 
-  show(view, runId) {
+  show(view, runId, prep) {
     const run = this.runs.get(runId), box = view.deployEl;
     const word = run.deploy ? '배포' : '실행';
     box.innerHTML = '';
@@ -164,6 +180,13 @@ const Deploy = {
     p.undo = el('button.btn.small', { type: 'button', onclick: () => this.undo(runId) }, '↩ 이전 버전으로 되돌리기…');
     p.close = el('button.btn.small', { type: 'button', onclick: () => { box.classList.add('hidden'); this.live = null; } }, '닫기');
     box.append(el('div.dep-head', p.head, el('span.spacer'), p.stop, p.undo, p.close));
+    if (prep) {
+      // 내 PC 에서 하는 일: 하는 동안과 실패했을 때 출력을 펼쳐 둔다
+      const r = p.local = { st: el('span.dep-st'), msg: el('span.dep-msg'), step: el('span.muted.small'), out: el('pre.dep-out.mono') };
+      r.fold = el('button.btn.small', { type: 'button', onclick: () => { r.open = !r.isOpen; this.paint(runId); } }, '');
+      r.el = el('div.dep-row', r.st, el('span.dep-name', '내 PC'), r.step, r.msg, r.fold);
+      box.append(r.el, r.out);
+    }
     for (const s of run.servers) {
       const r = { st: el('span.dep-st'), msg: el('span.dep-msg'), step: el('span.muted.small') };
       r.term = el('button.btn.small', { type: 'button', onclick: () => { const t = r.tab; if (App.tabs.includes(t)) App.activate(t); else toast('터미널 탭을 닫았습니다.', 'info'); } }, '터미널 보기');
@@ -189,6 +212,22 @@ const Deploy = {
     p.close.classList.toggle('hidden', on);
     p.undo.classList.toggle('hidden', on || run.servers.filter((s) => s.canUndo).length < (all > 1 ? 2 : 1));
     p.undo.textContent = all > 1 ? '↩ 모두 이전 버전으로 되돌리기…' : '↩ 이전 버전으로 되돌리기…';
+    if (p.local) {
+      const r = p.local, L = run.local || { status: on ? 'waiting' : 'skipped', message: '', out: '' };
+      r.el.className = 'dep-row ' + L.status;
+      r.st.textContent = this.ST[L.status].join(' ');
+      r.step.textContent = L.status === 'running' ? `${L.step}/${L.total}` : '';
+      r.msg.textContent = r.msg.title = L.message;
+      const open = r.isOpen = r.open == null ? L.status !== 'ok' : r.open;
+      r.fold.textContent = open ? '출력 접기' : '출력 보기';
+      r.fold.classList.toggle('hidden', !L.out);
+      r.out.classList.toggle('hidden', !open || !L.out);
+      if (r.out.textContent !== L.out) {
+        const end = r.out.scrollHeight - r.out.scrollTop - r.out.clientHeight < 30; // 위로 올려 보는 중이면 그대로 둔다
+        r.out.textContent = L.out;
+        if (end) r.out.scrollTop = r.out.scrollHeight;
+      }
+    }
     for (const s of run.servers) {
       const r = p.rows.get(s.pid), [icon, label] = this.ST[s.status];
       r.el.className = 'dep-row ' + s.status;
@@ -226,6 +265,7 @@ const Deploy = {
       el('summary', el('span.dep-st.' + run.status, this.ST[run.status][0]), el('span', fmtDate(run.startedAt)), named ? el('b.dep-title', run.name) : null,
         el('span.muted.small', this.BY[run.trigger] || ''), el('span.dep-msg', run.servers.length > 1 ? `서버 ${run.servers.length}곳: ${sum}` : [run.servers[0].name, this.serverText(run.servers[0]) || sum].join(' · ')),
         can ? el('button.btn.small', { type: 'button', onclick: (e) => { e.preventDefault(); this.undo(run.id); } }, run.servers.length > 1 ? '↩ 모두 되돌리기…' : '↩ 되돌리기…') : null),
+      run.local ? el('div.dep-row.' + run.local.status, el('span.dep-st', this.ST[run.local.status].join(' ')), el('span.dep-name', '내 PC'), el('span.dep-msg', { title: run.local.out }, run.local.message)) : null,
       run.servers.map((s) => el('div.dep-row.' + s.status, el('span.dep-st', this.ST[s.status].join(' ')), el('span.dep-name', { title: s.addr }, s.name), el('span.dep-msg', { title: this.serverText(s) }, this.serverText(s)),
         s.canUndo && run.servers.length > 1 ? el('button.btn.small', { type: 'button', onclick: () => this.undo(run.id, [s.pid]) }, '↩ 되돌리기…') : null)));
   },

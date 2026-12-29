@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 배포 도우미 (@upload @backup @check @log, 한 서버씩, 되돌리기)
+ * 배포 도우미 (@local @upload @backup @check @log, 한 서버씩, 되돌리기)
  *   node test/deploy-test.js   — 시험 서버(2510: UTF-8, 2511: UTF-8, 2512: EUC-KR)와 폴더는 스스로 만든다
  */
 require('../src/main/ssh2-patch');
@@ -92,6 +92,8 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     const f = path.join(TMP, 'scripts.json');
     const fresh = new ScriptStore(f).list().find((x) => /@upload/.test(x.content));
     assert(parseSteps(fresh.content).some((s) => s.t === 'log'));
+    const ex = new ScriptStore(f).list().find((x) => /^@local /m.test(x.content)), kinds = parseSteps(ex.content).map((s) => s.t);
+    assert(kinds[0] === 'local' && kinds.indexOf('upload') < kinds.indexOf('cmd'), kinds.join());
     fs.writeFileSync(f, JSON.stringify([{ id: '1', name: '내 것', kind: 'remote', content: 'ls' }]));
     assert.deepEqual(new ScriptStore(f).list().map((x) => x.name), ['내 것']);
   });
@@ -201,6 +203,57 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     onCmd.a = null;
   });
 
+  console.log('\n[내 PC 에서 빌드]');
+  // 빌드 흉내: 셋째 인자 파일에 결과를 쓰고, 넷째가 fail 이면 실패, hang 이면 끝나지 않는다
+  const proj = path.join(TMP, '내 프로젝트'); fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, 'build.js'), `const fs = require('fs'), [out, how] = process.argv.slice(2);
+    fs.appendFileSync('count.txt', 'x'); console.log('컴파일 중 ' + process.cwd());
+    if (how === 'hang') { fs.writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000); }
+    else if (how === 'fail') { console.error('오류: 세미콜론'); process.exitCode = 3; }
+    else fs.writeFileSync(out, 'BUILD ' + (how || '') + fs.readFileSync('count.txt', 'utf8').length);`);
+  const node = `"${process.execPath}"`, count = () => (get(proj, 'count.txt') || '').length;
+  const built = path.join(proj, '결과.jar'); fs.mkdirSync(path.join(roots.b, 'opt'), { recursive: true });
+  await t('빌드 → 올리기 → 명령: 여러 서버여도 빌드는 접속하기 전에 한 번만', async () => {
+    const cmds = []; onCmd.a = (c) => cmds.push(c); const n = watch.a.ok; let at = null;
+    const seen = sent.length;
+    const r = await deploy(`@local cd ${proj}\n@local ${node} build.js 결과.jar\n@upload ${built} => /opt/app.jar\ncd /opt\nrestart app\n@check ok`, ['a', 'b']);
+    onCmd.a = null;
+    assert.equal(r.e.status, 'ok', JSON.stringify(r.e.runs.map((x) => x.message))); assert.equal(count(), 1, '한 번만');
+    assert.equal(get('a', 'opt/app.jar'), 'BUILD 1'); assert.equal(get('b', 'opt/app.jar'), 'BUILD 1'); assert(cmds.some((c) => /restart app/.test(c)), cmds.join());
+    assert.equal(r.run.local.status, 'ok'); assert(r.run.local.out.includes('컴파일 중 ' + proj), r.run.local.out);
+    at = sent.slice(seen).find(([ch, x]) => ch === 'deploy:update' && x.local && x.local.status === 'ok'); assert(at && watch.a.ok > n);
+    assert(r.run.servers[0].startedAt >= r.run.local.endedAt, '빌드가 끝난 뒤에 접속');
+  });
+  await t('빌드가 실패하거나 결과 파일이 없으면 서버에 접속하지 않음', async () => {
+    const n = watch.a.ok, old = get('a', 'opt/app.jar');
+    let r = await deploy(`@local cd ${proj}\n@local ${node} build.js x.jar fail\n@local ${node} build.js y.jar\n@upload ${built} => /opt/app.jar`);
+    assert.equal(r.e.status, 'error'); assert(/종료 코드 3/.test(r.e.runs[0].message) && /오류: 세미콜론/.test(r.e.runs[0].message), r.e.runs[0].message); assert(/오류: 세미콜론/.test(r.e.runs[0].output));
+    assert.equal(count(), 2, '실패한 뒤의 명령은 하지 않음'); assert.deepEqual([r.view.status, r.view.servers[0].status, r.view.local.status], ['error', 'skipped', 'error']);
+    r = await deploy(`@local cd ${proj}\n@local ${node} build.js x.jar\n@upload ${path.join(proj, '안생김.jar')} => /opt/app.jar`); assert(/3번째 줄: 내 PC 에 이 파일·폴더가 없습니다/.test(r.e.runs[0].message), r.e.runs[0].message);
+    r = await deploy(`@local cd ${path.join(proj, '없는폴더')}\n@local ${node} build.js x.jar`); assert(!r.run && /1번째 줄: 내 PC 에 이 폴더가 없습니다/.test(r.e.runs[0].message), r.e.runs[0].message);
+    r = await deploy(`@timeout 1\n@local cd ${proj}\n@local ${node} build.js x hang`); assert(/1초 안에/.test(r.e.runs[0].message), r.e.runs[0].message);
+    assert.equal(watch.a.ok, n, '접속하지 않음'); assert.equal(get('a', 'opt/app.jar'), old);
+  });
+  await t('서버마다 다른 빌드({port})는 그 순서에 서버마다', async () => {
+    const r = await deploy(`@local cd ${proj}\n@check ok\n@local ${node} build.js 결과.jar {port}-\n@upload ${built} => /opt/app.jar`, ['a', 'b']);
+    assert.equal(r.e.status, 'ok', JSON.stringify(r.e.runs.map((x) => x.message))); assert(/^BUILD 2510-/.test(get('a', 'opt/app.jar')) && /^BUILD 2511-/.test(get('b', 'opt/app.jar')), get('b', 'opt/app.jar'));
+  });
+  await t('접속하기 전 빌드를 멈추기: 서버는 시작 안 함', async () => {
+    const sc = { name: 'x', content: `@local cd ${proj}\n@local ${node} build.js x hang\n@upload ${built} => /opt/app.jar` }, ps = [store.getFull('a')];
+    try { fs.unlinkSync(path.join(proj, 'pid.txt')); } catch (_) {}
+    const v = runs.begin({ script: sc, profiles: ps, trigger: 'window' }), p = runs.prepare(runs.get(v.id), sc, ps);
+    for (let i = 0; i < 100 && !get(proj, 'pid.txt'); i++) await sleep(50);
+    runs.stopLocal(v.id); await assert.rejects(p, /stopped/); const e = runs.finish(v.id);
+    assert.deepEqual([e.status, e.local.status, e.servers[0].status], ['stopped', 'stopped', 'skipped']);
+    assert.throws(() => process.kill(+get(proj, 'pid.txt'), 0), '빌드 프로그램이 남아 있음');
+  });
+  await t('미리 보기: 무엇이 언제 실행되는지, 아직 없는 파일은 빌드한 뒤에 확인', async () => {
+    const c = await runs.check({ content: `@local cd ${proj}\n@local a\n@upload ${path.join(proj, '아직.jar')} => /x\n@local b` });
+    assert.deepEqual(c.locals, [{ cmd: 'a', once: true }, { cmd: 'b', once: false }]); assert.equal(c.uploads[0].late, true); assert(c.deploy);
+    await assert.rejects(runs.check({ content: `@upload ${path.join(proj, '아직.jar')} => /x\n@local b` }), /1번째 줄/);
+    assert.throws(() => parseSteps('@local'), /실행할 명령/); assert.throws(() => parseSteps('@local x {password}'), /비밀번호 치환/); assert.throws(() => parseSteps('@local x {pw:a}'), /비밀번호 치환/);
+  });
+
   console.log('\n[여러 서버]');
   await t('한 서버씩, 실패하면 남은 서버는 시작하지 않음', async () => {
     put('a', 'app.txt', 'A1'); put('b', 'app.txt', 'B1');
@@ -296,6 +349,15 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     const { done } = await term(`@upload ${path.join(L, 'big.bin')} => /opt/one.txt\necho 실행되면안됨`, { on: (st, i, s, auto) => { if (/올리는 중.* [1-9]\d?%/.test(i.message)) auto.stop(); } });
     const { states, run } = await done; assert.equal(states[states.length - 1][0], 'stopped', JSON.stringify(states.slice(-2)));
     assert.equal(run.servers[0].files[0].state, 'writing'); assert(get('a', 'opt/one.txt') !== '1'); await undo(run); assert.equal(get('a', 'opt/one.txt'), '1');
+  });
+  await t('터미널에서 바로 실행: 빌드 출력이 터미널에 보이고, 중지하면 빌드도 끝냄', async () => {
+    let r = await term(`@local cd ${proj}\n@local ${node} build.js 결과.jar\n@upload ${built} => /opt/app.jar`); let d = await r.done;
+    assert.equal(d.run.status, 'ok', JSON.stringify(d.states.slice(-1))); assert(/^BUILD/.test(get('a', 'opt/app.jar')));
+    try { fs.unlinkSync(path.join(proj, 'pid.txt')); } catch (_) {}
+    r = await term(`@local cd ${proj}\n@local ${node} build.js x hang`);
+    for (let i = 0; i < 100 && !get(proj, 'pid.txt'); i++) await sleep(50);
+    const pid = +get(proj, 'pid.txt'); assert(pid); r.auto.stop(); d = await r.done; assert.equal(d.states[d.states.length - 1][0], 'stopped');
+    let alive = true; for (let i = 0; i < 40 && alive; i++) { try { process.kill(pid, 0); await sleep(50); } catch (_) { alive = false; } } assert(!alive, '빌드 프로그램이 남아 있음');
   });
   await t('탭을 닫거나 연결이 끊기면 멈추고 기록에 남음', async () => {
     let r = await term('@sleep 1\n@log /app.log => 안나옴'); await sleep(1800); r.s.close(); let d = await r.done; assert.equal(d.run.status, 'stopped');

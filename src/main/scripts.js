@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const enc = require('./encoding');
 const { tempDir } = require('./localfs');
-const { parseDeploy, isDeploy, EXAMPLE } = require('./deploysteps');
+const { parseDeploy, isDeploy, EXAMPLE, BUILD_EXAMPLE } = require('./deploysteps');
 
 const WIN = process.platform === 'win32';
 const DEFAULT_INTERP = WIN ? 'cmd' : 'bash';
@@ -84,7 +84,7 @@ class ScriptStore {
       if (!data || !Array.isArray(data.scripts)) throw new Error('올바른 스크립트 파일이 아닙니다.');
       return {
         file, type: 'bundle',
-        items: data.scripts.map((sc, idx) => ({ idx, name: sc.name || '(이름 없음)', kind: sc.kind === 'local' ? 'local' : 'remote', dup: this.items.some((x) => x.name === sc.name) })),
+        items: data.scripts.map((sc, idx) => ({ idx, name: sc.name || '(이름 없음)', kind: sc.kind === 'local' ? 'local' : 'remote', runsHere: /^\s*@local\s/im.test(sc.content || ''), dup: this.items.some((x) => x.name === sc.name) })),
       };
     }
     const st = fs.statSync(file);
@@ -206,6 +206,7 @@ function defaultScripts() {
       responders: [],
     },
     { id: crypto.randomUUID(), ...EXAMPLE }, // 배포 단계 예제
+    { id: crypto.randomUUID(), ...BUILD_EXAMPLE },
     !WIN ? {
       id: crypto.randomUUID(), name: '예제) 내 PC 의 bash 에서 비밀번호 받기', kind: 'local', useDefault: true, interp: 'bash',
       content: [
@@ -314,7 +315,7 @@ function parseSteps(content) {
       } else if (['wait', 'send', 'type', 'sleep', 'timeout', 'key', 'echo', 'prompt', 'idle'].includes(cmd)) {
         steps.push({ t: cmd, arg, line: i + 1 });
       } else {
-        const dep = parseDeploy(cmd, arg, i + 1); // @upload @backup @check @log
+        const dep = parseDeploy(cmd, arg, i + 1); // @local @upload @backup @check @log
         if (!dep) throw new Error(`${i + 1}번째 줄: 알 수 없는 명령 @${cmd}`);
         steps.push(dep);
       }

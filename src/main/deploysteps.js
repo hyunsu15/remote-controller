@@ -1,17 +1,19 @@
 'use strict';
 /**
- * 서버 자동화 스크립트의 배포 단계 문법 (@upload @backup @check @log)
+ * 서버 자동화 스크립트의 배포 단계 문법 (@local @upload @backup @check @log)
  * 접속하지 않고 알 수 있는 잘못(문법, 내 PC 에 없는 파일)은 모두 여기서, 첫 서버를 건드리기 전에 찾는다.
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { cdTarget, resolveDir } = require('./localstep');
 
-const DEPLOY_CMDS = ['upload', 'backup', 'check', 'log'];
+const DEPLOY_CMDS = ['local', 'upload', 'backup', 'check', 'log'];
 /** 터미널에 입력하는 단계. @log 는 업로드 뒤 이 가운데 첫 단계를 시작하기 직전부터 쌓인 줄을 본다 */
 const SHELL_STEPS = ['cmd', 'send', 'type', 'key', 'check'];
 
 const USAGE = {
+  local: '@local 내PC명령',
   upload: '@upload 내PC경로 => 서버경로',
   backup: '@backup 서버파일',
   check: '@check 명령',
@@ -43,8 +45,9 @@ function parseDeploy(cmd, arg, line) {
   };
   const s = { t: cmd, arg: arg.trim(), line };
 
-  if (cmd === 'check') {
+  if (cmd === 'check' || cmd === 'local') {
     if (!s.arg) throw bad('실행할 명령이 없습니다.');
+    if (cmd === 'local' && /\{(password|(pw|vault):[^}]*)\}/.test(s.arg)) throw bad('내 PC 명령에는 비밀번호 치환을 쓸 수 없습니다. {user} {host} {port} 는 쓸 수 있습니다.');
     return s;
   }
   if (cmd === 'backup') {
@@ -85,6 +88,44 @@ function logMark(steps, i) {
   for (let k = 0; k < i; k++) if (steps[k].t === 'upload') from = k + 1;
   for (let k = from; k < i; k++) if (SHELL_STEPS.includes(steps[k].t)) return k;
   return i;
+}
+
+/* ---------------- @local ---------------- */
+const LOCAL_LIMIT = 30 * 60000; // 빌드는 오래 걸린다. @timeout 을 따로 적지 않았을 때
+
+/** 서버에 접속하기 전에 한 번만 하는 앞부분의 길이. 맨 앞에 이어진 @local 까지 (서버마다 다른 {host} 등을 쓰면 거기서부터는 서버마다) */
+function prepCount(steps) {
+  let n = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (s.t === 'local' && !/\{(user|host|port)\}/.test(s.arg)) n = i + 1;
+    else if (!['timeout', 'echo', 'expect', 'idle', 'prompt'].includes(s.t)) break;
+  }
+  return n;
+}
+
+/** i 번째 @local 을 실행할 폴더: 앞의 "@local cd 폴더" 들을 따라간다 (없으면 홈 폴더) */
+function localCwd(steps, i, resolve = (s) => s) {
+  let cwd = os.homedir();
+  for (const s of steps.slice(0, i)) if (s.t === 'local') { const to = cdTarget(resolve(s.arg)); if (to) cwd = resolveDir(cwd, to); }
+  return cwd;
+}
+
+function localLimit(steps, i) {
+  const t = steps.slice(0, i).filter((s) => s.t === 'timeout').pop();
+  return t ? Math.max(1, parseFloat(t.arg) || 120) * 1000 : LOCAL_LIMIT;
+}
+
+/** 파일을 만들 수 있는 첫 내 PC 명령 (cd 는 빼고). 그 뒤의 @upload 는 아직 없는 파일일 수 있다 */
+const firstBuild = (steps) => { const i = steps.findIndex((s) => s.t === 'local' && !cdTarget(s.arg)); return i < 0 ? Infinity : i; };
+
+/** 시작하기 전에: 옮겨 갈 내 PC 폴더가 있는지 (앞의 명령이 만들 수 있으면 보지 않는다) */
+function checkDirs(steps) {
+  steps.forEach((s, i) => {
+    if (s.t !== 'local' || !cdTarget(s.arg) || i > firstBuild(steps) || /\{(user|host|port)\}/.test(s.arg)) return;
+    const d = localCwd(steps, i + 1);
+    if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) throw new Error(`${s.line}번째 줄: 내 PC 에 이 폴더가 없습니다: ${d}`);
+  });
 }
 
 const localPath = (p) => path.normalize(/^~[\\/]/.test(p) ? path.join(os.homedir(), p.slice(2)) : p);
@@ -136,4 +177,31 @@ const EXAMPLE = {
   ].join('\n'),
 };
 
-module.exports = { DEPLOY_CMDS, SHELL_STEPS, parseDeploy, isDeploy, logMark, scanLocal, EXAMPLE };
+const W = process.platform === 'win32';
+const BUILD_EXAMPLE = {
+  name: '예제) 빌드 → 접속 → 배포 (내 PC 에서 빌드부터)', kind: 'remote', useDefault: true, responders: [],
+  content: [
+    '# 경로와 명령을 내 것으로 바꾸고, 아래에서 대상 서버를 고른 뒤 실행하세요.',
+    '',
+    '# 1) 내 PC 에서 빌드. 서버에 접속하기 전에 한 번만 하고, 실패하면 서버는 건드리지 않습니다',
+    `@local cd ${W ? 'C:\\work\\myapp' : '~/work/myapp'}`,
+    `@local ${W ? '.\\gradlew.bat' : './gradlew'} clean build`,
+    '',
+    '# 2) 서버에 접속해서 빌드한 파일 올리기. 덮어쓰는 파일은 먼저 백업합니다',
+    '@check test -d /opt/myapp',
+    `@upload ${W ? 'C:\\work\\myapp\\build\\libs\\myapp.jar' : '~/work/myapp/build/libs/myapp.jar'} => /opt/myapp/myapp.jar`,
+    '',
+    '# 3) 서버에서 배포 명령. 터미널에 치던 그대로 한 줄에 하나씩 (비밀번호를 물으면 저장된 것을 자동으로 넣습니다)',
+    'cd /opt/myapp',
+    'chmod 644 myapp.jar',
+    'sudo systemctl restart myapp',
+    'sudo systemctl status myapp --no-pager',
+    '',
+    '# 4) 제대로 켜졌는지 확인 (ERROR 가 나오면 실패, 이전 버전으로 되돌릴 수 있음)',
+    '@timeout 180',
+    '@log /opt/myapp/logs/myapp.log => Started !! ERROR',
+    '@check systemctl is-active myapp',
+  ].join('\n'),
+};
+
+module.exports = { DEPLOY_CMDS, SHELL_STEPS, parseDeploy, isDeploy, logMark, scanLocal, prepCount, localCwd, localLimit, firstBuild, checkDirs, EXAMPLE, BUILD_EXAMPLE };

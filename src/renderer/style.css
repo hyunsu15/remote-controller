@@ -721,6 +721,7 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .dep-row .dep-st { width: 6.2rem; flex: none; }
 .dep-row .dep-name { flex: none; max-width: 14rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dep-msg { flex: 1; min-width: 9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dep-out { margin: 2px 0 6px; padding: 6px 8px; max-height: 180px; overflow: auto; background: var(--input); border: 1px solid var(--line); border-radius: 4px; white-space: pre-wrap; word-break: break-all; }
 .dep-hist { border: 1px solid var(--line); border-radius: 4px; max-height: 240px; overflow: auto; padding: 2px 8px; }
 .dep-hist.all { max-height: 55vh; }
 .dep-run { border-bottom: 1px solid var(--line2); }
@@ -730,7 +731,7 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .dep-title { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dep-servers { margin: 6px 0; padding-left: 24px; max-height: 160px; overflow-y: auto; }
 .dep-ups { max-height: 140px; overflow-y: auto; word-break: break-all; }
-.dep-line { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; word-break: break-all; }
+.dep-line { white-space: pre-wrap; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; word-break: break-all; }
 .dep-srv { border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px 8px; }
 .dep-file { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
 .dep-file .dep-act { flex: none; width: 10.5rem; }

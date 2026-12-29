@@ -66,6 +66,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('처음 쓰는 사람에게 배포 예제', await js(`${S}.items.some(x => /@upload/.test(x.content) && x.name.includes('배포'))`));
 
   // 배포 스크립트 새로 만들기 + 단계 넣기
+  await js(`${S}.newScript('build').then(() => true)`); check('+ 새로 → 빌드 → 접속 → 배포 예시', await js(`/^@local cd /m.test(${area}.value) && /^@upload /m.test(${area}.value) && ${S}.cur.name === '새 빌드·배포'`)); await shot('21-build-template');
   await js(`${S}.newScript('deploy').then(() => true)`); check('+ 새로 → 배포', await js(`${area}.value.includes('@upload') && ${S}.cur.name === '새 배포'`)); await shot('01-template');
   await type('# 화면 배포\n\necho restart'); await js(`${area}.setSelectionRange(8, 8); true`);
   await click('.sc-under .btn', '배포 단계 추가'); await opened('배포 단계 추가'); await click('.modal .btn', '폴더…'); await until(`${top}.querySelector('.dep-line').textContent.includes('내 화면')`);
@@ -82,7 +83,14 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   await target(0); check('서버가 하나면 "한 서버씩" 은 안 보임', !(await js(`!!${one}.offsetParent`))); await target(1); await target(2);
   check('둘 이상이면 보이고, 배포 단계가 있어 켜져 있음', await js(`!!${one}.offsetParent && ${one}.querySelector('input').checked`));
   const deployText = await js(`${area}.value`); await type('uptime'); check('배포 단계가 없으면 꺼짐', !(await js(`${one}.querySelector('input').checked`))); await type(deployText); await shot('04-editor'); await tidy('편집 화면', `${S}.editor`, 'textarea, .sc-under summary, .sc-under > .btn, .target-list, .sc-one, details.adv, .sc-actions button');
-  check('문법 도움말에 네 가지 지시어', await js(`['@upload', '@backup', '@check', '@log'].every(k => ${S}.editor.querySelector('details.help pre').textContent.includes(k))`));
+  check('문법 도움말에 다섯 가지 지시어', await js(`['@local', '@upload', '@backup', '@check', '@log'].every(k => ${S}.editor.querySelector('details.help pre').textContent.includes(k))`));
+
+  // 내 PC 에서 빌드하는 단계
+  await type(''); await click('.sc-under .btn', '배포 단계 추가'); await opened('배포 단계 추가');
+  await js(`(() => { const s = ${top}.querySelector('select'); s.value = 'local'; s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await btn('넣기'); check('명령을 비우면 창 안에서 알림', await until(`${top}.querySelector('.field-err')`));
+  await field('폴더', local); await field('명령', 'echo 빌드'); await shot('17-step-local'); await tidy('내 PC 명령 단계', DLG, 'button, input, select, .hint, .dep-line'); await btn('넣기'); await gone();
+  check('폴더와 명령이 두 줄로', await js(`${area}.value`) === `@local cd ${local}\n@local echo 빌드`, await js(`${area}.value`));
 
   // 문법 오류·없는 파일은 접속 전에
   const run = () => click('.sc-actions .btn', '대상 서버에서 실행');
@@ -156,6 +164,17 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('직접 끈 것은 저장할 내용에 들어감', await js(`${S}.collect().oneByOne`) === false);
   await run(); await opened('배포'); check('한꺼번에 한다고 알림', /한꺼번에/.test(await text()), await text()); await btn('배포 시작'); await until(`${S}.deployEl.querySelector('.dep-head b.error')`, 25000);
   check('한꺼번에: 실패한 곳 말고는 완료', (await rows()).sort().join() === '웹1:✔ 완료,웹2:✘ 실패,웹3:✔ 완료', await rows()); await closeTerms(); await clear();
+
+  // 빌드부터: 실패하면 서버는 건드리지 않고, 고치면 빌드 → 올리기 → 명령
+  const out = path.join(local, 'app.txt'), move = process.platform === 'win32' ? 'copy /y' : 'cp';
+  const build = (src) => `@local cd ${local}\n@local echo 컴파일 중\n@local ${move} ${src} app.txt\n@upload ${out} => /www/\ncd /www\necho restart\n@check ok`;
+  fs.writeFileSync(path.join(local, 'src.txt'), '빌드한 것'); await js(`${S}.reload().then(() => true)`); await type(build('nosrc.txt'));
+  await run(); await opened('배포'); check('시작 전에 내 PC 에서 실행할 명령을 보여 줌', /내 PC 에서 실행할 명령/.test(await text()) && /echo 컴파일 중/.test(await text()) && /끝난 뒤 확인/.test(await text()), await text()); await shot('18-build-confirm'); await tidy('빌드 확인 창', DLG, 'button, .dep-ups > div, .hint, li');
+  await btn('배포 시작'); await until(`${S}.deployEl.querySelector('.dep-head b.error')`);
+  check('빌드 실패: 서버는 시작 안 함, 출력이 보임', (await rows())[0] === '내 PC:✘ 실패' && (await rows()).slice(1).every((x) => /시작 안 함/.test(x)) && await terms() === 0 && await js(`${S}.deployEl.querySelector('.dep-out').offsetHeight`) > 20, await rows()); await shot('19-build-failed'); await tidy('빌드 진행 상황', `${S}.deployEl`, '.dep-head > *, .dep-st, .dep-name, .dep-msg, button, .dep-out');
+  await type(build('src.txt')); await run(); await opened('배포'); await btn('배포 시작'); await until(`${S}.deployEl.querySelector('.dep-head b.ok')`, 25000);
+  check('빌드 → 올리기 → 명령까지 완료', (await rows()).every((x) => /완료/.test(x)) && get(0, 'www/app.txt') === '빌드한 것', await rows()); await shot('20-build-ok'); await closeTerms(); await clear();
+  await type(deployText); await js(`${S}.save(true).then(() => true)`);
 
   // 접속 취소는 실패로
   await js(`(async () => { const sc = (await api.call('scripts:list')).find(x => x.name === '새 배포'); await api.call('scripts:save', { ...sc, targets: ['d'] }); await ${S}.reload(); return true; })()`); await until(`${S}.cur.targets.join() === 'd'`);

@@ -167,6 +167,13 @@ class Scheduler {
       return r;
     };
     try {
+      if (run && chk.locals.some((x) => x.once)) {
+        let late = false;
+        const timer = setTimeout(() => { late = true; this.deploys.stopLocal(run.id); }, timeoutMs);
+        try { await this.deploys.prepare(run, sc, profiles.filter((p) => p.host)); } catch (e) {
+          return [{ target: '내 PC', status: 'error', message: (late ? `시간 초과 (${Math.round(timeoutMs / 60000)}분)` : e.message) + '\n(서버에는 접속하지 않았습니다)', output: run.local.out }];
+        } finally { clearTimeout(timer); }
+      }
       if (!chk.oneByOne) return await Promise.all(targets.map(one));
       const out = [];
       for (const [i, pid] of targets.entries()) {

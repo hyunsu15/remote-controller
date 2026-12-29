@@ -26,7 +26,7 @@ const { RemoteEdits } = require('./editor');
 const { registerTextEditor } = require('./texteditor');
 const { BackupStore } = require('./backups');
 const { DeployRuns } = require('./deploy');
-const { EXAMPLE: DEPLOY_EXAMPLE } = require('./deploysteps');
+const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE } = require('./deploysteps');
 
 let win = null;
 let store, knownHosts, transfers, scriptStore, scheduler, backups, deploys;
@@ -604,7 +604,7 @@ function registerIpc() {
       if (t.automation) throw new Error('이미 스크립트가 실행 중입니다.');
     };
     ready();
-    await deploys.check(script, [t.profile]); // 문법과 올릴 내 PC 파일을 먼저 확인
+    await deploys.check(script, [t.profile], { built: !!runId }); // 문법과 올릴 내 PC 파일을 먼저 확인
     ready(); // 확인하는 사이에 끊겼을 수 있음
     const resolve = makeResolver({ profile: t.profile, password: t.password, store });
     const status = (state, info) => send('script:status', termId, { state, ...info });
@@ -619,10 +619,12 @@ function registerIpc() {
   const profilesOf = (pids) => (pids || []).map((id) => store.getFull(id));
   handle('deploy:check', (script, pids) => deploys.check(script, profilesOf(pids)));
   handle('deploy:begin', (script, pids) => deploys.view(deploys.begin({ script, profiles: profilesOf(pids), trigger: 'window' })));
+  handle('deploy:prepare', (runId, script, pids) => deploys.prepare(deploys.get(runId), script, profilesOf(pids)));
+  handle('deploy:stopLocal', (runId) => deploys.stopLocal(runId));
   handle('deploy:fail', (runId, pid, message) => deploys.fail(runId, pid, message));
   handle('deploy:finish', (runId) => deploys.finish(runId));
   handle('deploy:list', (scriptId) => deploys.list(scriptId));
-  handle('deploy:example', () => DEPLOY_EXAMPLE);
+  handle('deploy:example', (build) => (build ? BUILD_EXAMPLE : DEPLOY_EXAMPLE));
   handle('deploy:plan', (runId, pids, overrides) => deploys.plan(runId, pids, overrides));
   handle('deploy:rollback', (planId, picks) => deploys.rollback(planId, picks));
 
