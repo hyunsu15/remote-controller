@@ -120,11 +120,12 @@ class TerminalTab {
       }
       if (!this.embedded && App.broadcast.has(this)) {
         this.suggest.onInput(d);
-        for (const t of App.broadcast) if (t.termId && t.state === 'open') api.termWrite(t.termId, d);
+        for (const t of App.broadcast) if (t.termId && t.state === 'open') { AutoRefresh.typed(t, d); api.termWrite(t.termId, d); }
         return;
       }
       if (this.termId) {
         this.suggest.onInput(d);
+        AutoRefresh.typed(this, d);
         api.termWrite(this.termId, d);
       }
     });
@@ -602,6 +603,7 @@ class TerminalTab {
     this.term.write(s); this.trackPrompt(s); this.seePrompt(s);
     App.markNews(this.embedded ? this.link && this.link.host : this);
     if (this.quietOn) this.waitQuiet();
+    AutoRefresh.output(this, s);
   }
 
   /* ---------- 출력이 멈추면 알리기 (오래 걸리는 빌드·압축 등) ---------- */
@@ -697,7 +699,7 @@ class TerminalTab {
   }
 
   /** 일괄 명령/스니펫 등에서 입력 전송 */
-  sendText(s) { if (this.termId && this.state === 'open') api.termWrite(this.termId, s); }
+  sendText(s) { if (this.termId && this.state === 'open') { AutoRefresh.typed(this, s); api.termWrite(this.termId, s); } }
 }
 
 api.on('term:data', (id, s) => { const t = TermRegistry.get(id); if (t) t.onData(s); else pendTerm(id, ['data', s]); });

@@ -50,5 +50,10 @@ T.run(async ({ win, js, until, quiet, press, btn, title, body, toasts, clear, me
   await js(`T.a.go(${J(right)}).then(() => true)`); await js(`Compare.folders(T, T.a.cwd, T.b.cwd); true`); await quiet(); check('같은 폴더끼리는 알림', /같은 폴더입니다/.test(await toasts()) && !(await title()), await toasts()); await clear();
 
   /* ---------- 좁은 창 ---------- */
-  win.setSize(900, 640); await quiet(); await js(`[...T.el.querySelectorAll('.toolbar .more-btn')].pop().click(); true`); check('좁으면 ⋯ 파일 더보기에서', (await menu()).filter((x) => x.startsWith('⇆')).length >= 2 && await js(`(() => { const t = T.el.querySelector('.toolbar'); return t.scrollWidth <= t.clientWidth; })()`), [await menu(), await js(`(() => { const t = T.el.querySelector('.toolbar'); return [t.scrollWidth, t.clientWidth, t.clientHeight]; })()`)]); await press('Escape');
+  const two = []; let full = 0;
+  for (let w = 1366; w >= 900; w -= 14) { win.setSize(w, 640); await quiet(); const [h, c] = await js(`[T.el.firstChild.offsetHeight, T.el.classList.contains('pc-compact')]`); if (h >= 45) two.push(w); if (!c) full = w; }
+  check('어느 너비에서도 툴바는 한 줄', !two.length, two); check('1366 에서는 단추를 다 보여 줌', full > 0 && full <= 1366, full);
+  win.setSize(900, 640); await quiet();
+  const bar = await js(`(() => { const b = T.el.querySelector('.pc-cmp'), t = T.el.firstChild; return { shown: b.offsetWidth > 0, right: b.getBoundingClientRect().right <= innerWidth, bar: t.offsetHeight }; })()`);
+  check('좁아도 ⇆ 비교 단추가 보이고 툴바는 한 줄', bar.shown && bar.right && bar.bar < 45, bar); await shot('04-narrow'); await js(`[...T.el.querySelectorAll('.toolbar .more-btn')].pop().click(); true`); check('좁으면 ⋯ 파일 더보기에서', (await menu()).filter((x) => x.startsWith('⇆')).length >= 2 && await js(`(() => { const t = T.el.querySelector('.toolbar'); return t.scrollWidth <= t.clientWidth; })()`), [await menu(), await js(`(() => { const t = T.el.querySelector('.toolbar'); return [t.scrollWidth, t.clientWidth, t.clientHeight]; })()`)]); await press('Escape');
 });

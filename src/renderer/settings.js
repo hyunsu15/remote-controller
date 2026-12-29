@@ -27,8 +27,8 @@ function hasFont(name) {
 
 /** 설정의 편집기 쪽에 있는 켜고 끄는 것들 */
 const EDITOR_SETTINGS = ['editorComplete', 'editorColor', 'editorBrackets', 'editorSame', 'editorFold', 'editorAutoClose', 'editorDraft', 'shiftShift'];
-/** 설정 창에서 켜고 끄기만 하는 것 모두 (PROC_SETTINGS 는 procs.js) */
-const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS];
+/** 설정 창에서 켜고 끄기만 하는 것 모두 (PROC_SETTINGS 는 procs.js, AUTO_SETTINGS 는 autorefresh.js) */
+const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS];
 
 const Settings = {
   defaults: {
@@ -42,6 +42,8 @@ const Settings = {
     downloadMode: 'pane',   // pane(로컬 패널 현재 폴더) | fixed(지정 폴더) | ask(매번 묻기)
     downloadDir: '',
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
+    autoLocal: true,        // 보이는 내 PC 폴더가 바뀌면 목록도
+    autoRemote: true,       // 터미널에서 명령을 실행하면 서버 목록도
     rememberLastDir: true,
     confirmCloseTerm: true,
     confirmPaste: true,     // 터미널에 여러 줄을 붙여넣기 전에 확인
@@ -205,6 +207,8 @@ const Settings = {
       row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '⋯ 파일 더보기에서도 바꿀 수 있습니다.'),
       row('폴더 한 줄로 합쳐 보기', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP·클라우드 포함 모두'], ['off', '끄기']]),
         '하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여 줍니다.', '더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP와 클라우드 저장소는 느려질 수 있습니다.'),
+      row('저절로 새로 고침', el('div', mark('autoLocal', '내 PC 폴더가 바뀌면 목록에 바로 보이기'), mark('autoRemote', '터미널에서 명령을 실행하면 서버 파일 목록도 새로 고치기')),
+        '보이는 폴더만 확인합니다. 새로 생긴 파일은 잠깐 색으로 표시합니다.', '서버는 명령의 출력이 나오는 동안 몇 초마다, 그리고 끝났을 때 다시 읽습니다. 다른 사람이나 예약 작업이 바꾼 것은 ' + Keys.label('files.refresh') + ' 로 새로 고치세요.'),
       row('', el('label.check', xferAlert, ' 전송을 작업 표시줄에 표시하고, 끝나면 알리기'),
         null, '보내거나 받는 동안 작업 표시줄 아이콘에 진행률이 보이고, 실패하면 빨갛게 바뀝니다. 다른 창을 보고 있을 때 끝나면 깜빡이고, 10초 넘게 걸린 것은 ' + PC.os + ' 알림으로도 알립니다.'),
       row('', el('label.check', remember, ' 서버마다 마지막으로 본 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),

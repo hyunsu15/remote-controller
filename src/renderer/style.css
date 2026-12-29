@@ -377,6 +377,9 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .list-empty-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
 .flist:focus .frow.sel { background: var(--sel-focus); }
 .pane:not(.cur) .frow.sel { background: var(--sel-off); }
+/* 저절로 새로 고쳐서 새로 나타난 파일 */
+.frow.fresh { animation: row-fresh 2.5s ease-out; }
+@keyframes row-fresh { from { background: rgba(87, 194, 122, .32); } }
 .frow.bad .fname { color: var(--warn); }
 .frow.drop-hover, .ftable.drop-hover { outline: 2px dashed var(--accent); outline-offset: -2px; background: rgba(91, 141, 239, .15); }
 .fhead { background: var(--bg3); color: var(--fg2); font-size: .92rem; border-bottom: 1px solid var(--line); flex: none; }

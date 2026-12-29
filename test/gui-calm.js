@@ -36,11 +36,12 @@ T.run(async ({ win, js, until, quiet, check }) => {
 
   // 터미널에 출력이 쏟아질 때: 화면으로 보내는 횟수는 적고, 내용은 그대로
   await js(`App.openLocal(); true`); await until(`App.active?.activePane?.cwd`); await js(`App.active.dock.viewBtns.term.click(); true`); await until(`App.active.dock.local?.active?.state === 'open' || document.querySelector('.xterm-rows')`); await quiet();
-  await T.sleep(600); // 셸이 뜨면서 묻고 답한 것도 키로 친다
+  // 셸이 뜨면서 묻고 답한 것도 키로 친다: 그것까지 끝나고 조용해진 뒤에 (바로 보내는 것은 키를 친 뒤 0.5초 동안)
+  let wrote = Date.now(); require('electron').ipcMain.on('term:write', () => { wrote = Date.now(); }); await T.wait(() => Date.now() - wrote > 1500);
   let sent = 0; const send = win.webContents.send; win.webContents.send = function (ch, ...a) { if (ch === 'term:data') sent++; return send.call(this, ch, ...a); };
-  for (let i = 0; i < 300; i++) { shell.send('term:data', shell.id, `\r\n줄 ${i}`); if (i % 3 === 0) await T.sleep(1); }
+  const t0 = Date.now(); for (let i = 0; i < 300; i++) { shell.send('term:data', shell.id, `\r\n줄 ${i}`); if (i % 3 === 0) await T.sleep(1); }
   await T.sleep(200); const shown = await js(`[...document.querySelectorAll('.xterm-rows > div')].map((x) => x.textContent.trim()).filter((x) => /^줄 \\d+$/.test(x)).map((x) => +x.slice(2))`);
-  check('300번 온 출력을 몇십 번에 나눠 보냄', sent > 1 && sent < 100, sent);
+  check('300번 온 출력을 몇십 번에 나눠 보냄', sent > 1 && sent <= (Date.now() - t0) / 50 + 3, { sent, ms: Date.now() - t0 }); // 0.05초에 한 번까지
   check('마지막 줄까지 차례대로 보임', shown[shown.length - 1] === 299 && shown.every((x, i) => !i || x === shown[i - 1] + 1), shown.slice(-5));
   sent = 0; require('electron').ipcMain.emit('term:write', {}, shell.id, ''); for (const c of 'abc') shell.send('term:data', shell.id, c);
   check('키를 친 뒤에는 글자마다 바로', sent === 3, sent);

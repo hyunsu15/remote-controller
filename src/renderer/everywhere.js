@@ -83,6 +83,7 @@ const Everywhere = {
     ['editorComplete', '편집기: 자동 완성', 'completion'], ['editorColor', '편집기: 문법 색 입히기', 'syntax highlight'], ['editorBrackets', '편집기: 괄호 짝 표시', 'bracket'],
     ['editorSame', '편집기: 같은 단어 표시', 'highlight usages'], ['editorFold', '편집기: 코드 접기 표시', 'folding'], ['editorAutoClose', '편집기: 괄호·따옴표 자동으로 닫기', 'auto close'],
     ['editorDraft', '편집기: 고치던 내용 임시 보관', 'draft 복구'], ['editorDiff', '편집기: 저장 전에 바뀐 줄 보기', 'diff'],
+    ['autoLocal', '내 PC 폴더가 바뀌면 저절로 새로 고침', 'refresh 자동 갱신'], ['autoRemote', '터미널에서 명령을 실행하면 서버 파일 새로 고침', 'refresh 자동 갱신'],
     ['procCount', '실행 중인 스크립트 개수 표시', 'process 상태 줄'], ['procMark', '실행 중인 스크립트 표시와 저장 전 알림', 'process 점'], ['procSudo', '실행 중인 스크립트: 다른 계정 것은 sudo 로', 'process root'],
   ],
 
