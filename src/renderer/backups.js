@@ -54,12 +54,8 @@ const Backups = {
     if (r.old.text != null && (r.kind === 'text' || r.kind === 'gone')) {
       const right = r.now ? `지금 서버 파일 · ${r.now.mtime ? fmtDate(r.now.mtime) + ' · ' : ''}${fmtSize(r.now.size)}${enc(r.now)}` : '지금은 서버에 없음';
       const text = r.now ? r.now.text : '', bare = (s) => s.replace(/^\ufeff/, '');
-      const notes = [];
-      if (r.now && r.same === false && DiffView.same(bare(r.old.text), bare(text))) {
-        if (r.old.enc !== r.now.enc) notes.push(`글자는 같고 파일 인코딩만 다릅니다 (${r.old.enc || '영문'} → ${r.now.enc || '영문'}).`);
-        else notes.push('글자는 같고 줄바꿈 방식(CRLF/LF)이나 파일 앞 표시(BOM)만 다릅니다.');
-      }
-      return DiffView.show({ title, left: { label: left, text: bare(r.old.text) }, right: { label: right, text: bare(text) }, buttons, note: notes.join(' ') });
+      const note = r.now && r.same === false ? DiffView.hidden(bare(r.old.text), bare(text), r.old.enc, r.now.enc) : '';
+      return DiffView.show({ title, left: { label: left, text: bare(r.old.text) }, right: { label: right, text: bare(text) }, buttons, note });
     }
     const why = r.kind === 'big' ? '파일이 커서' : r.kind === 'gone' && r.old.enc == null ? '파일이 커서' : '글자 파일이 아니라서';
     const verdict = !r.now ? '지금은 서버에 없는 파일입니다.' : r.same === true ? '내용이 완전히 같습니다.' : r.same === false ? '내용이 다릅니다.' : '크기는 같습니다. 내용까지 같은지는 확인하지 않았습니다.';

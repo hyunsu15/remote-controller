@@ -1,9 +1,15 @@
 'use strict';
-/* 두 내용을 나란히 놓고 다른 줄을 보여 주는 창 (편집기의 저장 전 확인, 백업 비교가 함께 쓴다) */
+/* 두 내용을 나란히 놓고 다른 줄을 보여 주는 창 (편집기의 저장 전 확인, 백업 비교, 내 PC 파일 비교가 함께 쓴다) */
 
 const DiffView = {
   /** 줄바꿈 방식(CRLF/LF)만 다르면 같은 내용으로 본다 */
   same(a, b) { return a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n'); },
+
+  /** 바이트는 다른데 글자는 같을 때, 무엇이 다른지. 글자가 다르면 '' */
+  hidden(a, b, encA, encB) {
+    if (!this.same(a, b)) return '';
+    return encA !== encB ? `글자는 같고 파일 인코딩만 다릅니다 (${encA || '영문'} → ${encB || '영문'}).` : '글자는 같고 줄바꿈 방식(CRLF/LF)이나 파일 앞 표시(BOM)만 다릅니다.';
+  },
 
   /**
    * left, right: { label, text }. buttons 는 modal() 과 같은 형식.

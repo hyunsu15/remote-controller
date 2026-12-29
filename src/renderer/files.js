@@ -771,7 +771,7 @@ class Pane {
       { label: '더보기', sub: [
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
         { label: PC.files + '에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
-        ...(this.tab.paneMenuMore ? this.tab.paneMenuMore(s) : []),
+        ...(this.tab.paneMenuMore ? this.tab.paneMenuMore(s, this) : []),
         one && one.isDir && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, one.path) },
       ] },
     ] : [

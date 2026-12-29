@@ -9,8 +9,8 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const SRC = {
   'renderer/batch.js': ['polish', 'novice'], 'renderer/address.js': ['cloud', 'edit', 'ux'], 'renderer/bookmarks.js': ['main', 'local'],
   'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['novice', 'cloud', 'edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
-  'renderer/editor.js': ['editor'], 'renderer/diffview.js': ['editor', 'backups'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['novice', 'backups', 'xfer', 'sync'],
-  'renderer/keys.js': ['novice', 'term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main'], 'renderer/localterm.js': ['local', 'localterms'],
+  'renderer/editor.js': ['editor'], 'renderer/diffview.js': ['editor', 'backups', 'compare'], 'renderer/compare.js': ['compare'], 'renderer/sendto.js': ['move', 'movepc', 'local'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['novice', 'backups', 'xfer', 'sync'],
+  'renderer/keys.js': ['novice', 'term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main', 'movepc', 'compare'], 'renderer/localterm.js': ['local', 'localterms'],
   'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
   'renderer/profiles.js': ['novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
   'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
@@ -20,7 +20,7 @@ const SRC = {
   'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
   'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/s3fs.js': ['cloud'], 'main/webdavfs.js': ['cloud'], 'main/cloudhttp.js': ['cloud'], 'main/sigv4.js': ['cloud'], 'main/xml.js': ['cloud'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
   'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['connect', 'main', 'term'], 'main/scheduler.js': ['deploy', 'main'], 'main/scripts.js': ['deploy', 'safe', 'main'],
-  'main/search.js': ['main'], 'main/sync.js': ['sync'], 'main/tail.js': ['main'], 'main/transfer.js': ['backups', 'deploy', 'xfer', 'sync', 'main', 'connect'],
+  'main/search.js': ['main'], 'main/sync.js': ['sync', 'compare'], 'main/localcompare.js': ['compare'], 'main/tail.js': ['main'], 'main/transfer.js': ['move', 'backups', 'deploy', 'xfer', 'sync', 'main', 'connect'],
 };
 
 /** 파일이 require 하는 프로젝트 안의 파일들 (건너건너) */

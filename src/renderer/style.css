@@ -512,6 +512,9 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .chmod-grid { display: grid; grid-template-columns: 70px repeat(3, 60px); gap: 6px 4px; align-items: center; text-align: center; margin-bottom: 10px; }
 .cmp { margin: 10px 0; }
 .cmp-row { display: grid; grid-template-columns: 120px 110px 1fr; padding: 3px 0; }
+.cmp-row.cmp-file { grid-template-columns: 60px minmax(0, 1fr) auto auto; gap: 12px; }
+.cmp-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-row.cmp-item.can { cursor: pointer; }
 .kh-list, .vault-list { max-height: 50vh; overflow-y: auto; }
 .kh-row, .vault-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .vault-row .vname { flex: 1; min-width: 0; }

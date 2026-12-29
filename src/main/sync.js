@@ -39,6 +39,7 @@ function hashLocal(p, isCancelled) {
 /**
  * opts.by: 'time' 크기 + 수정 시간 | 'size' 크기만 | 'hash' 크기가 같은 파일은 체크섬으로 (SSH 만)
  * FTP 와 클라우드 저장소는 늘 크기만.
+ * f 자리에 서버 대신 내 PC 의 다른 폴더도 온다 (localcompare.js 의 asSide). 그때는 체크섬 대신 두 파일을 직접 견준다(f.same).
  */
 async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () => false) {
   if (!lroot || lroot === localfs.DRIVES || localfs.isUncServer(lroot)) throw new Error('내 PC 쪽에서 비교할 폴더를 먼저 여세요.');
@@ -47,6 +48,7 @@ async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () 
   const toHash = []; // 크기가 같아 체크섬으로 확인할 줄
   const tol = isFtp ? 60000 : 2000;
   const max = opts.maxEntries || 200000;
+  const [LN, RN] = f.names || ['내 PC', '서버'], join = f.join || posix.join;
   const skipName = excluder(opts.exclude == null ? DEFAULT_EXCLUDE : opts.exclude);
   const convOn = conv.normPair(opts.convert);
   const exts = convOn ? conv.parseExts(opts.convert.exts) : null;
@@ -83,15 +85,16 @@ async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () 
       const c = {
         rel: d.rel ? d.rel + '/' + name : name,
         lpath: l ? l.path : path.join(d.lpath, localfs.safeLocalName(r.name)),
-        rpath: r ? r.path : posix.join(d.rpath, l.name),
+        rpath: r ? r.path : join(d.rpath, l.name),
       };
       const row = { ...c, isDir: false, l: side(l), r: side(r), newer: null };
       const skip = (why) => { shown++; out.rows.push({ ...row, isDir: !!(l || r).isDir, kind: 'skip', why }); };
       if (dup) { skip('대소문자만 다른 이름이 여러 개라 PC 에서 겹칩니다'); continue; }
-      if ((l && l.isLink) || (r && r.isLink)) { skip('바로가기(링크)는 동기화하지 않습니다'); continue; }
+      if ((l && l.isLink) || (r && r.isLink)) { skip(`바로가기(링크)는 ${f.same ? '비교' : '동기화'}하지 않습니다`); continue; }
       if (l && r && !!l.isDir !== !!r.isDir) { skip('한쪽은 폴더, 한쪽은 파일입니다'); continue; }
       if ((l || r).isDir) { shown++; push({ ...c, l: !!l, r: !!r, row }); continue; }
-      if (l && !l.mtime) { skip('내 PC 파일 정보를 읽을 수 없습니다'); continue; }
+      if (l && !l.mtime) { skip(`${LN} 파일 정보를 읽을 수 없습니다`); continue; }
+      if (f.same && r && !r.mtime) { skip(`${RN} 파일 정보를 읽을 수 없습니다`); continue; }
       if (l && r && r.sizeUnknown) { skip('서버가 크기를 알려 주지 않아 비교할 수 없습니다'); continue; }
       if (!l || !r) { shown++; out.rows.push({ ...row, kind: l ? 'l' : 'r' }); continue; }
       const dt = l.mtime && r.mtime ? l.mtime - r.mtime : 0;
@@ -132,7 +135,22 @@ async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () 
     next();
   });
 
-  if (toHash.length) {
+  if (toHash.length && f.same) {
+    const q = toHash.slice(), total = toHash.length * 2;
+    let n = 0, stop = false;
+    const tell = () => onProgress && onProgress({ hash: n, total });
+    tell();
+    await Promise.all([0, 1].map(async () => {
+      while (q.length && !stop) {
+        const r = q.shift();
+        try { if (await f.same(r.lpath, r.rpath, () => stop || isCancelled())) out.same++; else out.rows.push({ ...r, content: true }); } catch (e) {
+          if (e.message === 'cancelled') { stop = true; throw e; }
+          out.rows.push({ ...r, kind: 'skip', newer: null, why: '파일을 읽지 못해 확인하지 못했습니다' });
+        }
+        n += 2; tell();
+      }
+    }));
+  } else if (toHash.length) {
     let n = 0;
     const total = toHash.length * 2;
     const step = (k) => { n += k; if (onProgress) onProgress({ hash: n, total }); };

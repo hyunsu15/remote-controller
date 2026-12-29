@@ -458,16 +458,17 @@ function registerIpc() {
   handle('fs:index', (id, dir) => getFs(id).index(dir));
   /** 폴더 비교 (읽기만). token 으로 진행 상황을 보내고 멈춘다 */
   const syncStop = new Set();
+  const syncTell = (token) => { let last = 0; return (p) => { if (Date.now() - last < 150) return; last = Date.now(); send('sync:progress', token, p); }; };
   handle('sync:compare', async (id, token, ldir, rdir, opts) => {
     const f = getFs(id);
-    let last = 0;
-    try {
-      return await require('./sync').compare(f, ldir, rdir, opts, (p) => {
-        if (Date.now() - last < 150) return;
-        last = Date.now();
-        send('sync:progress', token, p);
-      }, () => syncStop.has(token) || !!f.closed);
-    } finally { syncStop.delete(token); }
+    try { return await require('./sync').compare(f, ldir, rdir, opts, syncTell(token), () => syncStop.has(token) || !!f.closed); } finally { syncStop.delete(token); }
+  });
+  /** 내 PC 안에서 두 폴더 · 두 파일 비교 */
+  handle('local:compareDirs', async (token, left, right, opts) => {
+    try { return await require('./localcompare').folders(left, right, opts, syncTell(token), () => syncStop.has(token)); } finally { syncStop.delete(token); }
+  });
+  handle('local:compareFiles', async (token, a, b) => {
+    try { return await require('./localcompare').files(a, b, () => syncStop.has(token)); } finally { syncStop.delete(token); }
   });
   handle('sync:cancel', (token) => { syncStop.add(token); });
   /** 미리보기: 앞부분만 읽어 base64 로 */
