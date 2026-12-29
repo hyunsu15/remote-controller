@@ -362,7 +362,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 @container (max-width: 25rem) { .pane-tools { gap: 2px; } .pane-tools .btn.small { padding: .15rem .25rem; } }
 .filter-input { width: 110px; flex: 0 1 110px; min-width: 60px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .15rem .45rem; outline: none; font-size: .92rem; }
 .ftable { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.flist { flex: 1; overflow: auto; outline: none; }
+.flist { flex: 1; overflow: auto; outline: none; overflow-anchor: none; /* 줄을 더하고 뺄 때 브라우저가 스크롤을 따로 옮기지 않게 */ }
 .frow { display: flex; align-items: center; height: 1.85rem; padding: 0 4px; border-bottom: 1px solid transparent; white-space: nowrap; cursor: default;
   content-visibility: auto; contain-intrinsic-size: auto 1.85rem; /* 안 보이는 줄은 그리지 않는다: 파일 3천 개에 60MB 쯤 준다 */ }
 .frow:hover { background: var(--row-hover); }

@@ -37,12 +37,13 @@ class BaseFS {
   /** 전송 취소 시 라이브러리 콜백이 오지 않아도 즉시 끝나도록 감싼다 */
   cancellable(promise) {
     let abort;
-    const ap = new Promise((_, reject) => { abort = () => reject(new Error('cancelled')); });
+    const ap = new Promise((_, reject) => { abort = (why) => reject(why || new Error('cancelled')); });
     this.aborters.add(abort);
     return Promise.race([promise, ap]).finally(() => this.aborters.delete(abort));
   }
-  abortAll() {
-    for (const a of [...this.aborters]) a();
+  /** why: 취소가 아니라 연결이 끊긴 것 등 */
+  abortAll(why) {
+    for (const a of [...this.aborters]) a(why);
     this.aborters.clear();
   }
   setEncoding(e) {
@@ -215,9 +216,11 @@ const lost = () => new Error('서버 연결이 끊겼습니다.');
 function watchChannel(sftp, conn) {
   const live = new Set(); waiting.set(sftp, live);
   const gone = () => { sftp.gone = true; for (const no of live) no(lost()); live.clear(); };
-  sftp.on('close', gone); conn.on('close', gone);
+  sftp.quit = () => { gone(); conn.removeListener('close', gone); }; // 취소하고 버린 채널이 연결에 계속 붙어 있지 않게
+  sftp.on('close', sftp.quit); conn.on('close', gone);
 }
 function sftpErr(err) {
+  if (/^No response from server/.test(err.message)) return lost();
   const map = { 2: '파일이나 폴더가 없습니다', 3: '권한이 없습니다', 4: '작업 실패' };
   const msg = map[err.code] ? `${map[err.code]} (${err.message})` : err.message;
   const e = new Error(msg);
@@ -231,6 +234,7 @@ class SftpFS extends BaseFS {
     this.ctx = ctx;
     this.kind = 'sftp';
     this.canChmod = true;
+    this.parallel = 8; // 작은 파일을 한 번에 몇 개까지 (transfer.js). FTP 는 연결 하나로 하나씩만 보낼 수 있다
   }
 
   async open() {
@@ -253,11 +257,20 @@ class SftpFS extends BaseFS {
   }
 
   async _xchan() {
-    if (!this.xsftp) {
-      this.xsftp = await this._newChannel();
-      this.xsftp.on('close', () => { this.xsftp = null; });
+    if (this.xsftp) return this.xsftp;
+    // 여러 전송이 함께 불러도 채널은 하나만 연다
+    if (!this.xopen) {
+      this.xopen = this._newChannel().then((s) => {
+        this.xsftp = s;
+        s.on('close', () => {
+          if (this.xsftp !== s) return; // 취소하면서 우리가 닫은 것
+          this.xsftp = null;
+          this.abortAll(lost()); // 쓰는 도중에 끊긴 파일은 ssh2 가 답을 주지 않는다: 기다리지 않게
+        });
+        return s;
+      }).finally(() => { this.xopen = null; });
     }
-    return this.xsftp;
+    return this.xopen;
   }
 
   async _list(sftp, dir) {
@@ -613,7 +626,7 @@ class SftpFS extends BaseFS {
 
   abortTransfers() {
     this.abortAll();
-    if (this.xsftp) { try { this.xsftp.end(); } catch (_) {} this.xsftp = null; }
+    if (this.xsftp) { const s = this.xsftp; this.xsftp = null; try { s.end(); } catch (_) {} s.quit(); }
   }
 
   close() {

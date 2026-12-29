@@ -52,6 +52,9 @@ document.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) { FileDr
 document.addEventListener('dragend', () => FileDrag.end(), true);
 document.addEventListener('drop', () => setTimeout(() => FileDrag.end(), 0), true); // 놓은 곳이 먼저 처리한 뒤에
 
+/** 파일이 이보다 많은 폴더는 보이는 줄과 그 위아래 SPARE 줄만 만든다 (2만 개면 화면 메모리가 700MB 까지 가던 것) */
+const MANY_ROWS = 400, SPARE = 30;
+
 class Pane {
   /** opts (내 PC 탭): { id: 저장 키, title: 패널 이름, cls: CSS 클래스 } */
   constructor(tab, side, opts = {}) {
@@ -145,6 +148,9 @@ class Pane {
     this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); this.sel.clear(); this.paintSel(); this.menu(e); });
     this.setupDrop(this.listEl, null);
     this.setupDrop(this.dropBar, null);
+    this.win = null; // 일부만 만들었을 때 { from, to, top, bottom }
+    this.listEl.addEventListener('scroll', () => this.drawRows(), { passive: true });
+    new ResizeObserver(() => this.drawRows()).observe(this.listEl);
   }
 
   /** 이 패널에 할 일. 서버 화면은 [⋯ 파일 더보기] 안에, 내 PC 파일 정리는 경로 줄의 [⋯] 에 */
@@ -282,8 +288,7 @@ class Pane {
   selectByPath(p) {
     if (this.entries.some((e) => e.path === p)) {
       this.sel = new Set([p]); this.anchor = p; this.paintSel();
-      const row = this.listEl.querySelector(`[data-path="${CSS.escape(p)}"]`);
-      if (row) row.scrollIntoView({ block: 'nearest' });
+      this.reveal(p);
     }
   }
 
@@ -379,11 +384,65 @@ class Pane {
       this.setupDrop(parentRow, '..');
       frag.append(parentRow);
     }
-    for (const e of this.view) frag.append(this.renderRow(e));
-    if (!this.view.length && this.cwd) frag.append(this.emptyNote());
-    this.listEl.innerHTML = '';
-    this.listEl.append(frag);
+    this.win = null;
+    if (this.view.length > MANY_ROWS) {
+      const top = this.listEl.scrollTop, win = { from: 0, to: 0, top: el('div.flist-gap'), bottom: el('div.flist-gap') };
+      win.bottom.style.height = this.view.length * this.rowH() + 'px'; // 스크롤하던 자리가 지켜지게 먼저 자리를 잡아 둔다
+      frag.append(win.top, win.bottom);
+      this.listEl.replaceChildren(frag);
+      this.listEl.scrollTop = top;
+      this.win = win;
+      this.drawRows();
+    } else {
+      for (const e of this.view) frag.append(this.renderRow(e));
+      if (!this.view.length && this.cwd) frag.append(this.emptyNote());
+      this.listEl.replaceChildren(frag);
+    }
     this.paintSel();
+  }
+
+  /** 한 줄의 높이 (열 제목 줄도 같다). 브라우저가 쓰는 1/64px 단위로 맞춘다: 조금만 어긋나도 2만 줄이면 수백 px 이 된다 */
+  rowH() { return Math.floor(parseFloat(getComputedStyle(this.thead).height) * 64 + 0.01) / 64; }
+
+  /** 파일이 많은 폴더: 지금 보이는 자리의 줄을 만들고, 멀어진 줄은 없앤다 */
+  drawRows() {
+    const w = this.win;
+    if (!w) return;
+    const h = this.rowH(), n = this.view.length, box = this.listEl;
+    const first = Math.max(0, Math.min(n - 1, Math.floor((box.scrollTop - w.top.offsetTop + box.offsetTop) / h))), last = Math.min(n, first + Math.ceil((box.clientHeight || 600) / h) + 1);
+    const enough = (w.from === 0 || first - w.from > SPARE / 3) && (w.to === n || w.to - last > SPARE / 3);
+    if (w.to && enough && w.h === h) return;
+    let from = Math.max(0, first - SPARE), to = Math.min(n, last + SPARE);
+    const over = from < w.to && to > w.from; // 지금 있는 줄과 이어지는지
+    // 끄는 중에 그 줄이 없어지면 끌기가 끝난 것을 알 수 없다: 놓을 때까지는 더하기만 한다
+    if (FileDrag.src === this && over) { from = Math.min(from, w.from); to = Math.max(to, w.to); }
+    const rows = (a, b) => this.view.slice(a, b).map((e) => { const r = this.renderRow(e); r.classList.toggle('sel', this.sel.has(e.path)); return r; });
+    if (!over) {
+      while (w.top.nextSibling !== w.bottom) w.top.nextSibling.remove();
+      w.top.after(...rows(from, to));
+    } else {
+      for (let i = w.from; i < from; i++) w.top.nextSibling.remove();
+      for (let i = w.to; i > to; i--) w.bottom.previousSibling.remove();
+      if (from < w.from) w.top.after(...rows(from, w.from));
+      if (to > w.to) w.bottom.before(...rows(w.to, to));
+    }
+    Object.assign(w, { from, to, h });
+    w.top.style.height = from * h + 'px';
+    w.bottom.style.height = (n - to) * h + 'px';
+  }
+
+  /** 그 파일이 보이게 스크롤 */
+  reveal(p) {
+    if (this.win) {
+      const i = this.view.findIndex((e) => e.path === p), box = this.listEl;
+      if (i < 0) return;
+      const h = this.rowH(), y = this.win.top.offsetTop - box.offsetTop + i * h;
+      if (y < box.scrollTop) box.scrollTop = i ? y : 0;
+      else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
+      this.drawRows();
+    }
+    const row = this.listEl.querySelector(`[data-path="${CSS.escape(p)}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
   }
 
   /** 보일 것이 없을 때: 왜 비었는지와 다음에 할 수 있는 일 */
@@ -520,8 +579,7 @@ class Pane {
         void ia;
       } else { this._shiftBase = null; this.sel = new Set([p]); this.anchor = p; }
       this.paintSel();
-      const row = this.listEl.querySelector(`[data-path="${CSS.escape(p)}"]`);
-      if (row) row.scrollIntoView({ block: 'nearest' });
+      this.reveal(p);
     } else if (k === 'Enter') { const c = this.current(); if (c) this.open(c); }
     else {
       const M = (id) => Keys.match(e, id);
@@ -1497,8 +1555,13 @@ api.on('edit:conflict', (id, info) => Edits.conflict(id, info));
 
 api.on('fs:autoEncoding', (id, e) => { const t = FilesRegistry.get(id); if (t) t.onAutoEncoding(e); });
 api.on('fs:closed', (id) => { const t = FilesRegistry.get(id); if (t) t.onClosed(); });
-api.on('xfer:finished', ({ sessId, direction }) => {
+api.on('xfer:finished', ({ sessId, direction, more }) => {
   const t = FilesRegistry.get(sessId);
   if (!t) return;
-  (direction === 'up' || direction === 'relay' ? t.remote : t.local).refresh();
+  const p = direction === 'up' || direction === 'relay' ? t.remote : t.local;
+  // 여러 파일을 잇달아 보내는 동안에는 1초에 한 번만 다시 읽는다. 마지막 것은 바로
+  if (more) { if (!p.soon) p.soon = setTimeout(() => { p.soon = null; if (FilesRegistry.get(sessId) === t) p.refresh(); }, 1000); return; }
+  clearTimeout(p.soon);
+  p.soon = null;
+  p.refresh();
 });

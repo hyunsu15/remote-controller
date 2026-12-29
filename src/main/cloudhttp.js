@@ -194,6 +194,7 @@ class CloudFS extends BaseFS {
     this.profile = profile;
     this.ctx = ctx || {};
     this.canChmod = false;
+    this.parallel = 4; // 작은 파일을 한 번에 몇 개까지 (transfer.js)
     this.noAppend = true; // 올리던 파일을 이어 쓸 수 없다 (transfer.js 가 처음부터 다시 올린다)
     this.sizeOnly = true; // 수정 시간이 올린 시각이 되므로 폴더 비교는 크기로만 (sync.js)
     this.stop = newStop();

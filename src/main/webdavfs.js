@@ -91,9 +91,11 @@ class WebDavFS extends CloudFS {
    * 읽기는 누구나 되고 쓰기만 로그인하는 서버면, 이미 있는 폴더를 만들어 보는 것으로 로그인 방식을 알아낸다
    */
   async ticket(dir, signal) {
-    if (!this.auth && this.profile.username && !this.probed) {
-      this.probed = true;
-      (await this.req('MKCOL', this.url(this.toRaw(dir), true), { signal, allow: [403, 405, 409] })).res.resume();
+    if (!this.auth && this.profile.username) {
+      // 여러 전송이 함께 와도 한 번만 알아보고, 나머지는 그 답을 기다린다
+      if (!this.probing) this.probing = this.req('MKCOL', this.url(this.toRaw(dir), true), { signal, allow: [403, 405, 409] }).then((r) => { r.res.resume(); })
+        .catch((e) => { this.probing = signal && signal.aborted ? null : Promise.resolve(); throw e; }); // 못 알아냈으면 다음에는 그냥 보내 본다
+      await this.probing;
     }
     if (!this.auth || this.auth.scheme !== 'digest') return null;
     const r = await this.http.send({ method: 'PROPFIND', path: this.url(this.toRaw(dir), true), headers: { depth: '0', 'content-type': 'application/xml; charset=utf-8' }, body: PROPS, signal, retry: true });

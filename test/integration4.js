@@ -262,6 +262,20 @@ function relay(src, dst, opts, policy) {
     });
   }
 
+  await t('보내는 도중에 연결이 끊기면 멈춰 있지 않고 바로 오류 (큰 파일 하나, 작은 파일 여럿)', async () => {
+    const dir = path.join(TMP, '많음'); fs.mkdirSync(dir);
+    for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(dir, i + '.txt'), 'x'.repeat(3000));
+    fs.writeFileSync(path.join(TMP, '큰.bin'), Buffer.alloc(40 << 20));
+    for (const it of [{ name: '많음', path: dir, isDir: true }, { name: '큰.bin', path: path.join(TMP, '큰.bin'), isDir: false, size: 40 << 20 }]) {
+      const f = createRemoteFS(P(S.port(2222), 'ssh', 'utf8'), ctx); await f.open();
+      const tm = new TransferManager(() => {}); tm.setPolicy('overwrite');
+      tm.enqueue(f, { sessId: 's', direction: 'up', items: [it], destDir: '/it4' });
+      assert(await until(() => tm.list()[0].doneBytes > 100000)); assert.equal(tm.list()[0].status, 'running');
+      f.conn._sock.destroy();
+      assert(await until(() => tm.list()[0].status !== 'running', 3000), it.name + ': 아직 전송 중'); assert.equal(tm.list()[0].status, 'error'); assert.match(tm.list()[0].error, /끊겼|connected/);
+    }
+  });
+
   su.close(); sk.close(); if (fk) fk.close();
   try { srv.kill(); } catch (_) {}
   fs.rmSync(path.join(ROOT_U, 'it4'), { recursive: true, force: true });
