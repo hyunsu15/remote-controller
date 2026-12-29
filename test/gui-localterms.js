@@ -158,7 +158,7 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   check('좁아도 한 줄, ＋·나란히·더보기와 고른 탭이 보임', fit.h < 40 && fit.add && fit.split && fit.more && !fit.cd && fit.active, fit);
   check('좁으면 탭에 폴더 이름만', fit.name.startsWith('문서 모음'), fit.name);
   await js(`G().bar.querySelector('.more-btn').click(); true`);
-  const mm = await menu(); check('📂 는 더보기로, 모두 끄기', mm.includes('📂 터미널을 이 폴더로') && mm.includes('⏏ 터미널 7개 모두 끄기'), mm); await js(`hideMenu(); true`);
+  const mm = await menu(); check('📂 는 더보기로, 모두 끄기', mm.includes('📂 터미널도 이 폴더로 이동') && mm.includes('⏏ 터미널 7개 모두 끄기'), mm); await js(`hideMenu(); true`);
   await js(`T.dock.viewBtns.files.click(); true`); await quiet(); await shot('05b-term-only');
   check('터미널만 볼 때도 한 줄', await js(`G().bar.offsetHeight < 50`), await js(`G().bar.offsetHeight`));
   await js(`T.dock.viewBtns.files.click(); true`); win.setSize(1366, 800); await quiet();

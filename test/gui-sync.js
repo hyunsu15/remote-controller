@@ -66,7 +66,7 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     const form = () => js(`(async () => { Profiles.edit(null); await new Promise(r => setTimeout(r, 200)); const q = (s) => document.querySelector('.modal ' + s); return [...document.querySelectorAll('.modal-btns button')].map(b => b.textContent + (b.classList.contains('primary') ? '*' : '')).join(); })()`);
     check('새 서버: [저장하고 연결]이 기본 버튼', await form() === '취소,저장,저장하고 연결*', await form());
     await js(`(async () => { while (document.querySelector('.modal-back')) { document.querySelector('.modal-back:last-child .modal-btns button').click(); await new Promise(r => setTimeout(r, 100)); } return true; })()`);
-    await js(`(async () => { window.__saved = Profiles.edit(null); await new Promise(r => setTimeout(r, 200)); const ins = [...document.querySelectorAll('.modal input')]; const set = (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }; const host = ins.find(i => /주소|호스트|192|예/.test(i.placeholder) && i.type !== 'number') || ins[1]; set(host, 'test@127.0.0.1:2271'); host.dispatchEvent(new Event('blur')); set(ins.find(i => i.type === 'password'), '${PW}'); return true; })()`);
+    await js(`(async () => { window.__saved = Profiles.edit(null); await new Promise(r => setTimeout(r, 200)); const ins = [...document.querySelectorAll('.modal input')]; const set = (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }; const host = ins.find(i => /주소|호스트|192|예/.test(i.placeholder) && i.type !== 'number') || ins[1]; set(host, 'test@127.0.0.1:2271'); host.dispatchEvent(new Event('blur')); set(ins.find(i => i.type === 'password' && i.offsetParent), '${PW}'); return true; })()`);
     await quiet(); await shot('02-new-server');
     await btn('저장하고 연결');
     check('저장하고 연결: 바로 접속됨', await until(both.replace(' && App.active.dock.files.local.view?.length', '')), await js(`JSON.stringify([App.tabs.length, State.profiles.map(p => p.name + p.host + p.port + p.username), document.querySelector('#toasts').textContent])`));
@@ -77,10 +77,10 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     const top = await js(`[...[...document.querySelectorAll('.tabview.active .toolbar.has-view')].find(t => t.offsetParent).querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
     check('맨 위 줄은 그대로', top.join() === '🗂 파일,⌨ 터미널,⟳,🔍 이름으로 찾기,⋯ 파일 더보기', top);
     const termBar = await js(`[...[...App.active.dock.term.el.querySelectorAll('.toolbar')].find(t => t.offsetParent && !t.classList.contains('has-view')).querySelectorAll('button, select')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
-    check('터미널 줄은 [터미널을 이 폴더로][터미널 더보기]만', termBar.join() === '📂 터미널을 이 폴더로,⋯ 터미널 더보기', termBar);
+    check('터미널 줄은 [터미널도 이 폴더로 이동][터미널 더보기]만', termBar.join() === '📂 터미널도 이 폴더로 이동,⋯ 터미널 더보기', termBar);
     const tools = (p) => js(`(() => { const e = App.active.dock.files.${p}; return [e.head, e.tools].map(x => [...x.querySelectorAll('button')].filter(b => b.offsetParent && getComputedStyle(b).visibility === 'visible' && !b.closest('.path-box')).map(b => b.textContent).join(' ')).join(' | '); })()`);
     const t0 = [await tools('local'), await tools('remote')];
-    check('패널 버튼 (고르기 전)', /^← ↑ ⟳ ★ \| ＋ 새로 만들기 [^ ]*\s?업로드[^ ]*( ▶)?$/.test(t0[0]) && /^← ↑ ⟳ ★ \| ＋ 새로 만들기 .*다운로드$/.test(t0[1]), t0);
+    check('패널 버튼 (고르기 전)', /^← → ↑ ⟳ ★ \| ＋ 새로 만들기 [^ ]*\s?업로드[^ ]*( ▶)?$/.test(t0[0]) && /^← → ↑ ⟳ ★ \| ＋ 새로 만들기 .*다운로드$/.test(t0[1]), t0);
     await shot('03-layout');
     const listTop = () => js(`App.active.dock.files.remote.listEl.getBoundingClientRect().top`);
     const y0 = await listTop();

@@ -58,9 +58,9 @@ T.run(async ({ win, js, until, quiet, sleep, type, btn, title, body, toasts, sho
   check('두 번째 접속부터는 처음 접속 알림 없음', !/처음 접속한/.test(await js(`document.querySelector('#toasts').textContent`)));
   check('⋯ 는 서버 목록·파일·터미널 3개', await js(`[...document.querySelectorAll('#app button')].filter(b => b.offsetParent && b.textContent.includes('⋯')).length`) === 3);
 
-  // 터미널을 이 폴더로
+  // 터미널도 이 폴더로 이동
   await js(`App.active.dock.cdBtn.dispatchEvent(new MouseEvent('mouseenter')); true`);
-  check('터미널을 이 폴더로: 어디로 가는지 보임', /cd \//.test(await js(`App.active.dock.cdBtn.title`)), await js(`App.active.dock.cdBtn.title`));
+  check('터미널도 이 폴더로 이동: 어디로 가는지 보임', /cd \//.test(await js(`App.active.dock.cdBtn.title`)), await js(`App.active.dock.cdBtn.title`));
 
   // 여러 줄 붙여넣기
   await js(`window.__t = App.active.dock.term; window.__sent = []; __t.term.onData(d => __sent.push(d)); __t.term.focus(); true`);
@@ -86,14 +86,14 @@ T.run(async ({ win, js, until, quiet, sleep, type, btn, title, body, toasts, sho
   // 한 줄 전송 표시
   const listTop = () => js(`(() => { const r = App.active.dock.files.remote.listEl.getBoundingClientRect(); return r.top + '/' + r.height; })()`);
   const h0 = await listTop();
-  await js(`window.__j = { id: 'z', name: '큰파일.zip', src: 'x', destDir: 'y', label: '', direction: 'up', status: 'running', doneBytes: 45, totalBytes: 100, files: 1, filesDone: 0 }; Transfers.update(__j); true`);
+  await js(`window.__j = { id: 'z', name: '큰파일.zip', src: 'x', destDir: 'y', label: '', direction: 'up', status: 'running', doneBytes: 45, totalBytes: 100, files: 1, filesDone: 0 }; Transfers.update(__j); Transfers.draw(); true`);
   const one = await js(`document.querySelector('#xferSummary').textContent`);
   check('전송 중: 이름과 진행률이 한 줄에', /큰파일\.zip/.test(one) && /45%/.test(one), one);
   check('전송해도 파일 목록이 움직이지 않음', await listTop() === h0, [h0, await listTop()]);
   check('한 개면 그 줄에서 취소할 수 있음', await js(`!!document.querySelector('#btnXferCancel').offsetParent`)); await shot('04-xfer-line');
-  await js(`Transfers.update({ ...__j, id: 'z2' }); true`);
+  await js(`Transfers.update({ ...__j, id: 'z2' }); Transfers.draw(); true`);
   check('여러 개면 몇 개 더 있는지', /외 1개/.test(await js(`document.querySelector('#xferSummary').textContent`)) && !(await js(`!!document.querySelector('#btnXferCancel').offsetParent`)));
-  await js(`for (const id of ['z', 'z2']) { Transfers.jobs.delete(id); Transfers.rows.get(id).remove(); Transfers.rows.delete(id); } Transfers.summary(); true`);
+  await js(`for (const id of ['z', 'z2']) Transfers.drop(id); Transfers.summary(); true`);
 
   // 좁은 창
   win.setSize(900, 600); await quiet();

@@ -10,6 +10,7 @@ const fs = require('fs');
 const { ProfileStore } = require('./profiles');
 const { KnownHosts, TerminalSession, execOnce, connectSSH, probe } = require('./ssh');
 const { AppImport } = require('./external');
+const { inspectKey } = require('./keyfile');
 const pwc = require('./pwchange');
 const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
@@ -17,6 +18,7 @@ const localfs = require('./localfs');
 const { LocalTerminal, shells: localShells } = require('./localterm');
 const { calm } = require('./calm');
 const { TransferManager } = require('./transfer');
+const { Taskbar } = require('./taskbar');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
 const { ScriptStore, Automation, LocalRun, makeResolver, asksOf, needAnswers, INTERP, DEFAULT_INTERP } = require('./scripts');
@@ -59,6 +61,21 @@ function alertUser() {
   win.flashFrame(true);
   win.once('focus', () => { if (win && !win.isDestroyed()) win.flashFrame(false); });
 }
+
+/** Windows 알림. 누르면 창을 앞으로 */
+function notify(title, body) {
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body });
+    n.on('click', () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.focus(); });
+    n.show();
+  } catch (_) {}
+}
+const taskbar = new Taskbar({
+  bar: (v, mode) => { if (win && !win.isDestroyed()) win.setProgressBar(v, { mode }); },
+  focused: () => !win || win.isDestroyed() || win.isFocused(),
+  flash: alertUser, notify,
+});
 
 /** 서버 파일 열어서 고치기 */
 const edits = new RemoteEdits({
@@ -169,6 +186,7 @@ function createWindow() {
     });
     if (r === 1) e.preventDefault();
   });
+  win.on('focus', () => taskbar.seen());
   win.on('closed', () => { win = null; });
 }
 
@@ -193,6 +211,9 @@ function registerIpc() {
     userData: app.getPath('userData'),
     canRemove: !!removerPath(),
   }));
+  /** 창이 뒤에 있을 때만 깜빡이고 알림을 띄운다 */
+  handle('app:notify', (title, body) => { if (win && !win.isDestroyed() && !win.isFocused()) { alertUser(); notify(String(title), String(body || '')); } });
+  handle('app:xferAlert', (on) => taskbar.setOn(on));
   handle('app:startup', () => startup.get());
   handle('app:setStartup', (patch) => startup.set(patch));
   /** 지우기 창을 열고 앱은 끈다 (켜져 있으면 지울 수 없다) */
@@ -221,7 +242,7 @@ function registerIpc() {
     if (d.id) { try { base = store.getFull(d.id); } catch (_) {} }
     const prof = { ...base, ...d, id: d.id || 'conn-test' };
     prof.password = d.password || base.password || '';
-    prof.passphrase = d.passphrase || base.passphrase || '';
+    prof.passphrase = d.passphrase || (d.keyPath === base.keyPath && base.passphrase) || '';
     const cands = [];
     const add = (c) => { if (c.password && !cands.some((x) => x.password === c.password)) cands.push(c); };
     if (d.password) add({ key: 'override', password: d.password });
@@ -303,9 +324,25 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'showHiddenFiles'], ...opts });
     return r.canceled ? null : r.filePaths[0];
   });
+  /** 키 파일을 쓸 수 있는지. id 가 있고 암호를 안 넣었으면 저장된 암호로. 키 내용은 화면에 보내지 않는다 */
+  handle('key:check', (file, passphrase, id) => {
+    let pass = passphrase || '';
+    if (!pass && id) { try { const f = store.getFull(id); if (f.keyPath === file) pass = f.passphrase; } catch (_) {} }
+    const { state, message } = inspectKey(file, pass);
+    return { state, message };
+  });
   handle('dialog:openFiles', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
     return r.canceled ? [] : r.filePaths;
+  });
+  /** 글을 내 PC 파일로 저장. 저장한 경로 (취소하면 null) */
+  handle('file:saveText', async (name, text) => {
+    let dir = '';
+    try { dir = app.getPath('downloads'); } catch (_) {}
+    const r = await dialog.showSaveDialog(win, { title: '파일로 저장', defaultPath: path.join(dir, name), filters: [{ name: '텍스트', extensions: ['txt', 'log'] }, { name: '모든 파일', extensions: ['*'] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, process.platform === 'win32' ? text.replace(/\r?\n/g, '\r\n') : text);
+    return r.filePath;
   });
   handle('dialog:openDir', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
@@ -317,6 +354,13 @@ function registerIpc() {
   const profileFor = (id, override) => {
     const prof = store.getFull(id);
     if (override && override.username) prof.username = override.username;
+    if (override && override.keyPath) { // 키 파일로 로그인하겠다고 고름: 틀린 비밀번호는 같이 보내지 않는다
+      if (override.passphrase || override.keyPath !== prof.keyPath) prof.passphrase = override.passphrase || '';
+      prof.keyPath = override.keyPath;
+      prof.password = '';
+      prof.candidates = [];
+      return prof;
+    }
     if (override && override.password) {
       // 목록에 이미 있는 비밀번호면 그 항목으로 시도해 성공 시 기억되게 함
       const known = prof.candidates.find((c) => c.password === override.password);
@@ -429,9 +473,12 @@ function registerIpc() {
     if (f.closed) throw new Error('연결이 끊어졌습니다. 다시 연결하세요.');
     return f;
   };
-  handle('fs:open', async (profileId, override) => {
+  /** termId: 같은 서버에 이미 열린 터미널. 있으면 그 연결을 같이 쓴다 (다시 로그인하지 않게) */
+  handle('fs:open', async (profileId, override, termId) => {
     const prof = profileFor(profileId, override);
-    const f = createRemoteFS(prof, sshCtx());
+    const t = terms.get(termId), same = (k) => (t.profile[k] || '') === (prof[k] || '');
+    const shared = t && !t.local && !t.closed && !t.released && ['id', 'host', 'port', 'username', 'protocol'].every(same) ? t.conn : null;
+    const f = createRemoteFS(prof, { ...sshCtx(), shared });
     const id = newId('f');
     f.onAutoEncoding = (e) => send('fs:autoEncoding', id, e);
     const home = await f.open();
@@ -683,7 +730,7 @@ if (!gotLock) {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
-    transfers = new TransferManager(send, { backups });
+    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups });
     edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
     prune();
@@ -693,7 +740,7 @@ if (!gotLock) {
     scheduler = new Scheduler({
       scriptStore, store, send, sshCtx, deploys,
       logFile: path.join(app.getPath('userData'), 'schedule-log.json'),
-      notify: (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch (_) {} },
+      notify,
     });
     scheduler.start();
     registerIpc();

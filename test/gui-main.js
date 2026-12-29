@@ -98,7 +98,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   await js(`(async () => { const items = __f1.local.entries.filter(e=>!e.isDir); await __f1.transfer('up', items, __f1.remote.cwd); })(); true`);
   await wait(1500);
   await shot('06-conflict-dialog');
-  await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='덮어쓰기').click(); true`);
+  await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='서버 파일 바꾸기').click(); true`);
   await wait(1200);
 
   // 컨텍스트 메뉴
@@ -159,9 +159,9 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   // 단일 비밀번호 보기
   await js(`Profiles.edit(Profiles.byId('p1')); true`);
   await wait(600);
-  await js(`document.querySelector('.modal .pw-field .icon-btn').click(); true`);
+  await js(`[...document.querySelectorAll('.modal .pw-field .icon-btn')].find((x) => x.offsetParent).click(); true`);
   await wait(500);
-  fact('single reveal: ' + await js(`(() => { const i = document.querySelector('.modal .pw-field input'); return i.type + ':' + i.value; })()`));
+  fact('single reveal: ' + await js(`(() => { const i = [...document.querySelectorAll('.modal .pw-field input')].find((x) => x.offsetParent); return i.type + ':' + i.value; })()`));
   await shot('12c-profile-single-revealed');
   await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
   await wait(300);
@@ -398,6 +398,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
     await shot('28b-relay-confirm', { mask: COUNT });
     await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='보내기')?.click(); true`);
     await seen(`__f1.remote.entries.some((e) => e.name === 'gui-보낼파일.txt')`);
+    await js(`if (Transfers.collapsed) Transfers.toggle(); true`);
     fact('relay result: exists=' + fs.existsSync(dstF) + ' content=' + (fs.existsSync(dstF) ? JSON.stringify(fs.readFileSync(dstF, 'utf8')) : '') + ' row=' + await js(`[...document.querySelectorAll('.xrow')].map(r => r.textContent).find(t => t.includes('보낼파일'))`));
     fact('relay refreshed dst: ' + await js(`__f1.remote.entries.some(e => e.name === 'gui-보낼파일.txt')`));
     await shot('28c-relay-done', { mask: COUNT });

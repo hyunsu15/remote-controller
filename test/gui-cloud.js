@@ -56,11 +56,11 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   js(`Profiles.edit(null); true`); await until(top);
   const COMMON = ['이름', '그룹', '🔌 연결 테스트', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더'];
   const WANT = {
-    ssh: ['연결 방식', '서버 주소', '사용자', '비밀번호 방식', '비밀번호', '이름', '그룹', '🔌 연결 테스트', '개인키', '키 암호', '인코딩', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더', '접속 후 명령'],
-    ftp: ['연결 방식', '서버 주소', '사용자', '비밀번호 방식', '비밀번호', '이름', '그룹', '🔌 연결 테스트', '인코딩', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더'],
-    ftps: ['연결 방식', '서버 주소', '사용자', '비밀번호 방식', '비밀번호', '이름', '그룹', '🔌 연결 테스트', '인코딩', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더', '서버 인증서 검증 안 함 (자체 서명 인증서)'],
+    ssh: ['연결 방식', '서버 주소', '사용자', '로그인 방법', '비밀번호', '이름', '그룹', '🔌 연결 테스트', '인코딩', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더', '접속 후 명령'],
+    ftp: ['연결 방식', '서버 주소', '사용자', '로그인 방법', '비밀번호', '이름', '그룹', '🔌 연결 테스트', '인코딩', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더'],
+    ftps: ['연결 방식', '서버 주소', '사용자', '로그인 방법', '비밀번호', '이름', '그룹', '🔌 연결 테스트', '인코딩', '서버 시작 폴더', '즐겨찾기 폴더', '파일 내용 변환', '내 PC 시작 폴더', '서버 인증서 검증 안 함 (자체 서명 인증서)'],
     s3: ['연결 방식', '서비스 주소', '지역 (region)', '버킷', '액세스 키', '비밀 키', ...COMMON], // 비우면 AWS
-    webdav: ['연결 방식', '주소', '사용자', '비밀번호 방식', '비밀번호', ...COMMON, '서버 인증서 검증 안 함 (자체 서명 인증서)'],
+    webdav: ['연결 방식', '주소', '사용자', '로그인 방법', '비밀번호', ...COMMON, '서버 인증서 검증 안 함 (자체 서명 인증서)'],
   };
   for (const v of Object.keys(WANT)) { await set('연결 방식', v); const r = await rows(); check(`${v}: 맞는 칸만 보임`, J(r) === J(WANT[v]), r); const o = await spill(); check(`${v}: 창 밖으로 넘치지 않음`, !o.length, o); }
   await set('연결 방식', 'ssh'); check('SSH 로 돌아오면 포트 22', await js(`${top}.querySelector('input.port').value`) === '22');
@@ -74,7 +74,7 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   check('http 는 암호화되지 않는다고 알림', /암호화되지 않아 파일 내용/.test(await warn()), await warn()); r = await rows(); check('http 면 인증서 옵션이 없음', !r.some((x) => /인증서/.test(x)), r);
   const o1 = await spill(); check('S3: 경고가 나와도 넘치지 않음', !o1.length, o1);
   await btn('저장'); check('액세스 키가 비면 저장하지 않음', await js(`!!${top}`) && await js(`document.activeElement === ${row('액세스 키')}.querySelector('input')`));
-  await set('액세스 키', KEY); await set('비밀 키', '틀림'); let out = await test(); check('틀린 키: 이유와 해결 방법', /^✘ 로그인 실패: 비밀 키가 맞지/.test(out) && /다시 복사해/.test(out) && !out.includes('틀림'), out);
+  await set('액세스 키', KEY); await set('비밀 키', '틀림'); let out = await test(); check('틀린 키: 이유와 해결 방법', /^✘ 로그인하지 못했습니다: 비밀 키가 맞지/.test(out) && /다시 복사해/.test(out) && !out.includes('틀림'), out);
   await set('비밀 키', SECRET); await set('버킷', '없는버킷'); out = await test(); check('없는 버킷', /버킷이 없습니다: 없는버킷/.test(out), out);
   await set('버킷', 'bucket'); out = await test(); check('연결 테스트 성공', /^✔ 연결 성공/.test(out), out); await shot('01-s3-dialog');
   const o2 = await spill(); check('S3: 결과가 나와도 넘치지 않음', !o2.length, o2);

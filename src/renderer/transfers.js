@@ -11,7 +11,12 @@ const jobName = (j) => (j.savedAs ? `${j.name} → ${j.savedAs}` : j.name);
 
 const Transfers = {
   jobs: new Map(),
+  live: new Map(), // jobs 가운데 대기·진행 중인 것
+  bad: new Map(), // 실패한 것
+  done: 0, // 완료한 수
+  last: null, // 가장 나중에 끝난 것
   rows: new Map(),
+  dirty: new Set(), // 소식이 왔지만 아직 줄을 고치지 않은 것. 접혀 있는 동안은 쌓아 두고 펼칠 때 그린다
   speed: new Map(), // id → {t, bytes, bps}
   batches: new Map(), // 한 번에 보낸 묶음: 탭·방향·받는 폴더 → Map(id → job). 다 끝나면 토스트 하나로 알린다
 
@@ -76,9 +81,9 @@ const Transfers = {
   MIN_H: 170, // 펼친 목록의 최소 높이 (제목 + 세 항목쯤)
 
   get collapsed() { return $('#xferPanel').classList.contains('collapsed'); },
-  get activeJobs() { return [...this.jobs.values()].filter((j) => LIVE.includes(j.status)); },
+  get activeJobs() { return [...this.live.values()]; },
   /** 아직 다시 시도하지도 닫지도 않은 실패 (먼저 실패한 것부터) */
-  get failed() { return [...this.jobs.values()].filter((j) => j.status === 'error' && !this.seen.has(j.id)); },
+  get failed() { return [...this.bad.values()].filter((j) => !this.seen.has(j.id)); },
   toggle() { this.byUser(this.collapsed); },
 
   /** 사용자가 직접 펼치거나 접음: 다음에 켤 때도 그대로 */
@@ -100,18 +105,32 @@ const Transfers = {
     b.title = c ? '전송 목록 펼치기' : '전송 목록을 한 줄로 접기';
     b.setAttribute('aria-expanded', String(!c));
     $('#splitter-xfer').title = c ? '끌거나 더블클릭하면 전송 목록을 펼칩니다' : '끌어서 높이 조절 · 더블클릭하면 크게/원래 크기로';
-    this.summary();
+    this.draw();
     window.dispatchEvent(new Event('resize'));
   },
 
   /** 목록에서 뺀다 */
   drop(id) {
     this.rows.get(id)?.remove();
-    for (const m of [this.rows, this.jobs, this.speed, this.seen]) m.delete(id);
+    this.keep(id, null);
+    for (const m of [this.rows, this.speed, this.seen, this.dirty]) m.delete(id);
   },
 
+  /** 목록의 한 항목을 바꾸면서 수도 함께 고친다 (수천 개일 때 매번 다시 세지 않게). j 가 null 이면 뺀다 */
+  keep(id, j) {
+    const was = this.jobs.get(id);
+    if (was && was.status === 'done') this.done--;
+    if (j) this.jobs.set(id, j); else this.jobs.delete(id);
+    if (j && j.status === 'done') this.done++;
+    if (j && LIVE.includes(j.status)) this.live.set(id, j); else this.live.delete(id);
+    if (j && j.status === 'error') this.bad.set(id, j); else this.bad.delete(id);
+    if (j && j.endedAt && (!this.last || this.last.id === id || j.endedAt >= this.last.endedAt)) this.last = j;
+    else if (this.last && this.last.id === id) this.last = [...this.jobs.values()].reduce((a, x) => (x.endedAt && (!a || x.endedAt >= a.endedAt) ? x : a), null);
+  },
+
+  /** 소식 하나. 화면은 0.1초에 한 번만 모아서 고친다 (작은 파일 수천 개면 소식이 1초에 수백 번 온다) */
   update(j) {
-    this.jobs.set(j.id, j);
+    this.keep(j.id, j);
     // 속도 계산 (이동 평균)
     const now = Date.now();
     const sp = this.speed.get(j.id);
@@ -122,11 +141,34 @@ const Transfers = {
         sp.bps = sp.bps ? sp.bps * 0.6 + inst * 0.4 : inst;
         sp.t = now; sp.bytes = j.doneBytes;
       }
+    } else this.speed.delete(j.id);
+    if (!isLocalJob(j)) this.tellDone(j);
+    else if (j.status === 'error') toastOnce(j.id, `${j.direction === 'move' ? '이동' : '복사'} 실패: ${j.name} — ${j.error}`);
+    this.dirty.add(j.id);
+    const wait = 100 - (now - (this.drawnAt || 0));
+    if (wait <= 0) this.draw();
+    else if (!this.timer) this.timer = setTimeout(() => this.draw(), wait);
+  },
+
+  draw() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.drawnAt = Date.now();
+    if (!this.collapsed) {
+      for (const id of this.dirty) if (this.jobs.has(id)) this.drawRow(this.jobs.get(id));
+      this.dirty.clear();
     }
+    this.summary();
+  },
+
+  drawRow(j) {
     let row = this.rows.get(j.id);
     if (!row) {
       // 버튼은 상태가 바뀔 때만 새로 그린다 (진행률을 고칠 때마다 바뀌면 누르는 순간 사라져 안 눌린다)
-      row = el('div.xrow', el('div.xmain'), el('div.xact'));
+      row = el('div.xrow', {
+        ondblclick: (e) => { if (!e.target.closest('button')) this.show(this.jobs.get(j.id)); },
+        oncontextmenu: (e) => { e.preventDefault(); this.rowMenu(e, this.jobs.get(j.id)); },
+      }, el('div.xmain'), el('div.xact'));
       this.rows.set(j.id, row);
       $('#xferList').prepend(row);
     }
@@ -169,22 +211,51 @@ const Transfers = {
         : act ? [el('button.btn.small', { type: 'button', title: RETRY_TIP, onclick: () => this.retry([this.jobs.get(j.id)]) }, '다시 시도'),
           act === 'retry nobak' && el('button.btn.small', { type: 'button', title: NOBAK_TIP, onclick: () => this.retry([this.jobs.get(j.id)], { noBackup: true }) }, '보관하지 않고')].filter(Boolean) : []));
     }
-    if (j.status !== 'running') this.speed.delete(j.id);
-    if (!local) this.tellDone(j);
-    else if (j.status === 'error') toastOnce(j.id, `${j.direction === 'move' ? '이동' : '복사'} 실패: ${j.name} — ${j.error}`);
-    this.summary();
+  },
+
+  /** 내 PC 에 받은 것: 탐색기에서 그 자리를 보여 준다. 서버로 보낸 것: 그 폴더를 연다 */
+  async show(j) {
+    if (!j || j.status !== 'done') return;
+    if (j.out) return this.reveal(j);
+    const tab = !isLocalJob(j) && FilesTabs.get(j.tabUid), pane = tab && tab.remote;
+    if (isLocalJob(j)) return this.reveal({ out: j.destDir });
+    if (!pane) return toast('이 전송을 시작한 파일 탭이 닫혀 있습니다.', 'info');
+    const top = App.tabs.find((t) => t === tab || (t.dock && t.dock.panel === tab));
+    if (top) App.activate(top);
+    await pane.go(j.destDir);
+    pane.selectByPath(pane.join(j.destDir, j.savedAs || j.name));
+  },
+  async reveal(j) {
+    if (!(await api.call('local:exists', j.out))) return toast('그 자리에 없습니다. 옮겼거나 지웠을 수 있습니다: ' + j.out, 'error', 5000);
+    return api.call('local:reveal', j.out);
+  },
+  async openFile(j) { try { await api.call('local:open', j.out); } catch (e) { toast('열기 실패: ' + e.message, 'error', 6000); } },
+
+  rowMenu(e, j) {
+    if (!j) return;
+    const done = j.status === 'done', again = ['error', 'cancelled'].includes(j.status);
+    showMenu(e.clientX, e.clientY, tidyMenu([
+      done && j.out && !j.isDir && { label: '파일 열기', action: () => this.openFile(j) },
+      done && { label: j.out || isLocalJob(j) ? `폴더 열기 (${PC.files})` : '서버의 그 폴더로 가기', action: () => this.show(j) },
+      LIVE.includes(j.status) && { label: '취소', action: () => api.call('xfer:cancel', j.id) },
+      again && { label: '다시 시도', action: () => this.retry([j]) },
+      '-',
+      j.error && { label: '오류 내용 복사', action: () => api.call('clip:write', `${j.name}: ${j.error}`) },
+      { label: '받는 쪽 경로 복사', action: () => api.call('clip:write', j.out || j.destDir) },
+    ]));
   },
 
   /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 알리지 않는다 */
   tellDone(j) {
     const key = [j.tabUid, j.direction, j.destDir].join('|');
-    const live = ['queued', 'running'].includes(j.status);
+    const live = LIVE.includes(j.status);
     let b = this.batches.get(key);
-    if (!b) { if (!live) return; this.batches.set(key, b = new Map()); }
-    b.set(j.id, j);
-    const all = [...b.values()];
-    if (all.some((x) => ['queued', 'running'].includes(x.status))) return;
+    if (!b) { if (!live) return; this.batches.set(key, b = { jobs: new Map(), live: new Set() }); }
+    b.jobs.set(j.id, j);
+    if (live) b.live.add(j.id); else b.live.delete(j.id);
+    if (b.live.size) return;
     this.batches.delete(key);
+    const all = [...b.jobs.values()];
     const by = (s) => all.filter((x) => x.status === s);
     const done = by('done'), err = by('error'), skip = by('skipped');
     const what = { up: '업로드', down: '다운로드', scopy: '복사' }[j.direction] || '전송';
@@ -196,12 +267,18 @@ const Transfers = {
       const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
       const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs;
       const text = `✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}`;
+      if (done[0].out) {
+        const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label);
+        const t = toast([text, el('div.toast-btns', B('폴더 열기', () => this.reveal(done[0])), done.length === 1 && !done[0].isDir && done[0].out !== done[0].destDir ? B('파일 열기', () => this.openFile(done[0])) : null)], 'ok', 7000);
+        return t;
+      }
       const pane = j.direction === 'scopy' && (FilesTabs.get(j.tabUid) || {}).remote;
       if (!pane || pane.cwd === j.destDir) return toast(text, 'ok', renamed ? 5000 : 2500);
       const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); pane.go(j.destDir); } }, '그 폴더 열기'))], 'ok', 7000);
       return t;
     }
-    if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
+    const not = { up: '올리지', down: '받지', scopy: '복사하지' }[j.direction] || '보내지';
+    if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개는` : `${jobName(skip[0])} ${skip[0].isDir ? '폴더는' : '파일은'}`} ${not} 않았습니다. 같은 이름이 이미 있습니다.`, 'info', 6000);
   },
 
   /** 실패·취소한 것들을 다시 (opts.noBackup: 이전 내용을 보관하지 못한 파일은 보관하지 않고). 서버 연결이 끊겼으면 연결부터 한다. 못 한 것은 그대로 남기고 이유를 한 번만 알린다 */
@@ -243,13 +320,13 @@ const Transfers = {
   },
 
   summary() {
-    const all = [...this.jobs.values()], n = (s) => all.filter((j) => j.status === s).length;
-    const run = n('running'), q = n('queued'), err = n('error'), done = n('done');
-    const a = this.activeJobs, failed = this.failed, box = $('#xferSummary'), line = this.collapsed;
+    const total = this.jobs.size, a = this.activeJobs, failed = this.failed;
+    const run = a.filter((j) => j.status === 'running').length, q = a.length - run, err = this.bad.size, done = this.done;
+    const box = $('#xferSummary'), line = this.collapsed;
     const alarm = failed.length > 0 && !a.length; // 보내는 중에는 진행률이 먼저. 실패 개수만 곁들인다
     const show = (sel, on) => $(sel).classList.toggle('hidden', !on);
     $('#xferPanel').classList.toggle('failed', alarm);
-    show('#btnXferClear', !line && all.length > a.length);
+    show('#btnXferClear', !line && total > a.length);
     show('#btnXferCancel', line && a.length === 1);
     show('#btnXferDismiss', line && alarm);
     const re = $('#btnXferRetry'), off = failed.some((j) => { const t = !isLocalJob(j) && FilesTabs.get(j.tabUid); return t && !t.fsId; });
@@ -268,11 +345,11 @@ const Transfers = {
       box.title = failed.map((x) => `${x.name}: ${x.error}`).slice(0, 10).join('\n');
       return box.replaceChildren(el('b.err', failed.length > 1 ? `✘ ${failed.length}개 실패` : '✘ 실패'), el('span.xn-why', `${j.name}: ${j.error}`));
     }
-    const last = line && all.filter((j) => j.endedAt).sort((x, y) => y.endedAt - x.endedAt)[0];
+    const last = line && this.last;
     const mark = last && { done: '✔', error: '✘', cancelled: '취소됨:', skipped: '건너뜀:' }[last.status];
     // 0 인 것은 빼고, 방금 끝난 하나뿐이면 그 이름만
-    const count = mark && all.length === 1 ? '' : [err && `실패 ${err}개`, run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`].filter(Boolean).join(' · ');
-    box.textContent = all.length ? [mark && `${mark} ${jobName(last)}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
+    const count = mark && total === 1 ? '' : [err && `실패 ${err}개`, run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`].filter(Boolean).join(' · ');
+    box.textContent = total ? [mark && `${mark} ${jobName(last)}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
   },
 
   /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
@@ -294,18 +371,18 @@ const Transfers = {
   /** 같은 이름이 있을 때 묻는 창. q.folder: 폴더가 겹쳐 덮어쓸 수 없음. 반환 { action, applyAll } | null(취소) */
   async conflictBox(q) {
     // 어느 쪽 파일인지 이름으로 (보낼 파일/기존 파일은 올릴 때와 받을 때가 헷갈린다)
-    const [mine, theirs, verb, resume] = {
-      up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기'],
-      down: ['서버 파일', '내 PC 파일', '받습니다', '이어받기'],
-      relay: ['보내는 서버 파일', '받는 서버 파일', '보냅니다', '이어서 보내기'],
-    }[q.direction] || [q.direction === 'move' ? '옮길 파일' : '복사할 파일', '이미 있는 파일'];
+    const [mine, theirs, verb, resume, where, skip] = {
+      up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기', '서버', '올리지 않기'],
+      down: ['서버 파일', '내 PC 파일', '받습니다', '이어받기', '내 PC', '받지 않기'],
+      relay: ['보내는 서버 파일', '받는 서버 파일', '보냅니다', '이어서 보내기', '받는 서버', '보내지 않기'],
+    }[q.direction] || (q.direction === 'move' ? ['옮길 파일', '이미 있는 파일', '', '', '그 폴더', '옮기지 않기'] : ['복사할 파일', '이미 있는 파일', '', '', '그 폴더', '복사하지 않기']);
     const applyAll = el('input', { type: 'checkbox' });
     const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
     const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
     return modal({
-      title: `같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다`,
+      title: `${where}에 같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다. 어떻게 할까요?`,
       width: q.many && !q.folder ? 700 : q.canResume ? 660 : 560,
       sticky: true, // 바깥을 잘못 눌러 전송이 취소되지 않게. Esc 는 작업 취소
       body: el('div',
@@ -320,12 +397,12 @@ const Transfers = {
           el('div.hint', `바뀐 파일만 덮어쓰기: 크기가 다르거나 ${mine}이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 남은 파일에도 묻지 않고 적용합니다.`)] : null),
       buttons: [
         { label: q.many ? '전체 취소' : '작업 취소', value: () => ({ action: 'cancel' }) },
-        { label: ['새 이름으로', el('span.btn-name', { title: q.newName }, ` (${q.newName})`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
+        { label: ['둘 다 두기', el('span.btn-name', { title: q.newName }, ` — ${q.newName}`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
         q.many && !q.folder && { label: '바뀐 파일만 덮어쓰기', lose: !over.kept, value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ ' + resume, value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
-        !q.folder && { label: '덮어쓰기', lose: !over.kept, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
-        // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기
-        { label: '건너뛰기', primary: true, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
+        !q.folder && { label: theirs + ' 바꾸기', title: '지금 있는 것을 덮어씁니다', lose: !over.kept, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+        // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 이쪽. 권하는 것으로 보이지 않게 색은 넣지 않는다
+        { label: skip, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
       ].filter(Boolean),
     });
   },

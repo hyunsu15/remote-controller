@@ -59,6 +59,7 @@ do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey
  * opts.noShell: 'reject' = 셸 요청 거부, 'exit' = 안내만 찍고 바로 종료 (SFTP 전용 계정)
  * opts.onCmd(cmd): 셸에 친 명령을 시험 쪽에 알려 준다
  * opts.noExec: true = 명령 실행 거부 (SFTP 전용 계정), 'other' = 셸이 SFTP 와 다른 폴더를 봄 (chroot)
+ * opts.maxOpen: 한 번에 열 수 있는 파일 수 (넘으면 FAILURE), opts.oneChannel: 연결 하나에 통로 하나만 허용
  * opts.watch: { ok, bad, clients:Set, size } 를 주면 로그인 성공/실패 횟수, 접속 목록, 터미널 크기를 기록
  * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
  */
@@ -117,11 +118,18 @@ function startServer(port, enc, root, opts = {}) {
             });
         });
       }
+      if (ctx.method === 'publickey' && opts.key) {
+        const k = require('ssh2').utils.parseKey(opts.key);
+        if (ctx.username === USER && k.getPublicSSH().equals(ctx.key.data) && (!ctx.signature || k.verify(ctx.blob, ctx.signature, ctx.hashAlgo) === true)) return ctx.accept();
+        return ctx.reject(['publickey', 'password']);
+      }
       if (opts.expire === 'kbd') return ctx.reject(['keyboard-interactive']);
-      ctx.reject(['password', 'keyboard-interactive']);
+      ctx.reject(opts.key ? ['publickey', 'password'] : ['password', 'keyboard-interactive']);
     });
     client.on('ready', () => {
-      client.on('session', (accept) => {
+      client.on('session', (accept, reject) => {
+        if (opts.oneChannel && client.rmUsed) return reject();
+        client.rmUsed = true;
         const session = accept();
         const size = (i) => { if (W) W.size = { cols: i.cols, rows: i.rows }; };
         session.on('pty', (a, _r, i) => { size(i); a && a(); });
@@ -359,6 +367,9 @@ function startServer(port, enc, root, opts = {}) {
           });
           sftp.on('OPEN', (id, p, flags) => {
             const f = utils.sftp.flagsToString(flags) || 'r';
+            const now = [...handles.values()].filter((x) => x.fd != null).length;
+            if (W) W.most = Math.max(W.most || 0, now + 1);
+            if (opts.maxOpen && now >= opts.maxOpen) return sftp.status(id, STATUS_CODE.FAILURE, 'too many open files');
             fs.open(toDisk(p), f, (e, fd) => (e ? err(id, e) : sftp.handle(id, newHandle({ fd }))));
           });
           sftp.on('FSTAT', (id, h) => { const o = getH(h); fs.fstat(o.fd, (e, st) => (e ? err(id, e) : sftp.attrs(id, toAttrs(st)))); });

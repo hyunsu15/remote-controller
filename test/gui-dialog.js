@@ -57,14 +57,14 @@ T.run(async ({ win, js, until, quiet, type, btn, title, shot, check }) => {
 
   // 2. 같은 이름 창
   await upload();
-  check('같은 이름 창: 초점은 건너뛰기', await focus() === '건너뛰기', await focus()); await shot('01-conflict');
+  check('같은 이름 창: 초점은 올리지 않기', await focus() === '올리지 않기', await focus()); await shot('01-conflict');
   await key('Return'); await quiet();
   check('Enter: 덮어쓰지 않음', onServer() === '서버 내용' && !(await modals()), [onServer(), await modals()]);
   await upload(); await click(1200, 300);
   check('바깥 클릭으로 닫히지 않음', await modals() === 1);
   await key('Escape'); await quiet();
   check('Esc: 작업 취소', !(await modals()) && await until(`[...Transfers.jobs.values()].pop().status === 'cancelled'`) && onServer() === '서버 내용', await js(`[...Transfers.jobs.values()].map(j => j.status)`));
-  await upload(); await btn('덮어쓰기');
+  await upload(); await btn('서버 파일 바꾸기');
   check('버튼을 직접 누르면 덮어씀', await until(`[...Transfers.jobs.values()].pop().status === 'done'`) && onServer() === '내 PC 의 다른 내용', onServer());
 
   // 3. 삭제 확인 창

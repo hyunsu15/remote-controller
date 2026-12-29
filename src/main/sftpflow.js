@@ -55,6 +55,13 @@ async function readBytes(call, sftp, raw, start, len) {
   return Buffer.concat(out);
 }
 
+/** 파일을 통째로. size 는 목록에서 본 크기: 그사이 커졌거나 줄었어도 지금 있는 만큼 읽는다 */
+async function readWhole(call, sftp, raw, size) {
+  const out = [];
+  for await (const b of readAhead(call, sftp, raw, { size })) out.push(b);
+  return Buffer.concat(out);
+}
+
 /** 앞에서부터 이어 쓴다. finish 는 서버가 모두 받고 파일을 닫은 뒤에 온다 */
 class WriteAhead extends Writable {
   constructor(call, sftp, raw, { flags = 'w', start = 0 } = {}) {
@@ -114,4 +121,4 @@ async function readNames(call, sftp, raw, few) {
   }
 }
 
-module.exports = { readAhead, readStream, readBytes, readNames, WriteAhead, CHUNK, AHEAD };
+module.exports = { readAhead, readStream, readBytes, readWhole, readNames, WriteAhead, CHUNK, AHEAD };

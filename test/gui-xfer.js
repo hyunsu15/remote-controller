@@ -34,7 +34,7 @@ T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {
     await quiet();
   };
   const send = (names) => js(`(() => { const F = App.active.dock.files; F.transfer('up', ${JSON.stringify(names)}.map(n => ({ path: ${JSON.stringify(local + path.sep)} + n, name: n, isDir: false, size: 3, mtime: 0 })), '/'); return true; })()`);
-  const fake = (o) => js(`Transfers.update(${JSON.stringify({ src: 'C:\\x', destDir: '/y', label: '운영', direction: 'up', status: 'running', doneBytes: 0, totalBytes: 100, files: 1, filesDone: 0, ...o })}); true`);
+  const fake = (o) => js(`Transfers.update(${JSON.stringify({ src: 'C:\\x', destDir: '/y', label: '운영', direction: 'up', status: 'running', doneBytes: 0, totalBytes: 100, files: 1, filesDone: 0, ...o })}); Transfers.draw(); true`);
   const idle = `!Transfers.activeJobs.length && !Transfers.retrying`;
   win.setSize(1280, 800); win.show(); win.focus();
   await until(`document.querySelectorAll('.profile').length === 1`);
@@ -93,7 +93,7 @@ T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {
   check('끊기면 단추가 "연결 후 다시 시도"', await see('#btnXferRetry') === '⟳ 연결 후 다시 시도', await see('#btnXferRetry')); await shot('03-disconnected');
   await click('#btnXferRetry');
   check('누르면 연결하고 보냄', await until(`Transfers.failed.length === 0 && ${idle}`, 15000) && fs.existsSync(path.join(root, 'b.log')), [await sum(), await js(`document.querySelector('#toasts').textContent`)]);
-  check('성공하면 빨간 줄이 사라짐', !(await js(`document.querySelector('#xferPanel').classList.contains('failed')`)) && !(await see('#btnXferRetry')) && /^✔/.test(await sum()), await sum());
+  await js(`Transfers.draw(); true`); check('성공하면 빨간 줄이 사라짐', !(await js(`document.querySelector('#xferPanel').classList.contains('failed')`)) && !(await see('#btnXferRetry')) && /^✔/.test(await sum()), await sum());
 
   // 탭이 닫힌 경우 / 실패가 다른 완료에 묻히지 않음 / ✕
   await js(`document.querySelector('#btnXferClear').click(); true`); await until(`Transfers.jobs.size === 0`);

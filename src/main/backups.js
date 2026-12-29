@@ -145,13 +145,15 @@ class BackupStore {
     let ok = false;
     try {
       const key = this.key();
-      await f.download(remotePath, tmp, info.onProgress ? (n) => info.onProgress(n, st.size) : null, 0);
+      // 작은 파일은 내 PC 에 풀어 놓지 않고 메모리에서 바로 암호화한다 (파일이 수천 개일 때 빠르다)
+      const small = f.readSmall ? await f.readSmall(remotePath, st.size) : null;
+      if (!small) await f.download(remotePath, tmp, info.onProgress ? (n) => info.onProgress(n, st.size) : null, 0);
       check();
       const iv = crypto.randomBytes(12);
       const c = crypto.createCipheriv('aes-256-gcm', key, iv);
-      const size = fs.statSync(tmp).size;
-      // 작은 파일은 한 번에 (파일이 수천 개일 때 스트림보다 빠르다)
-      if (size <= SMALL) await fs.promises.writeFile(blob, Buffer.concat([c.update(await fs.promises.readFile(tmp)), c.final()]));
+      const size = small ? small.length : fs.statSync(tmp).size;
+      if (small) await fs.promises.writeFile(blob, Buffer.concat([c.update(small), c.final()]));
+      else if (size <= SMALL) await fs.promises.writeFile(blob, Buffer.concat([c.update(await fs.promises.readFile(tmp)), c.final()]));
       else await pipeline(fs.createReadStream(tmp), c, fs.createWriteStream(blob));
       check();
       const item = {

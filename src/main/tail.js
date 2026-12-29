@@ -149,13 +149,29 @@ class TailSession {
     if (s) this.emit(s);
   }
 
-  emit(s) { this.send('tail:data', this.id, s); }
-  info(msg) { this.send('tail:info', this.id, msg); }
+  /** 빠르게 쌓이는 로그는 잠깐(80ms) 모아 한 번에 보낸다. 쉬다가 처음 온 줄은 바로 */
+  emit(s) {
+    this.held = (this.held || '') + s;
+    const wait = 80 - (Date.now() - (this.sentAt || 0));
+    if (wait <= 0 || this.held.length > 256 * 1024) this.flush();
+    else if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(), wait);
+  }
+  flush() {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    if (!this.held) return;
+    const s = this.held;
+    this.held = '';
+    this.sentAt = Date.now();
+    this.send('tail:data', this.id, s);
+  }
+  info(msg) { this.flush(); this.send('tail:info', this.id, msg); }
 
   end(msg) {
     if (this.stopped) return;
     this.stopped = true;
     clearTimeout(this.timer);
+    this.flush();
     this.send('tail:end', this.id, msg || '');
     this.close();
   }
@@ -163,6 +179,7 @@ class TailSession {
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    clearTimeout(this.flushTimer);
     this.close();
   }
 

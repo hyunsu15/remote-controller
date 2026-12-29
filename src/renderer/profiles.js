@@ -387,6 +387,7 @@ const Profiles = {
     return override;
   },
   async keepPassword(p, override) {
+    if (!p.temp) localStorage.setItem('connected_' + p.id, '1');
     const w = this.toSave.get(p.id);
     if (!w || w.override !== override) return;
     this.toSave.delete(p.id);
@@ -423,6 +424,30 @@ const Profiles = {
     return this.saveIfOk(p, { password: v.password, ...(user && { username: user.value.trim() }) }, v.save && !p.temp && (() => api.call('profiles:save', { id: p.id, password: v.password })));
   },
   userInput(value = '') { return el('input.input', { value, placeholder: '예) root', spellcheck: false, autocomplete: 'off' }); },
+  /** 키 파일 + 키 암호 칸. 고르자마자 쓸 수 있는 키인지 알린다. id: 저장된 서버면 저장된 키 암호로도 본다 */
+  keyFields(p, passField) {
+    const path = el('input.input', { value: p.keyPath || '', placeholder: '받은 키 파일 — .pem 이나 id_rsa · id_ed25519', spellcheck: false });
+    const pass = el('input.input', { type: 'password', placeholder: !p.keyPath || !p.has_passphrase ? '키에 암호가 걸려 있을 때만' : passField ? '●●●● 저장됨 (👁 로 확인)' : '●●●● 저장됨' });
+    const note = el('div.key-note.hidden');
+    let turn = 0;
+    const check = async () => {
+      const f = path.value.trim(), t = ++turn;
+      if (!f) { note.classList.add('hidden'); return ''; }
+      const r = await api.call('key:check', f, pass.value, p.id || null).catch(() => ({ state: 'ok' }));
+      if (t !== turn) return r.state;
+      note.textContent = r.state === 'ok' ? '✔ 쓸 수 있는 키입니다.' : r.message;
+      note.className = 'key-note ' + (r.state === 'ok' ? 'ok' : 'err');
+      if (r.state === 'locked' && document.activeElement !== path) pass.focus();
+      return r.state;
+    };
+    path.addEventListener('change', check);
+    pass.addEventListener('change', check);
+    const pick = el('button.btn', { type: 'button', onclick: async () => {
+      const f = await api.call('dialog:openFile', { title: '키 파일 고르기' });
+      if (f) { path.value = f; await check(); path.dispatchEvent(new Event('input', { bubbles: true })); }
+    } }, '파일 고르기…');
+    return { path, pass, note, check, row: el('div', el('div.inline', path, pick), note), passRow: passField ? passField(pass) : pwField(pass) };
+  },
   wantSave: new Map(), // 비밀번호를 묻는 서버: 지난번에 저장을 골랐는지 (서버 id → bool)
 
   /**
@@ -433,7 +458,30 @@ const Profiles = {
   askAfterAuthFail(p, message, used) { return this.askOnce('fail:' + p.id, () => this.askRetryPassword(p, message, used)); },
 
   /** 오류 안내글. 바로 연결은 고칠 서버 정보가 없으므로 먼저 저장하라고 안내한다 */
-  failText(p, msg) { return p.temp ? msg.replace('서버 편집 → 고급 설정에서', '탭 우클릭 → "서버 목록에 저장" 한 뒤 고급 설정에서') : msg; },
+  failText(p, m) { const msg = plainAuth(m); return p.temp ? msg.replace('서버 편집 → 고급 설정에서', '탭 우클릭 → "서버 목록에 저장" 한 뒤 고급 설정에서').replace('서버 편집의 "로그인 방법"에서 키 파일을 고르세요', '다시 연결한 뒤 [🔑 키 파일로 로그인…]을 누르세요') : msg; },
+
+  /** 접속에 성공한 적이 있는 서버인지 (처음이면 적은 주소가 틀렸을 때가 많다) */
+  everConnected(p) { return !!(localStorage.getItem('connected_' + p.id) || localStorage.getItem('lastDir_' + p.id)); },
+
+  /** 연결하지 못했을 때 보일 것. 반환 { title: 무엇이 안 됐는지, why, steps: 확인할 순서(주소·포트 문제일 때), hint, raw: 영어 원문 } */
+  failInfo(p, msg) {
+    const [first, ...hint] = this.failText(p, msg).split('\n');
+    const [head, raw] = splitErr(first);
+    const cloud = isCloud(p), port = p.port || defaultPortOf(p.protocol || 'ssh', p.secure);
+    if (isAuthError(msg)) return { title: '로그인하지 못했습니다', why: head.replace(/^로그인하지 못했습니다(: )?/, ''), hint, raw };
+    if (!/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|연결 거부|연결 시간 초과|주소를 찾을 수 없|서버에 닿지/.test(msg)) return { title: '서버에 연결하지 못했습니다', why: head, hint, raw };
+    const noName = /ENOTFOUND|EAI_AGAIN|주소를 찾을 수 없/.test(msg), usual = { ssh: 'SSH는 보통 22번', ftp: 'FTP는 보통 21번', ftps: 'FTPS는 보통 21번' }[p.protocol || 'ssh'];
+    return {
+      title: noName ? `"${p.host}" 주소를 찾지 못했습니다` : `${p.host}의 ${port}번 포트에 연결하지 못했습니다`, why: head, hint: [], raw,
+      steps: [
+        noName ? '주소의 철자가 맞는지 보세요.' : cloud ? `주소와 포트가 맞는지 보세요. 지금은 ${port}번입니다.` : `주소와 포트가 맞는지 보세요. ${usual}이고, 지금은 ${port}번입니다.`,
+        '회사 안에서만 쓰는 서버라면 VPN이 켜져 있는지 보세요.',
+        '그래도 안 되면 서버 담당자에게 오류 내용을 보내 물어보세요.',
+      ],
+    };
+  },
+  /** 담당자에게 보낼 글 */
+  failReport(p, msg) { return `서버: ${isCloud(p) ? this.fullAddr(p) : `${p.host}:${p.port}`} (${this.protoLabel(p)})\n시각: ${new Date().toLocaleString('ko-KR')}\n오류: ${String(msg).split('\n')[0]}`; },
 
   async askRetryPassword(p, message, used) {
     const user = this.userInput((used && used.username) || p.username || '');
@@ -444,6 +492,10 @@ const Profiles = {
     // 저장된 비밀번호가 틀린 것이면 기본으로 바꿔 둔다. 저장하지 않고 쓰던 서버는 처음 물을 때 고른 대로
     const save = el('input', { type: 'checkbox', checked: multi || p.has_password || this.wantSave.get(p.id) !== false });
     const keepOld = el('input', { type: 'checkbox' });
+    // 비밀번호 대신 키 파일로
+    const K = this.isSSH(p) ? this.keyFields(p) : null;
+    let byKey = !!K && !!p.keyPath && !p.has_password && !multi;
+    const saveKey = el('input', { type: 'checkbox', checked: true });
     const lLabel = el('input.input', { placeholder: '목록에 넣을 이름 (예: 2027년 1월)', value: `비밀번호 ${n + 1}` });
     const oldRow = el('label.check', keepOld, ' 예전 비밀번호도 남겨 두고 둘 다 시도 (비밀번호가 자주 바뀌는 서버)');
     const sync = () => {
@@ -453,22 +505,42 @@ const Profiles = {
     save.addEventListener('change', sync);
     keepOld.addEventListener('change', sync);
     sync();
+    const pwPart = el('div', el('div.field-label', `${L.pw}를 입력하면 다시 시도합니다.`), pwField(pw),
+      isTemp ? null : [
+        el('label.check', save, multi ? ` 접속되면 이 서버의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''}` : p.has_password ? ` 접속되면 저장된 ${L.pw}를 이것으로 바꾸기` : ` 접속되면 이 ${L.pw} 저장 (이 PC 에 암호화)`),
+        oldRow, lLabel]);
+    const keyPart = K && el('div', el('div.field-label', '키 파일'), K.row, el('div.field-label', '키 암호 (있을 때만)'), K.passRow,
+      isTemp ? null : el('label.check', saveKey, ' 접속되면 다음부터 이 키로 로그인'));
+    const swap = el('button.btn.small.auth-swap', { type: 'button', onclick: () => { byKey = !byKey; showPart(); (byKey ? K.path : pw).focus(); } });
+    const showPart = () => {
+      pwPart.classList.toggle('hidden', byKey);
+      if (keyPart) keyPart.classList.toggle('hidden', !byKey);
+      swap.textContent = byKey ? '비밀번호로 로그인…' : '🔑 키 파일로 로그인…';
+    };
+    showPart();
+    if (byKey) K.check();
     const v = await modal({
-      title: `${p.name || p.host} — 인증 실패`,
+      title: `${p.name || p.host} — 로그인하지 못했습니다`,
       width: 520,
       body: el('div',
-        el('div.err.auth-msg', this.failText(p, message)),
+        el('div.err.auth-msg', this.failText(p, message).replace(/서버 편집의 "로그인 방법"에서 키 파일을 고르세요|다시 연결한 뒤 (?=\[🔑)/, (s) => (s[0] === '서' ? '아래 [🔑 키 파일로 로그인…]을 누르세요' : '아래 '))),
         el('div.field-label', `${p.host} 의 ${L.user}`), user,
         isTemp ? null : el('div.hint', '고치면 접속된 뒤 서버 정보에도 저장합니다.'),
-        el('div.field-label', `${L.pw}를 입력하면 다시 시도합니다.`), pwField(pw),
-        !isTemp ? [
-          el('label.check', save, multi ? ` 접속되면 이 서버의 비밀번호 목록에 추가${n ? ` (지금 ${n}개)` : ''}` : p.has_password ? ` 접속되면 저장된 ${L.pw}를 이것으로 바꾸기` : ` 접속되면 이 ${L.pw} 저장 (이 PC 에 암호화)`),
-          oldRow, lLabel] : null),
+        pwPart, keyPart, K ? swap : null),
       buttons: [{ label: '취소', value: null }, { label: '다시 연결', primary: true, value: () => ({ password: pw.value }),
-        validate: () => ((this.isSSH(p) || p.protocol === 's3') && !user.value.trim() ? fieldError(user, `${L.userObj} 입력하세요.`) : !!pw.value || fieldError(pw, `${L.pw}를 입력하세요.`)) }],
-      first: pw,
+        validate: async () => {
+          if ((this.isSSH(p) || p.protocol === 's3') && !user.value.trim()) return fieldError(user, `${L.userObj} 입력하세요.`);
+          if (!byKey) return !!pw.value || fieldError(pw, `${L.pw}를 입력하세요.`);
+          if (!K.path.value.trim()) return fieldError(K.path, '키 파일을 고르세요.');
+          return await K.check() === 'ok'; // 왜 안 되는지는 칸 아래에 보인다
+        } }],
+      first: byKey ? K.path : pw,
     });
     if (!v) return null;
+    if (byKey) {
+      const keyPath = K.path.value.trim(), passphrase = K.pass.value, name = user.value.trim();
+      return this.saveIfOk(p, { keyPath, passphrase, ...(name !== p.username && { username: name }) }, !isTemp && saveKey.checked && (() => api.call('profiles:save', { id: p.id, keyPath, ...((passphrase || keyPath !== p.keyPath) && { passphrase }) })));
+    }
     if (!isTemp) this.wantSave.set(p.id, save.checked);
     const toList = multi || (p.has_password && keepOld.checked);
     const name = user.value.trim();
@@ -484,19 +556,23 @@ const Profiles = {
     const isNew = !p || !p.id;
     p = p || {};
     const f = {};
+    // 👁 로 꺼내 본 값은 기억해 두고, 바꾸지 않았으면 다시 저장하지 않음
+    const revealed = {};
+    const canReveal = (k) => (p.id ? async () => (revealed[k] = await api.call('profiles:revealPw', p.id, k)) : null);
     const row = (label, input, hint) => el('div.form-row', el('label.form-label', label), el('div.form-input', input, hint ? el('div.hint', hint) : null));
     const isS3 = () => f.protocol.value === 's3', isCl = () => isS3() || f.protocol.value === 'webdav';
-    const multiPw = () => f.pwMulti.checked && !isS3(); // 키는 짝이 정해져 있어 여러 개를 시도할 것이 없다
+    const byKey = () => f.protocol.value === 'ssh' && f.pwKey.checked;
+    const multiPw = () => (f.pwMulti.checked || (byKey() && p.pwMode === 'multi')) && !isS3(); // 키는 짝이 정해져 있어 여러 개를 시도할 것이 없다
     // 이름을 짓지 않은 서버(사용자@주소)는 빈칸으로 두어, 사용자나 주소를 고치면 이름도 따라가게
     f.name = el('input.input', { value: p.host && p.name === this.autoName(p) ? '' : p.name || '', placeholder: '(선택) 예) 운영 웹서버 1 — 비우면 사용자@주소' });
     f.group = el('input.input', { value: p.group || '', placeholder: '예) 운영 / 개발', list: 'groupList' });
     const groupList = el('datalist#groupList', [...new Set(State.profiles.map((x) => x.group).filter(Boolean))].map((g) => el('option', { value: g })));
     f.protocol = el('select.input',
-      el('option', { value: 'ssh' }, 'SSH (터미널 + SFTP)'),
-      el('option', { value: 'ftp' }, 'FTP'),
-      el('option', { value: 'ftps' }, 'FTPS (FTP over TLS, explicit)'),
-      el('option', { value: 's3' }, 'S3 호환 저장소 (AWS · MinIO · R2 …)'),
-      el('option', { value: 'webdav' }, 'WebDAV (Nextcloud · NAS …)'));
+      el('option', { value: 'ssh' }, 'SSH — 파일 + 명령 (잘 모르면 이것)'),
+      el('option', { value: 'ftp' }, 'FTP — 파일만, 암호화 안 됨'),
+      el('option', { value: 'ftps' }, 'FTPS — 파일만, 암호화됨'),
+      el('option', { value: 's3' }, 'S3 — 클라우드 저장소 (AWS · MinIO · R2)'),
+      el('option', { value: 'webdav' }, 'WebDAV — NAS · Nextcloud'));
     f.protocol.value = p.protocol || 'ssh';
     f.host = el('input.input', { value: isCloud(p) ? '' : p.host || '', placeholder: '192.168.0.10 또는 example.com' });
     f.port = el('input.input.port', { type: 'number', value: (!isCloud(p) && p.port) || 22, min: 1, max: 65535 });
@@ -508,12 +584,8 @@ const Profiles = {
     f.username = el('input.input', { value: p.username || '', placeholder: '예) root — 비우면 접속할 때 물어봄' });
     f.password = el('input.input', { type: 'password', placeholder: p.has_password ? '●●●● 저장됨 (👁 로 확인, 바꾸려면 입력)' : '비워두면 접속 시 물어봄' });
     f.clearPw = el('input', { type: 'checkbox' });
-    f.keyPath = el('input.input', { value: p.keyPath || '', placeholder: '(선택) C:\\Users\\me\\.ssh\\id_rsa  — OpenSSH/PEM 형식' });
-    const pickKey = el('button.btn.small', { type: 'button', onclick: async () => {
-      const r = await api.call('dialog:openFile', { title: '개인키 선택' });
-      if (r) f.keyPath.value = r;
-    } }, '찾아보기');
-    f.passphrase = el('input.input', { type: 'password', placeholder: p.has_passphrase ? '●●●● 저장됨 (👁 로 확인)' : '(키에 암호가 있는 경우)' });
+    const K = this.keyFields(p, (pass) => pwField(pass, { reveal: p.has_passphrase ? canReveal('passphrase') : null }));
+    f.keyPath = K.path; f.passphrase = K.pass;
     f.encoding = el('select.input', el('option', { value: 'auto' }, '자동 감지 (권장)'), State.encodings.map((e) => el('option', { value: e.id }, e.label)));
     f.encoding.value = p.encoding || 'auto';
     f.remoteDir = el('input.input', { value: p.remoteDir || '', placeholder: '(선택) /var/www  — 비우면 홈 폴더' });
@@ -523,10 +595,11 @@ const Profiles = {
     } }, '찾아보기');
     f.startupCmd = el('textarea.input', { rows: 2, placeholder: '(선택) 접속 후 자동 실행할 명령, 줄마다 하나\n예) export LANG=ko_KR.UTF-8' }, p.startupCmd || '');
     f.ftpsInsecure = el('input', { type: 'checkbox', checked: !!p.ftpsInsecure });
-    // 비밀번호 방식: 하나 / 여러 개(목록) 중 자동 시도
+    // 로그인 방법: 비밀번호 하나 / 키 파일 / 비밀번호 여러 개(목록) 중 자동 시도
     const pwModeName = 'pwm' + Math.random().toString(36).slice(2);
-    f.pwSingle = el('input', { type: 'radio', name: pwModeName, checked: p.pwMode !== 'multi' });
-    f.pwMulti = el('input', { type: 'radio', name: pwModeName, checked: p.pwMode === 'multi' });
+    f.pwSingle = el('input', { type: 'radio', name: pwModeName, checked: !p.keyPath && p.pwMode !== 'multi' });
+    f.pwKey = el('input', { type: 'radio', name: pwModeName, checked: !!p.keyPath });
+    f.pwMulti = el('input', { type: 'radio', name: pwModeName, checked: !p.keyPath && p.pwMode === 'multi' });
     const pwItems = (p.pwList || []).map((e) => ({ id: e.id, label: e.label, lastOk: e.lastOk, password: '', shown: false }));
     f.pwBox = el('div');
     let showAll = false;
@@ -634,46 +707,50 @@ const Profiles = {
     f.group.addEventListener('input', () => { if (autoColor) f.color.value = this.groupColor(f.group.value.trim()); });
 
     const sshOnly = [];
-    // 👁 로 꺼내 본 값은 기억해 두고, 바꾸지 않았으면 다시 저장하지 않음
-    const revealed = {};
-    const canReveal = (k) => (p.id ? async () => (revealed[k] = await api.call('profiles:revealPw', p.id, k)) : null);
     const pwRow = row('비밀번호', pwField(f.password, { reveal: p.has_password ? canReveal('profile') : null }),
       p.has_password ? el('label.check', f.clearPw, ' 저장된 비밀번호 삭제') : null);
     const listRow = row('비밀번호 목록', f.pwBox,
       '접속할 때 위에서부터 차례로 시도하고, 성공한 비밀번호를 기억해 다음 접속 때 가장 먼저 씁니다. 비밀번호가 바뀌면 여기에 새로 추가만 하면 됩니다.');
     const syncPw = () => {
-      const multi = multiPw();
-      listRow.style.display = multi ? '' : 'none';
-      pwRow.style.display = multi ? 'none' : '';
-      if (multi && !pwItems.length) { pwItems.push({ label: '', password: '' }); drawList(); }
+      const multi = multiPw(), key = byKey();
+      keyRow.style.display = ppRow.style.display = key ? '' : 'none';
+      // 키로 로그인하면서 비밀번호도 저장해 둔 서버: 키가 안 될 때 비밀번호로 이어서 해 본다
+      listRow.style.display = multi && (!key || pwItems.length) ? '' : 'none';
+      pwRow.style.display = multi || (key && !p.has_password) ? 'none' : '';
+      if (multi && !key && !pwItems.length) { pwItems.push({ label: '', password: '' }); drawList(); }
     };
     f.pwSingle.addEventListener('change', syncPw);
     f.pwMulti.addEventListener('change', syncPw);
-    const keyRow = row('개인키', el('div.inline', f.keyPath, pickKey)); sshOnly.push(keyRow);
-    const ppRow = row('키 암호', pwField(f.passphrase, { reveal: p.has_passphrase ? canReveal('passphrase') : null })); sshOnly.push(ppRow);
+    f.pwKey.addEventListener('change', () => { syncPw(); if (!f.keyPath.value) f.keyPath.focus(); });
+    const keyRow = row('키 파일', K.row), ppRow = row('키 암호', K.passRow);
+    if (p.keyPath) K.check();
     const scRow = row('접속 후 명령', f.startupCmd); sshOnly.push(scRow);
     const insRow = row('', el('label.check', f.ftpsInsecure, ' 서버 인증서 검증 안 함 (자체 서명 인증서)')); // FTPS 와 https 저장소
-    const hostRow = row('서버 주소', el('div.inline', f.host, el('span.muted', '포트'), f.port), 'IP 또는 도메인. user@host:port 나 ftp://… 를 붙여넣으면 사용자·포트까지 나눠 채웁니다.');
+    const hostRow = row('서버 주소', el('div.inline', f.host, el('span.muted', '포트'), f.port, el('span.muted.small', '보통 그대로 둡니다')), 'IP 또는 도메인. user@host:port 나 ftp://… 를 붙여넣으면 사용자·포트까지 나눠 채웁니다.');
     const urlHint = el('div.hint'), plainWarn = el('div.warn.plain-http');
     const urlRow = el('div.form-row', el('label.form-label', '주소'), el('div.form-input', f.url, urlHint, plainWarn));
     const regionRow = row('지역 (region)', f.region), bucketRow = row('버킷', f.bucket);
     const styleRow = row('', el('label.check', f.pathStyle, ' 버킷 이름을 주소 앞에 붙이지 않기 (path-style)'), 'MinIO 처럼 직접 운영하는 저장소는 대개 켜야 합니다. 저장소 안내에 "virtual-hosted" 라고 되어 있으면 끄세요.');
     const userRow = row('사용자', f.username), encRow = row('인코딩', f.encoding, '기본은 자동 감지: 한글이 깨져 보이면 EUC-KR(CP949)로 알아서 바꿉니다. 직접 고르면 그 값으로 고정됩니다. (탭에서도 바로 변경 가능)');
-    const modeRow = row('비밀번호 방식', el('div.radio-row',
-      el('label', f.pwSingle, '비밀번호 하나'),
-      el('label', f.pwMulti, '🔑 여러 개 중 자동 시도 (자주 바뀌는 경우)')));
+    const keyLabel = el('label', f.pwKey, '키 파일 (.pem 등)');
+    const modeRow = row('로그인 방법', el('div.radio-row',
+      el('label', f.pwSingle, '비밀번호'),
+      keyLabel,
+      el('label', { title: '비밀번호가 자주 바뀌는 서버에' }, f.pwMulti, '비밀번호 여러 개 자동 시도')));
     const advHint = el('span.muted.small');
 
     const bmEd = Bookmarks.editor(p.bookmarks, { remote: true });
     // 고급 설정: 처음 쓰는 사람은 몰라도 되는 항목. 값이 들어 있으면 펼친 채로 연다
-    const hasAdv = !!(p.keyPath || p.has_passphrase || (p.encoding && p.encoding !== 'auto' && p.encoding !== 'utf8') || p.remoteDir || p.localDir ||
+    const hasAdv = !!((p.encoding && p.encoding !== 'auto' && p.encoding !== 'utf8') || p.remoteDir || p.localDir ||
       (p.bookmarks || []).length || p.convEnabled || p.startupCmd || p.ftpsInsecure);
     const testOut = el('span.small.conn-test-out');
     const testBtn = el('button.btn.small', { type: 'button', onclick: () => testConn() }, '🔌 연결 테스트');
     const body = el('div.form', groupList,
+      isNew ? el('div.form-intro', '서버를 준 곳(회사 담당자, 호스팅·클라우드 업체)에서 받은 ', el('b', '주소 · 사용자 · 비밀번호(또는 키 파일)'), '를 넣으세요.') : null,
       row('연결 방식', f.protocol),
       hostRow, urlRow, regionRow, bucketRow, styleRow,
       userRow, modeRow,
+      keyRow, ppRow,
       pwRow,
       listRow,
       row('이름', f.name),
@@ -681,7 +758,6 @@ const Profiles = {
       row('', el('div.inline', testBtn, testOut)),
       el('details.adv', { open: hasAdv },
         el('summary', '고급 설정', advHint),
-      keyRow, ppRow,
       encRow,
       row('서버 시작 폴더', f.remoteDir),
       row('즐겨찾기 폴더', bmEd.el, '파일 화면의 ★ 메뉴와 서버 목록의 우클릭 메뉴에 나옵니다. 내 PC 폴더를 짝지어 두면 양쪽 패널이 함께 이동합니다. 서버 목록을 내보내면 함께 들어갑니다.'),
@@ -707,6 +783,8 @@ const Profiles = {
     let lastProto = isCl() ? 'ssh' : f.protocol.value, was = f.protocol.value;
     const syncProto = () => {
       const v = f.protocol.value, cl = isCl(), s3 = isS3();
+      keyLabel.style.display = v === 'ssh' ? '' : 'none';
+      if (v !== 'ssh' && f.pwKey.checked) (p.pwMode === 'multi' ? f.pwMulti : f.pwSingle).checked = true;
       sshOnly.forEach((r) => show(r, v === 'ssh'));
       [[hostRow, !cl], [urlRow, cl], [regionRow, s3], [bucketRow, s3], [encRow, !cl], [modeRow, !s3]].forEach(([r, on]) => show(r, on));
       // 이미 친 주소는 방식을 바꿔도 이어서 쓴다
@@ -722,7 +800,7 @@ const Profiles = {
       f.password.placeholder = s3 ? placeholders[1].replace('비워두면', 'Secret Access Key — 비워두면') : placeholders[1];
       f.name.placeholder = s3 ? '(선택) 예) 백업 저장소 — 비우면 버킷 이름' : placeholders[2];
       f.remoteDir.placeholder = cl ? '(선택) /백업/2026 — 비우면 맨 위 폴더' : placeholders[3];
-      advHint.textContent = cl ? '  시작 폴더, 즐겨찾기, 내용 변환, 인증서 …' : '  개인키, 한글 인코딩, 시작 폴더, 즐겨찾기, 내용 변환 …';
+      advHint.textContent = cl ? '  시작 폴더, 즐겨찾기, 내용 변환, 인증서 …' : '  한글 인코딩, 시작 폴더, 즐겨찾기, 내용 변환 …';
       if (!cl) {
         const defPort = (x) => defaultPortOf(x);
         if (String(f.port.value) === String(defPort(lastProto)) || !f.port.value) f.port.value = defPort(v);
@@ -741,6 +819,7 @@ const Profiles = {
       if (testing) return;
       splitHost();
       if (!addrOk()) return;
+      if (byKey() && !f.keyPath.value.trim()) return fieldError(f.keyPath, '키 파일을 고르세요.');
       if (f.protocol.value === 'ssh' && !f.username.value.trim()) return fieldError(f.username, '사용자 이름을 입력하세요.');
       const d = collect(false);
       const plain = { password: multiPw() ? '' : f.password.value, pwListPlain: multiPw() ? pwItems.map((it) => it.password).filter(Boolean) : [], passphrase: f.passphrase.value };
@@ -758,12 +837,12 @@ const Profiles = {
       try {
         const r = await api.call('conn:test', { ...d, ...plain, id: p.id || null });
         testOut.className = 'small conn-test-out ok';
-        testOut.textContent = `✔ 연결 성공 (${(r.ms / 1000).toFixed(1)}초) · 홈 ${r.home}` + (r.encoding && r.encoding !== 'utf8' ? ` · 한글 ${encLabel(r.encoding)} 감지` : '');
+        testOut.textContent = `✔ 연결 성공 (${(r.ms / 1000).toFixed(1)}초) · 처음 열리는 폴더: ${r.home}` + (r.encoding && r.encoding !== 'utf8' ? ` · 한글 ${encLabel(r.encoding)} 감지` : '');
       } catch (e) {
         testOut.className = 'small conn-test-out err';
         const [first, ...hint] = e.message.split('\n'), [head, raw] = splitErr(first);
         testOut.title = raw;
-        testOut.textContent = '✘ ' + [head, ...hint].join('\n').replaceAll('서버 편집 → 고급 설정', '아래 고급 설정'); // 이미 그 창 안이다
+        testOut.textContent = '✘ ' + plainAuth([head, ...hint].join('\n')).replaceAll('서버 편집 → 고급 설정', '아래 고급 설정').replaceAll('서버 편집의 "', '위의 "'); // 이미 그 창 안이다
       }
       testing = false;
       testBtn.disabled = false;
@@ -796,6 +875,7 @@ const Profiles = {
     function valid() {
       splitHost(); // 칸을 벗어나지 않고 바로 Enter 를 누른 경우
       if (!addrOk()) return false;
+      if (byKey() && !f.keyPath.value.trim()) return fieldError(f.keyPath, '키 파일을 고르세요.');
       const blank = multiPw() ? pwItems.findIndex((it) => !it.id && !it.password && it.label.trim()) : -1;
       if (blank >= 0) return fieldError(f.pwBox.querySelectorAll('.pw-val')[blank], '이름만 있고 비밀번호가 비어 있습니다.');
       return true;
@@ -813,7 +893,7 @@ const Profiles = {
         protocol: f.protocol.value,
         ...where,
         username: f.username.value.trim(),
-        keyPath: cl ? '' : f.keyPath.value.trim(),
+        keyPath: byKey() ? f.keyPath.value.trim() : '',
         encoding: cl ? 'auto' : f.encoding.value,
         remoteDir: f.remoteDir.value.trim(),
         localDir: f.localDir.value.trim(),
@@ -832,7 +912,8 @@ const Profiles = {
         if (f.clearPw.checked && !f.password.value) out.password = '';
         else if (f.password.value && f.password.value !== revealed.profile) out.password = f.password.value;
       }
-      if (f.passphrase.value && f.passphrase.value !== revealed.passphrase) out.passphrase = f.passphrase.value;
+      if (!byKey()) { if (p.keyPath) out.passphrase = ''; } // 키를 안 쓰기로 하면 키 암호도 지운다
+      else if (f.passphrase.value && f.passphrase.value !== revealed.passphrase) out.passphrase = f.passphrase.value;
       // 다른 이름으로 저장: 저장된 비밀번호(단일/목록)를 이어받으려면 복제 후 수정
       const pwUnchanged = !f.password.value || f.password.value === revealed.profile;
       if (asNew && ((pwUnchanged && p.has_password) || p.has_passphrase || (p.pwList || []).length)) out._copyFrom = p.id;

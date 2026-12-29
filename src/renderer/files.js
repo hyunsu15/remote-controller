@@ -79,6 +79,10 @@ document.addEventListener('dragend', () => FileDrag.end(), true);
 document.addEventListener('mousemove', (ev) => { if (FileDrag.sprung.size && !ev.buttons) FileDrag.end(); }, true);
 document.addEventListener('drop', () => setTimeout(() => FileDrag.end(), 0), true); // 놓은 곳이 먼저 처리한 뒤에
 
+/** 서버에 로그인하는 데 쓰는 폴더(.ssh)나 그 안의 것이 들어 있으면 경고. 아니면 '' */
+const sshWarn = (items, what) => (items.some((x) => /(^|\/)\.ssh(\/|$)/.test(x.path))
+  ? `⚠ .ssh 는 ${hot('이 서버에 로그인하는 데 쓰는 폴더')}입니다. ${what} ${hot('다시 접속하지 못할 수 있습니다')}.` : '');
+
 /** 파일이 이보다 많은 폴더는 보이는 줄과 그 위아래 SPARE 줄만 만든다 (2만 개면 화면 메모리가 700MB 까지 가던 것) */
 const MANY_ROWS = 400, SPARE = 30;
 
@@ -95,10 +99,11 @@ class Pane {
     this.sel = new Set();
     this.anchor = null;
     this.history = [];
+    this.future = []; // 뒤로 간 폴더들 (앞으로 가기)
     const saved = JSON.parse(localStorage.getItem('sort_' + side) || 'null');
     this.sort = saved || { key: 'name', dir: 1 };
     const h = localStorage.getItem('hidden_' + side);
-    this.showHidden = h ? h === 'yes' : side === 'remote'; // 기본: 원격은 숨김파일 표시, 로컬은 숨김
+    this.showHidden = h ? h === 'yes' : side === 'remote'; // 서버 쪽 처음 값은 app.js init 이 정한다
     this.build();
   }
 
@@ -136,12 +141,13 @@ class Pane {
     });
     this.complete = new PathComplete(this, this.pathInput);
     this.crumbs = new PathCrumbs(this, this.complete);
-    this.filterInput = el('input.filter-input', { placeholder: '이 폴더에서 찾기', title: `지금 보이는 목록에서 이름으로 골라 봅니다 (${Keys.label('files.filter')}).\n하위 폴더까지 찾으려면 🔍 이름으로 찾기 (${Keys.label('files.quickOpen')})`, oninput: () => this.renderList() });
+    this.filterInput = el('input.filter-input', { placeholder: '이 폴더에서 찾기', title: `지금 보이는 목록에서 이름으로 골라 봅니다 (${Keys.label('files.filter')}).\n*.log — .log 로 끝나는 것 · app 2026 — 둘 다 들어간 것 · app !gz — gz 가 들어간 것은 빼기\n하위 폴더까지 찾으려면 🔍 이름으로 찾기 (${Keys.label('files.quickOpen')})`, oninput: () => this.renderList() });
     const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
     this.encSel = this.isRemote && !isCloud(this.tab.profile) ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
     this.head = el('div.pane-head',
       el('div.pane-title', this.opts.title || (this.isRemote ? '서버' : '내 PC')),
-      B('←', '뒤로 (Alt+←)', () => this.back()),
+      this.backBtn = B('←', '뒤로 (Alt+←)', () => this.back()),
+      this.fwdBtn = B('→', '앞으로 (Alt+→)', () => this.forward()),
       B('↑', '상위 폴더 (Backspace)', () => this.up()),
       B('⟳', '새로고침 (F5)', () => this.refresh()),
       this.complete.box,
@@ -182,6 +188,9 @@ class Pane {
       this.tab.activePane = this;
       this.listEl.focus({ preventScroll: true });
     });
+    this.drawNav();
+    // 마우스 옆 단추: 뒤로 / 앞으로
+    this.el.addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); if (e.button === 3) this.back(); else this.forward(); } });
     // 지금 쓰는 쪽 패널만 고른 줄을 파랗게, 반대쪽은 회색으로
     this.el.addEventListener('focusin', () => this.markCur());
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
@@ -246,7 +255,7 @@ class Pane {
     try {
       const entries = await this.fetchList(p);
       if (newer()) return newer();
-      if (!noHistory && this.cwd && this.cwd !== p) { this.history.push(this.cwd); if (this.history.length > 100) this.history.shift(); }
+      if (!noHistory && this.cwd && this.cwd !== p) { this.history.push(this.cwd); if (this.history.length > 100) this.history.shift(); this.future = []; }
       const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
       this.cwd = p;
       this.entries = entries;
@@ -257,6 +266,7 @@ class Pane {
       this.complete.cache.set(p, { t: Date.now(), p: Promise.resolve(entries) });
       this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
       this.pathInput.value = this.displayPath();
+      this.drawNav();
       this.crumbs.render();
       this.dropBar.textContent = p === '::drives' ? '' : `📂 현재 폴더(${this.dirName()})에 놓기`;
       this.renderList();
@@ -312,7 +322,7 @@ class Pane {
     const moved = this.springMoved, from = this.sprung;
     FileDrag.sprung.delete(this);
     this.sprung = null;
-    if (moved) { this.history.push(from.dir); this.noteCwd(); }
+    if (moved) { this.history.push(from.dir); this.future = []; this.drawNav(); this.noteCwd(); }
     return moved;
   }
   springBack() {
@@ -344,7 +354,19 @@ class Pane {
     if (this.going && this.going !== this.cwd) return this.goNow.then((ok) => ok || this.refresh());
     return this.go(this.cwd, { keepSel: true, noHistory: true, spring: !!this.sprung });
   }
-  back() { const p = this.history.pop(); if (p) this.go(p, { noHistory: true }); }
+  back() { return this.travel(this.history, this.future); }
+  forward() { return this.travel(this.future, this.history); }
+  /** 폴더를 열지 못하면 그대로 둔다 (지워진 폴더는 목록에서만 뺀다) */
+  async travel(from, to) {
+    const p = from.pop(), here = this.cwd;
+    if (!p) return;
+    if (await this.go(p, { noHistory: true }) && here && here !== this.cwd) to.push(here);
+    this.drawNav();
+  }
+  drawNav() {
+    this.backBtn.disabled = !this.history.length;
+    this.fwdBtn.disabled = !this.future.length;
+  }
 
   async up() {
     if (this.isRemote) {
@@ -376,8 +398,8 @@ class Pane {
   }
 
   sorted() {
-    const q = this.filterInput.value.trim().toLowerCase();
-    let v = this.entries.filter((e) => (this.showHidden || !e.name.startsWith('.')) && (!q || e.name.toLowerCase().includes(q)));
+    const fits = nameFilter(this.filterInput.value);
+    let v = this.entries.filter((e) => (this.showHidden || !e.name.startsWith('.')) && (!fits || fits(e.name)));
     const { key, dir } = this.sort;
     const coll = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
     v.sort((a, b) => {
@@ -537,14 +559,14 @@ class Pane {
 
   /** 보일 것이 없을 때: 왜 비었는지와 다음에 할 수 있는 일 */
   emptyNote() {
-    const q = this.filterInput.value.trim();
-    const hidden = this.showHidden ? 0 : this.entries.filter((e) => e.name.startsWith('.') && (!q || e.name.toLowerCase().includes(q.toLowerCase()))).length;
+    const q = this.filterInput.value.trim(), fits = nameFilter(q), plain = isPlainFilter(q);
+    const hidden = this.showHidden ? 0 : this.entries.filter((e) => e.name.startsWith('.') && (!fits || fits(e.name))).length;
     const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: fn }, label);
     return el('div.list-empty',
-      el('div', q ? `이 폴더에 "${q}" 이(가) 들어간 이름이 없습니다.` : hidden ? `숨김 파일만 ${hidden}개 있습니다.` : '빈 폴더입니다.'),
+      el('div', q ? (plain ? `이 폴더에 "${q}" 이(가) 들어간 이름이 없습니다.` : `이 폴더에 "${q}" 에 맞는 이름이 없습니다.`) : hidden ? `숨김 파일만 ${hidden}개 있습니다.` : '빈 폴더입니다.'),
       q && hidden ? el('div.hint', `숨김 파일 중에는 ${hidden}개 있습니다.`) : null,
       q || hidden ? el('div.list-empty-btns',
-        q && this.cwd !== '::drives' ? B('🔍 하위 폴더까지 찾기', () => QuickOpen.open(this, q)) : null,
+        q && plain && this.cwd !== '::drives' ? B('🔍 하위 폴더까지 찾기', () => QuickOpen.open(this, q)) : null,
         q ? B('찾기 지우기', () => { this.filterInput.value = ''; this.renderList(); this.listEl.focus(); }) : null,
         hidden ? B('숨김 파일 보기', () => this.toggleHidden()) : null) : null);
   }
@@ -581,7 +603,7 @@ class Pane {
       ondblclick: () => this.open(e),
       oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); } this.menu(ev); },
       ondragstart: (ev) => this.onDragStart(ev, e),
-      ondragend: () => FileDrag.end(), // 끄는 사이에 목록이 바뀌어 이 줄이 빠졌으면 document 까지 올라가지 않는다
+      ondragend: (ev) => { this.droppedOutside(ev); FileDrag.end(); }, // 끄는 사이에 목록이 바뀌어 이 줄이 빠졌으면 document 까지 올라가지 않는다
     }, cells);
     if (e.isDir) this.setupDrop(row, e);
     return row;
@@ -627,9 +649,10 @@ class Pane {
     }
     if (this.tab.onSel) this.tab.onSel(this);
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
-    this.status.textContent = selected.length
-      ? `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`
-      : `${total}개 항목` + (this.entries.length !== total ? ` (숨김·찾기로 안 보임 ${this.entries.length - total}개)` : '');
+    if (selected.length) { this.status.textContent = `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`; return; }
+    const hidden = this.showHidden ? 0 : this.entries.reduce((n, e) => n + (e.name[0] === '.' ? 1 : 0), 0), found = this.entries.length - total - hidden;
+    this.status.replaceChildren(`${total}개 항목${found > 0 ? ` (찾기로 안 보임 ${found}개)` : ''}`,
+      ...(hidden ? [` · 숨김 파일 ${hidden}개 `, el('button.linkish', { type: 'button', title: '이름이 . 으로 시작하는 파일입니다. 대개 설정 파일이라 처음에는 감춰 둡니다', onclick: () => this.toggleHidden() }, '보기')] : []));
   }
 
   markCur() {
@@ -646,8 +669,26 @@ class Pane {
     return s.length ? s[0] : null;
   }
 
+  /** 글자를 치면 그 글자로 시작하는 파일로. 1초 안에 이어 치면 이어 붙인다. 처리했으면 true */
+  typeTo(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    const code = /^Key([A-Z])$/.exec(e.code || ''), ch = e.key.length === 1 ? e.key : e.key === 'Process' && code ? code[1] : ''; // Process: 한글 입력 상태
+    const going = this.typed && Date.now() - this.typedAt < 1000;
+    if (!ch || (ch === ' ' && !going)) return false; // 처음 누른 스페이스는 미리보기
+    this.typed = (going ? this.typed : '') + (/[ㄱ-ㅣ가-힣]/.test(ch) && code ? code[1] : ch).toLowerCase();
+    this.typedAt = Date.now();
+    const i = typedIndex(this.view.map((x) => x.name), this.typed, this.view.findIndex((x) => x.path === this.anchor));
+    if (i < 0) return true;
+    this._shiftBase = null;
+    this.sel = new Set([this.anchor = this.view[i].path]);
+    this.paintSel();
+    this.reveal(this.anchor);
+    return true;
+  }
+
   onKey(e) {
     const k = e.key;
+    if (k === ' ' && this.typeTo(e)) { e.preventDefault(); e.stopPropagation(); return; }
     if (!e.altKey && !e.ctrlKey && (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End' || k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();
       if (!this.view.length) return;
@@ -694,7 +735,9 @@ class Pane {
       else if (M('files.selectAll')) run(() => { this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); });
       else if (M('files.up')) run(() => this.up());
       else if (M('files.back')) run(() => this.back());
+      else if (M('files.forward')) run(() => this.forward());
       else if (M('files.otherPane')) run(() => { this.tab.otherPane(this).listEl.focus(); this.tab.activePane = this.tab.otherPane(this); });
+      else if (this.typeTo(e)) run(() => {});
     }
   }
 
@@ -885,7 +928,7 @@ class Pane {
       } catch (err) { return fieldError(input, err.message); } finally { busy = false; }
     };
     await modal({
-      title: '이름 바꾸기', body: el('div', el('div.field-label', e.name + ' →'), input),
+      title: '이름 바꾸기', body: el('div', this.isRemote && sshWarn([e], '이름을 바꾸면') ? el('div.warn', rich(sshWarn([e], '이름을 바꾸면'))) : null, el('div.field-label', e.name + ' →'), input),
       buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, validate: apply, value: true }],
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
@@ -928,7 +971,7 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : hot('되돌릴 수 없습니다') + '.'}\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : hot('되돌릴 수 없습니다') + '.'}\n${this.isRemote && sshWarn(s, '지우면') ? `\n${sshWarn(s, '지우면')}\n` : ''}\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
     // "영구" 는 정말 되돌릴 수 없는 것이 있을 때만
     const del = plan && plan.safe ? '삭제' : '영구 삭제';
@@ -1012,6 +1055,13 @@ class Pane {
     document.body.append(ghost);
     ev.dataTransfer.setDragImage(ghost, -10, -10);
     setTimeout(() => ghost.remove(), 0);
+  }
+
+  /** 서버 파일을 창 밖(바탕 화면 등)에 놓음: 아무 일도 일어나지 않으므로 받는 방법을 알린다 */
+  droppedOutside(ev) {
+    if (!this.isRemote || ev.dataTransfer.dropEffect !== 'none') return;
+    const out = ev.screenX < window.screenX || ev.screenY < window.screenY || ev.screenX > window.screenX + window.outerWidth || ev.screenY > window.screenY + window.outerHeight;
+    if (out) toast('바탕 화면 같은 창 밖으로는 바로 놓을 수 없습니다.\n이 창의 내 PC 칸에 놓거나 [◀ 다운로드]를 누르세요.', 'info', 6000);
   }
 
   /** 폴더 줄에서 아이콘·이름 위인지. 그 옆의 빈 곳과 크기·날짜 칸은 "현재 폴더" 로 본다 (이름이 짧아도 잡기 쉽게 최소 폭을 둠) */
@@ -1138,7 +1188,8 @@ class Pane {
     const here = (x) => x.path === this.join(destDir, x.name);
     const todo = items.filter((x) => !inside(x) && (copy || !here(x)));
     if (!todo.length) { toast(items.some(inside) ? '폴더를 자기 자신 안으로 보낼 수 없습니다.' : '이미 이 폴더에 있습니다.', 'info', 2500); return null; }
-    if (ask && !(await confirmBox('이동', `${todo.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' }))) return null;
+    const risk = copy ? '' : sshWarn(todo, '옮기면');
+    if ((ask || risk) && !(await confirmBox('이동', `${todo.length}개 항목을\n${destDir}\n폴더로 이동할까요?${risk ? '\n\n' + risk : ''}`, { ok: '이동', danger: !!risk }))) return null;
     const fsId = this.tab.fsId, verb = copy ? '복사' : '이동';
     if (copy && !(await this.okThroughPc(todo))) return null;
     let have;
@@ -1301,10 +1352,10 @@ class FilesTab {
   buildTip() {
     if (localStorage.getItem('srvTipDone')) return null;
     const B = (t) => el('b', t);
-    const text = el('span.srv-tip-text', '💡 ', B('끌어다 놓으면'), ' 업로드·다운로드 · 서버 파일을 ', B('더블클릭'), '해 고치고 저장하면 바뀐 줄을 확인한 뒤 올라감 · 다른 일은 ', B('우클릭'), ' · 도움말 ', el('kbd', Keys.label('app.help') || 'F1'));
+    const text = el('span.srv-tip-text', '💡 파일을 ', B('반대쪽으로 끌어다 놓으면'), ' 보내거나 받습니다. 서버 파일을 고치려면 ', B('더블클릭'), '하세요.');
     text.title = text.textContent; // 칸이 좁아 잘리면 마우스를 올려 전부 볼 수 있게
     return el('div.pc-tip.srv-tip.hidden', text,
-      el('button.btn.small.primary', { type: 'button', onmousedown: (e) => e.preventDefault() /* 치고 있던 곳(터미널)의 커서를 그대로 */, onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); } }, '알겠어요'));
+      el('button.btn.small.primary', { type: 'button', onmousedown: (e) => e.preventDefault() /* 치고 있던 곳(터미널)의 커서를 그대로 */, onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); syncTermTips(); } }, '알겠어요'));
   }
 
   /** 첫 안내는 접속된 뒤에, 한 번에 한 탭에서만 */
@@ -1458,16 +1509,19 @@ class FilesTab {
   /** 서버 칸에 연결하지 못한 이유와 다음에 할 일을 보여 준다. msg 가 없으면 사용자가 취소한 것 */
   showFail(msg, note) {
     const p = this.profile;
-    const [first, ...hint] = Profiles.failText(p, String(msg || '')).split('\n');
-    const [head, raw] = splitErr(first);
+    const { title, why, steps, hint = [], raw } = msg ? Profiles.failInfo(p, String(msg)) : { title: '연결을 취소했습니다' };
+    // 처음 연결하는 서버가 안 되면 적은 정보가 틀렸을 때가 많고, 되던 서버면 잠깐 안 되는 것일 때가 많다
+    const fixFirst = !!msg && !p.temp && !Profiles.everConnected(p);
+    const again = el('button.btn' + (fixFirst ? '' : '.primary'), { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결');
+    // 바로 연결(저장 안 한 주소)은 고칠 정보가 없다
+    const fix = p.temp ? null : el('button.btn' + (fixFirst ? '.primary' : ''), { type: 'button', title: '주소·포트·사용자·비밀번호를 고칩니다. 저장하면 바로 다시 연결합니다', onclick: () => this.fixServer() }, '✎ 서버 정보 고치기');
     this.remote.overlay.replaceChildren(el('div.conn-fail', { role: 'alert' },
-      el('div.conn-fail-title', msg ? '서버에 연결하지 못했습니다' : '연결을 취소했습니다'),
-      head ? el('div.conn-fail-msg', head) : null,
+      el('div.conn-fail-title', title),
+      why ? el('div.conn-fail-msg', why) : null,
+      steps ? el('ol.conn-fail-steps', steps.map((s) => el('li', s))) : null,
       hint.length ? el('div.conn-fail-hint', hint.join('\n')) : null,
-      el('div.conn-fail-btns',
-        el('button.btn.primary', { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결'),
-        // 바로 연결(저장 안 한 주소)은 고칠 정보가 없다
-        p.temp ? null : el('button.btn', { type: 'button', title: '주소·포트·사용자·비밀번호를 고칩니다. 저장하면 바로 다시 연결합니다', onclick: () => this.fixServer() }, '✎ 서버 정보 고치기')),
+      el('div.conn-fail-btns', fixFirst ? [fix, again] : [again, fix],
+        steps ? el('button.btn', { type: 'button', title: '주소와 오류를 복사합니다. 비밀번호와 사용자 이름은 들어가지 않습니다', onclick: () => api.call('clip:write', Profiles.failReport(p, msg)).then(() => toast('오류 내용을 복사했습니다.', 'info', 1500)) }, '⧉ 오류 내용 복사') : null),
       note ? el('div.muted.small', note) : null,
       raw ? el('details.conn-fail-raw', el('summary', '자세히'), el('code', raw)) : null));
     this.remote.overlay.classList.remove('hidden');
@@ -1480,6 +1534,9 @@ class FilesTab {
     if (!saved || saved.id !== id || this.state !== 'closed') return;
     if (this.link) this.link.reconnect(this); else this.reconnect();
   }
+
+  /** 붙어 있는 터미널이 열려 있으면 그 연결을 같이 쓴다 (다시 로그인하지 않아 빨리 열린다) */
+  openTermId() { const t = this.link && this.link.term; return t && t.state === 'open' ? t.termId : null; }
 
   /** auto: 끊긴 뒤 자동 재연결 시도, given: 물어보지 않고 쓸 접속 정보 */
   async connect(auto, given) {
@@ -1504,7 +1561,7 @@ class FilesTab {
       if (used == null) { this.setStatus('closed', '취소됨'); this.showFail(null); return; }
       let r;
       try {
-        r = await api.call('fs:open', p.id, used);
+        r = await api.call('fs:open', p.id, used, this.openTermId());
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
         this.remote.setBusy(null);
@@ -1512,7 +1569,7 @@ class FilesTab {
         if (!ov) throw e;
         this.remote.setBusy('다시 연결 중…');
         used = ov;
-        r = await api.call('fs:open', p.id, ov);
+        r = await api.call('fs:open', p.id, ov, this.openTermId());
       }
       this.loginUser = used.username;
       Profiles.keepPassword(p, used);
@@ -1541,7 +1598,7 @@ class FilesTab {
       // 인증 실패는 다시 시도하지 않는다
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
       this.showFail(e.message, wait > 0 ? `${wait}초 후 자동으로 다시 연결합니다.` : '');
-      if (!wait && !this.remote.el.offsetParent) toast('연결 실패: ' + e.message, 'error', 6000); // 다른 탭을 보고 있을 때만
+      if (!wait && !this.remote.el.offsetParent) toast('연결 실패: ' + plainAuth(e.message), 'error', 6000); // 다른 탭을 보고 있을 때만
     }
   }
 
