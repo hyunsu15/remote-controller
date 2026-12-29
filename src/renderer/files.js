@@ -1335,7 +1335,7 @@ class FilesTab {
       if (start && start[0] === '~') start = start === '~' ? r.home : (r.home === '/' ? '' : r.home.replace(/\/+$/, '')) + '/' + start.slice(2);
       if (!start && !p.remoteDir && Settings.get('rememberLastDir') && !p.temp) {
         const last = localStorage.getItem('lastDir_' + p.id);
-        if (last) { try { await api.call('fs:list', r.id, last); start = last; } catch (_) {} }
+        if (last && await this.remote.go(last, { noHistory: true, quiet: true })) return;
       }
       await this.remote.go(start || r.start || r.home, { noHistory: true });
     } catch (e) {
@@ -1352,7 +1352,7 @@ class FilesTab {
     this.retry.stop();
     this.waitTerm = false;
     if (this.fsId) {
-      FilesRegistry.delete(this.fsId);
+      FilesRegistry.delete(this.fsId); QuickOpen.forget(this.fsId);
       await api.call('fs:close', this.fsId).catch(() => {});
       this.fsId = null;
     }
@@ -1361,7 +1361,7 @@ class FilesTab {
 
   /** 서버 쪽에서 끊김 (FTP 유휴 시간 초과, 네트워크 끊김 등) */
   onClosed() {
-    FilesRegistry.delete(this.fsId);
+    FilesRegistry.delete(this.fsId); QuickOpen.forget(this.fsId);
     this.fsId = null;
     this.setStatus('closed', '연결 끊김');
     this.retry.start();
@@ -1517,7 +1517,7 @@ class FilesTab {
     FilesTabs.delete(this.uid);
     if (this.dock) await this.dock.dispose();
     if (this.fsId) {
-      FilesRegistry.delete(this.fsId);
+      FilesRegistry.delete(this.fsId); QuickOpen.forget(this.fsId);
       await api.call('fs:close', this.fsId).catch(() => {});
     }
     return true;

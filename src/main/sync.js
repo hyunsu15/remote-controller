@@ -166,7 +166,8 @@ async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () 
       else out.rows.push({ ...r, kind: 'skip', newer: null, why: `${a ? '서버' : '내 PC'}에서 파일을 읽지 못해 확인하지 못했습니다` });
     }
   }
-  out.rows.sort((a, b) => a.rel.localeCompare(b.rel, 'ko', { numeric: true }));
+  const { compare: order } = new Intl.Collator('ko', { numeric: true }); // localeCompare 는 부를 때마다 규칙을 새로 만들어 25배 느리다
+  out.rows.sort((a, b) => order(a.rel, b.rel));
   return out;
 }
 

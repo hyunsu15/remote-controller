@@ -29,7 +29,6 @@ const SyncPlan = {
   /** 고른 대로 전송 작업 만들기 → { up: {plan, dirs, dels}, down: {…} } (dels 는 받는 쪽에서 지울 것) */
   build(res, acts) {
     const out = { up: { plan: [], dirs: [], dels: [] }, down: { plan: [], dirs: [], dels: [] } };
-    const under = (rel, dir) => rel === dir || rel.startsWith(dir + '/');
     res.rows.forEach((r, i) => {
       const a = acts[i];
       if (a === 'up') {
@@ -47,9 +46,15 @@ const SyncPlan = {
     const upRels = new Set();
     res.rows.forEach((r, i) => { if (acts[i] === 'up') { const p = r.rel.split('/'); for (let n = 1; n <= p.length; n++) upRels.add(p.slice(0, n).join('/')); } });
     out.up.dirs = [...new Set(res.ldirs.filter((d) => upRels.has(d.rel)).map((d) => d.rpath))].sort((a, b) => a.length - b.length);
+    // 폴더마다 안의 것을 모두 지우기로 했는지 (폴더마다 목록 전체를 훑지 않고 한 번에)
+    const inside = new Map();
+    res.rows.forEach((r, i) => {
+      if (!acts[i]) return;
+      for (let p = r.rel, n; p; n = p.lastIndexOf('/'), p = n < 0 ? '' : p.slice(0, n)) inside.set(p, acts[i] === 'del' && inside.get(p) !== false);
+    });
     // 안의 것을 모두 지우기로 한 폴더는 폴더도 (깊은 것부터, 비어 있을 때만 실제로 지움)
     for (const [dirs, key, p] of [[res.rdirs, 'up', 'rpath'], [res.ldirs, 'down', 'lpath']]) {
-      const gone = dirs.filter((d) => { const k = res.rows.map((r, i) => (under(r.rel, d.rel) ? acts[i] : null)).filter(Boolean); return k.length && k.every((x) => x === 'del'); });
+      const gone = dirs.filter((d) => inside.get(d.rel) === true);
       out[key].dels.push(...gone.sort((a, b) => b.rel.length - a.rel.length).map((d) => ({ path: d[p], isDir: true })));
     }
     return out;

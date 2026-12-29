@@ -8,9 +8,13 @@
  * SSH 서버는 find 명령으로 빠르게, FTP 는 폴더를 하나씩 조회해서 수집한다.
  */
 const QuickOpen = {
-  cache: new Map(), // key → {entries, base, at, method, truncated}
+  KEEP: 2,
+  cache: new Map(), // key → {entries, base, at, method, truncated}. 5만 개짜리 폴더 하나가 20MB쯤이라 최근 것 KEEP 개만
 
   key(pane) { return (pane.isRemote ? pane.tab.fsId : 'local') + '|' + pane.cwd; },
+
+  /** 탭을 닫음 */
+  forget(id) { for (const k of this.cache.keys()) if (k.startsWith(id + '|')) this.cache.delete(k); },
 
   /** query: 처음부터 넣어 둘 찾을 말 */
   async open(pane, query = '') {
@@ -41,12 +45,13 @@ const QuickOpen = {
           const r = pane.isRemote ? await api.call('fs:index', pane.tab.fsId, base) : await api.call('local:index', base);
           c = { ...r, at: Date.now() };
           for (const e of c.entries) e.rel = relOf(e.p), e.lrel = e.rel.toLowerCase().replace(/\\/g, '/'), e.lbase = e.lrel.slice(e.lrel.lastIndexOf('/') + 1);
-          this.cache.set(k, c);
         } catch (err) {
           status.textContent = '하위 폴더를 읽지 못했습니다: ' + err.message;
           return;
         }
       }
+      this.cache.delete(k); this.cache.set(k, c); // 방금 쓴 것을 맨 뒤로
+      for (const old of this.cache.keys()) { if (this.cache.size <= this.KEEP) break; this.cache.delete(old); }
       entries = c.entries;
       status.innerHTML = '';
       status.append(

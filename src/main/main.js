@@ -15,6 +15,7 @@ const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
 const localfs = require('./localfs');
 const { LocalTerminal, shells: localShells } = require('./localterm');
+const { calm } = require('./calm');
 const { TransferManager } = require('./transfer');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
@@ -39,9 +40,8 @@ const pwAsks = new Map();  // 로그인 중 비밀번호 변경 질문 id → re
 let idSeq = 0;
 const newId = (p) => p + (++idSeq) + '_' + Date.now().toString(36);
 
-function send(channel, ...args) {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
-}
+const out = calm((channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...args); });
+const { send } = out;
 
 /** 로그인 중 서버가 비밀번호 변경을 요구 → 화면에 새 비밀번호를 물어봄 */
 function askPwChange(info) {
@@ -352,10 +352,10 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.on('term:write', (_e, id, data) => { const t = terms.get(id); if (t) t.write(data); });
+  ipcMain.on('term:write', (_e, id, data) => { const t = terms.get(id); if (t) { out.typed(id); t.write(data); } });
   ipcMain.on('term:resize', (_e, id, cols, rows) => { const t = terms.get(id); if (t) t.resize(cols, rows); });
   handle('term:setEncoding', (id, e) => { const t = terms.get(id); if (t) { t.setEncoding(e); return t.encInfo(); } });
-  handle('term:close', (id) => { const t = terms.get(id); if (t) { t.close(); terms.delete(id); } });
+  handle('term:close', (id) => { const t = terms.get(id); if (t) { t.close(); terms.delete(id); out.drop(id); } });
 
   /* ---- 서버 비밀번호 변경 ---- */
   handle('pwchange:answer', (id, ans) => { const r = pwAsks.get(id); if (r) { pwAsks.delete(id); r(ans || null); } });
