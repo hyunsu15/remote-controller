@@ -354,7 +354,7 @@ class SftpFS extends BaseFS {
   /** 작은 파일을 통째로 (이전 버전 보관) */
   async readSmall(p, size) {
     if (size > SMALL) return null;
-    const s = await this._xchan();
+    const s = await this.cancellable(this._xchan());
     return this._one(() => this.cancellable(flow.readWhole(sftpCall, s, this.toRaw(p), size)));
   }
 
@@ -369,7 +369,7 @@ class SftpFS extends BaseFS {
 
   async _xchan() {
     if (this.xsftp) return this.xsftp;
-    // 여러 전송이 함께 불러도 채널은 하나만 연다
+    // 여러 전송이 함께 불러도 채널은 하나만 연다. 보내고 받을 때는 cancellable 로 감싸 부른다 (여는 동안의 취소를 놓치지 않게)
     if (!this.xopen) {
       this.xopen = this._newChannel(this.xconn || this.conn).then((s) => {
         this.xsftp = s;
@@ -739,13 +739,13 @@ class SftpFS extends BaseFS {
 
   /** start 부터 len 바이트만 읽기 (이어받기 전에 앞부분이 같은 파일인지 볼 때) */
   async readRange(p, start, len) {
-    const s = await this._xchan();
+    const s = await this.cancellable(this._xchan());
     return this.cancellable(flow.readBytes(sftpCall, s, this.toRaw(p), start, len));
   }
 
   /** offset > 0 이면 이어받기 (로컬 파일의 offset 위치부터 이어 씀) */
   async download(remote, local, onProgress, mtime, offset = 0, size) {
-    const s = await this._xchan();
+    const s = await this.cancellable(this._xchan());
     if (offset > 0) {
       await this.cancellable(new Promise((resolve, reject) => {
         const rs = flow.readStream(sftpCall, s, this.toRaw(remote), { start: offset, size });
@@ -775,7 +775,7 @@ class SftpFS extends BaseFS {
 
   /** offset > 0 이면 이어 올리기 (원격 파일의 offset 위치부터 이어 씀) */
   async upload(local, remote, onProgress, mtime, offset = 0) {
-    const s = await this._xchan();
+    const s = await this.cancellable(this._xchan());
     const raw = this.toRaw(remote);
     if (offset > 0) {
       await this.cancellable(new Promise((resolve, reject) => {
@@ -806,7 +806,7 @@ class SftpFS extends BaseFS {
 
   /** readable 을 원격 파일에 씀. offset > 0 이면 그 위치부터 이어 씀 */
   async writeFrom(readable, remote, mtime, offset = 0) {
-    const s = await this._xchan();
+    const s = await this.cancellable(this._xchan());
     const raw = this.toRaw(remote);
     await this.cancellable(new Promise((resolve, reject) => {
       const ws = new flow.WriteAhead(sftpCall, s, raw, offset > 0 ? { flags: 'r+', start: offset } : {});
@@ -857,7 +857,10 @@ class FtpFS extends BaseFS {
 
   /** 전송 채널 직렬화 */
   xrun(fn) {
-    const next = this.xlock.then(() => this.cancellable((async () => fn(await this._xchan()))()));
+    const next = this.xlock.then(() => {
+      let off = false; // 로그인하는 동안 취소했으면, 로그인이 끝나도 하려던 일을 하지 않는다
+      return this.cancellable((async () => { const c = await this._xchan(); if (off) throw new Error('cancelled'); return fn(c); })()).catch((e) => { off = true; throw e; });
+    });
     this.xlock = next.catch(() => {});
     return next;
   }
@@ -936,8 +939,10 @@ class FtpFS extends BaseFS {
   }
 
   async _xchan() {
-    if (!this.xclient || this.xclient.closed) this.xclient = await this._login();
-    return this.xclient;
+    if (this.xclient && !this.xclient.closed) return this.xclient;
+    // 취소한 뒤 바로 다음 것을 보내면 아직 로그인하는 중일 수 있다: 하나를 같이 기다린다
+    if (!this.xlogin) this.xlogin = this._login().then((c) => { if (this.gone) c.close(); return (this.xclient = c); }).finally(() => { this.xlogin = null; });
+    return this.xlogin;
   }
 
   async _list(c, dir) {
@@ -1141,6 +1146,7 @@ class FtpFS extends BaseFS {
   }
 
   close() {
+    this.gone = true;
     this.abortTransfers();
     try { this.client && this.client.close(); } catch (_) {}
   }
