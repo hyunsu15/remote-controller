@@ -429,9 +429,12 @@ function registerIpc() {
     if (f.closed) throw new Error('연결이 끊어졌습니다. 다시 연결하세요.');
     return f;
   };
-  handle('fs:open', async (profileId, override) => {
+  /** termId: 같은 서버에 이미 열린 터미널. 있으면 그 연결을 같이 쓴다 (다시 로그인하지 않게) */
+  handle('fs:open', async (profileId, override, termId) => {
     const prof = profileFor(profileId, override);
-    const f = createRemoteFS(prof, sshCtx());
+    const t = terms.get(termId), same = (k) => (t.profile[k] || '') === (prof[k] || '');
+    const shared = t && !t.local && !t.closed && !t.released && ['id', 'host', 'port', 'username', 'protocol'].every(same) ? t.conn : null;
+    const f = createRemoteFS(prof, { ...sshCtx(), shared });
     const id = newId('f');
     f.onAutoEncoding = (e) => send('fs:autoEncoding', id, e);
     const home = await f.open();

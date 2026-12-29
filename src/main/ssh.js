@@ -29,6 +29,13 @@ class KnownHosts {
 }
 
 /**
+ * 한 SSH 연결을 터미널과 파일이 같이 쓴다. 쓰는 쪽마다 hold 하고, 다 쓴 쪽이 letGo 한다: 마지막 하나가 놓을 때 끊는다.
+ * (연결한 쪽은 이미 하나로 친다)
+ */
+function hold(conn) { conn.rmUsers = (conn.rmUsers || 1) + 1; return conn; }
+function letGo(conn) { conn.rmUsers = (conn.rmUsers || 1) - 1; if (conn.rmUsers <= 0) { try { conn.end(); } catch (_) {} } }
+
+/**
  * SSH 연결.
  * 비밀번호 후보(profile.candidates)를 차례로 시도한다. 서버가 시도 횟수 초과(MaxAuthTries)로
  * 연결을 끊으면 남은 후보로 다시 접속한다. 성공한 후보는 conn.authCandidate 에 기록되고 ctx.onAuth 로 알린다.
@@ -356,14 +363,21 @@ class TerminalSession {
     this.closed = true;
     if (this.automation) this.automation.stop();
     this.send('term:exit', this.id, msg, reason);
-    try { this.conn.end(); } catch (_) {}
+    this.release();
+  }
+
+  /** 연결을 놓는다 (한 번만). 파일 화면이 같이 쓰고 있으면 연결은 남는다 */
+  release() {
+    if (this.released || !this.conn) return;
+    this.released = true;
+    letGo(this.conn);
   }
 
   close() {
     this.closed = true;
     if (this.automation) this.automation.stop(); // 탭을 닫았는데 배포가 혼자 이어지지 않게
     try { this.stream && this.stream.close(); } catch (_) {}
-    try { this.conn && this.conn.end(); } catch (_) {}
+    this.release();
   }
 }
 
@@ -402,4 +416,4 @@ async function execOnce(profile, ctx, command, timeoutMs = 120000) {
   }
 }
 
-module.exports = { KnownHosts, probe, connectSSH, TerminalSession, execOnce };
+module.exports = { KnownHosts, probe, connectSSH, hold, letGo, TerminalSession, execOnce };

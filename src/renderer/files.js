@@ -1481,6 +1481,9 @@ class FilesTab {
     if (this.link) this.link.reconnect(this); else this.reconnect();
   }
 
+  /** 붙어 있는 터미널이 열려 있으면 그 연결을 같이 쓴다 (다시 로그인하지 않아 빨리 열린다) */
+  openTermId() { const t = this.link && this.link.term; return t && t.state === 'open' ? t.termId : null; }
+
   /** auto: 끊긴 뒤 자동 재연결 시도, given: 물어보지 않고 쓸 접속 정보 */
   async connect(auto, given) {
     const p = Profiles.byId(this.profile.id) || this.profile;
@@ -1504,7 +1507,7 @@ class FilesTab {
       if (used == null) { this.setStatus('closed', '취소됨'); this.showFail(null); return; }
       let r;
       try {
-        r = await api.call('fs:open', p.id, used);
+        r = await api.call('fs:open', p.id, used, this.openTermId());
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
         this.remote.setBusy(null);
@@ -1512,7 +1515,7 @@ class FilesTab {
         if (!ov) throw e;
         this.remote.setBusy('다시 연결 중…');
         used = ov;
-        r = await api.call('fs:open', p.id, ov);
+        r = await api.call('fs:open', p.id, ov, this.openTermId());
       }
       this.loginUser = used.username;
       Profiles.keepPassword(p, used);

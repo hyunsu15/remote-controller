@@ -12,7 +12,7 @@ const posix = require('path').posix;
 const { Writable, Readable } = require('stream');
 const ftp = require('basic-ftp');
 const enc = require('./encoding');
-const { connectSSH } = require('./ssh');
+const { connectSSH, hold, letGo } = require('./ssh');
 const { Lanes } = require('./lanes');
 const flow = require('./sftpflow');
 const search = require('./search');
@@ -267,29 +267,101 @@ function unquoteC(s) {
     (_, x, plain) => (x == null ? plain : x.replace(/\\([0-7]{3})/g, (__, o) => String.fromCharCode(parseInt(o, 8))))) + "'");
 }
 
+const MANY = 16, SAFE = 8; // 작은 파일을 함께 보내는 수. 여러 개를 함께 여는 것을 거절하는 서버에서는 SAFE 로 줄인다
+const SMALL = 1024 * 1024; // 이보다 작으면 파일에 조각조각 쓰지 않고 메모리로 받는다
+
 class SftpFS extends BaseFS {
+  /** ctx.shared: 이미 열린 같은 서버의 SSH 연결 (터미널). 있으면 다시 로그인하지 않고 같이 쓴다 */
   constructor(profile, ctx) {
     super(profile);
     this.ctx = ctx;
     this.kind = 'sftp';
     this.canChmod = true;
-    this.parallel = 8; // 작은 파일을 한 번에 몇 개까지 (transfer.js). FTP 는 연결 하나로 하나씩만 보낼 수 있다
+    this.parallel = MANY; // 작은 파일을 한 번에 몇 개까지 (transfer.js). FTP 는 연결 하나로 하나씩만 보낼 수 있다
+    this.sending = 0;
+    this.again = Promise.resolve();
   }
 
   async open() {
-    this.conn = await connectSSH(this.profile, this.ctx);
-    this.conn.on('close', () => { this.closed = true; this.onClose && this.onClose(); });
-    this.sftp = await this._newChannel();
+    await this._join();
+    if (!this.conn) {
+      this.conn = await connectSSH(this.profile, this.ctx);
+      this.sftp = await this._newChannel();
+    }
+    this.conn.on('close', this.onGone = () => { this.closed = true; this.onClose && this.onClose(); });
     let home = '/';
     try { const raw = await sftpCall(this.sftp, 'realpath', '.'); home = this.fromRaw(raw); this.remember(home, raw); } catch (_) { this.remember(home, '/'); }
     this.home = home;
     return home;
   }
 
-  _newChannel() {
-    return new Promise((resolve, reject) => this.conn.sftp((e, s) => {
+  /** 열려 있는 터미널의 연결에 붙는다. 서버가 거절하면(연결 하나에 하나만 허용 등) 따로 연결하게 둔다 */
+  async _join() {
+    const c = this.ctx && this.ctx.shared;
+    if (!c) return;
+    hold(c);
+    this.conn = c;
+    try {
+      this.sftp = await new Promise((resolve, reject) => {
+        const no = () => reject(lost()), timer = setTimeout(no, 10000);
+        c.once('close', no);
+        this._newChannel().then(resolve, reject).finally(() => { clearTimeout(timer); c.removeListener('close', no); });
+      });
+      this.shared = true;
+    } catch (_) { this.conn = null; letGo(c); }
+  }
+
+  /**
+   * 많이 보내기 전에: 터미널과 같이 쓰는 연결이면 보내는 연결을 따로 연다 (보내는 동안 터미널 글자가 늦게 나오지 않게).
+   * 따로 연결하지 못하면 같이 쓰던 것으로 보낸다
+   */
+  async heavy() {
+    if (!this.shared || this.xconn || this.noOwn || this.closed || this.aborters.size) return;
+    if (!this.owning) {
+      this.owning = (async () => {
+        const good = this.conn.authCandidate, { knownHosts, askHostKey } = this.ctx;
+        try {
+          const c = await connectSSH(good ? { ...this.profile, candidates: [good] } : this.profile, { knownHosts, askHostKey });
+          if (this.closed || this.aborters.size) return c.end();
+          this.xconn = c;
+          c.on('error', () => {});
+          c.on('close', () => { if (this.xconn === c) this.xconn = null; });
+          const old = this.xsftp;
+          this.xsftp = null;
+          if (old) { try { old.end(); } catch (_) {} old.quit(); }
+        } catch (_) { this.noOwn = true; }
+      })().finally(() => { this.owning = null; });
+    }
+    await this.owning;
+  }
+
+  /** 파일 하나를 보내거나 받는다. 함께 여는 수가 많다고 서버가 거절하면 수를 줄이고 하나씩 다시 한다 */
+  async _one(fn) {
+    this.sending++;
+    try { return await fn(); } catch (e) {
+      if (e.code !== 4 || this.closed || (this.parallel <= SAFE && !(this.cut > Date.now() - 5000))) throw e;
+      this.parallel = SAFE;
+      this.cut = Date.now();
+    } finally { this.sending--; }
+    const run = this.again.then(async () => {
+      for (let i = 0; i < 600 && this.sending >= SAFE && !this.closed; i++) await new Promise((r) => setTimeout(r, 50));
+      return fn();
+    });
+    this.again = run.catch(() => {});
+    return this.cancellable(run);
+  }
+
+  /** 작은 파일을 통째로 (이전 버전 보관) */
+  async readSmall(p, size) {
+    if (size > SMALL) return null;
+    const s = await this._xchan();
+    return this._one(() => this.cancellable(flow.readWhole(sftpCall, s, this.toRaw(p), size)));
+  }
+
+  _newChannel(conn = this.conn) {
+    return new Promise((resolve, reject) => conn.sftp((e, s) => {
       if (e) return reject(e);
-      watchChannel(s, this.conn);
+      watchChannel(s, conn);
       s.on('error', () => {}); // 채널 오류로 프로세스가 죽지 않도록
       resolve(s);
     }));
@@ -299,7 +371,7 @@ class SftpFS extends BaseFS {
     if (this.xsftp) return this.xsftp;
     // 여러 전송이 함께 불러도 채널은 하나만 연다
     if (!this.xopen) {
-      this.xopen = this._newChannel().then((s) => {
+      this.xopen = this._newChannel(this.xconn || this.conn).then((s) => {
         this.xsftp = s;
         s.on('close', () => {
           if (this.xsftp !== s) return; // 취소하면서 우리가 닫은 것
@@ -642,7 +714,7 @@ class SftpFS extends BaseFS {
 
   async remove(p, isDir, onItem) {
     // 여러 개를 함께 지우되, 폴더는 안의 것이 모두 지워진 다음에. 하나가 안 지워지면 새로 지우지 않고 멈춘다
-    const lanes = new Lanes(this.parallel);
+    const lanes = new Lanes(Math.min(SAFE, this.parallel));
     const drop = (how, x) => lanes.run(async () => { await sftpCall(this.sftp, how, this.toRaw(x)); onItem && onItem(x); });
     const dir = async (d) => {
       const kids = await lanes.run(() => this._list(this.sftp, d));
@@ -688,7 +760,11 @@ class SftpFS extends BaseFS {
       if (mtime) { try { fs.utimesSync(local, new Date(), new Date(mtime)); } catch (_) {} }
       return;
     }
-    await this.cancellable(new Promise((resolve, reject) => {
+    if (size != null && size <= SMALL) {
+      const buf = await this._one(() => this.cancellable(flow.readWhole(sftpCall, s, this.toRaw(remote), size)));
+      await fs.promises.writeFile(local, buf);
+      if (onProgress) onProgress(buf.length);
+    } else await this.cancellable(new Promise((resolve, reject) => {
       s.fastGet(this.toRaw(remote), local, {
         concurrency: flow.AHEAD, chunkSize: flow.CHUNK,
         step: (total) => onProgress && onProgress(total),
@@ -712,12 +788,12 @@ class SftpFS extends BaseFS {
         ws.on('finish', resolve);
         rs.pipe(ws);
       }));
-    } else await this.cancellable(new Promise((resolve, reject) => {
+    } else await this._one(() => this.cancellable(new Promise((resolve, reject) => {
       s.fastPut(local, raw, {
         concurrency: flow.AHEAD, chunkSize: flow.CHUNK,
         step: (total) => onProgress && onProgress(total),
       }, (err) => (err ? reject(sftpErr(err)) : resolve()));
-    }));
+    })));
     this.remember(remote, raw);
     if (mtime) {
       try { await sftpCall(s, 'utimes', raw, Math.floor(Date.now() / 1000), Math.floor(mtime / 1000)); } catch (_) {}
@@ -752,7 +828,18 @@ class SftpFS extends BaseFS {
 
   close() {
     this.abortTransfers();
-    try { this.conn && this.conn.end(); } catch (_) {}
+    const { conn, xconn } = this;
+    this.xconn = null;
+    if (xconn) { try { xconn.end(); } catch (_) {} }
+    if (!conn || this.let) return;
+    this.let = true;
+    if (this.shared) { // 터미널이 아직 쓰는 연결: 우리 통로만 닫는다
+      this.closed = true;
+      conn.removeListener('close', this.onGone);
+      try { this.sftp.end(); } catch (_) {}
+      this.sftp.quit();
+    }
+    letGo(conn);
   }
 }
 
