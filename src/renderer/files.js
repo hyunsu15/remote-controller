@@ -79,6 +79,10 @@ document.addEventListener('dragend', () => FileDrag.end(), true);
 document.addEventListener('mousemove', (ev) => { if (FileDrag.sprung.size && !ev.buttons) FileDrag.end(); }, true);
 document.addEventListener('drop', () => setTimeout(() => FileDrag.end(), 0), true); // 놓은 곳이 먼저 처리한 뒤에
 
+/** 서버에 로그인하는 데 쓰는 폴더(.ssh)나 그 안의 것이 들어 있으면 경고. 아니면 '' */
+const sshWarn = (items, what) => (items.some((x) => /(^|\/)\.ssh(\/|$)/.test(x.path))
+  ? `⚠ .ssh 는 ${hot('이 서버에 로그인하는 데 쓰는 폴더')}입니다. ${what} ${hot('다시 접속하지 못할 수 있습니다')}.` : '');
+
 /** 파일이 이보다 많은 폴더는 보이는 줄과 그 위아래 SPARE 줄만 만든다 (2만 개면 화면 메모리가 700MB 까지 가던 것) */
 const MANY_ROWS = 400, SPARE = 30;
 
@@ -99,7 +103,7 @@ class Pane {
     const saved = JSON.parse(localStorage.getItem('sort_' + side) || 'null');
     this.sort = saved || { key: 'name', dir: 1 };
     const h = localStorage.getItem('hidden_' + side);
-    this.showHidden = h ? h === 'yes' : side === 'remote'; // 기본: 원격은 숨김파일 표시, 로컬은 숨김
+    this.showHidden = h ? h === 'yes' : side === 'remote'; // 서버 쪽 처음 값은 app.js init 이 정한다
     this.build();
   }
 
@@ -645,9 +649,10 @@ class Pane {
     }
     if (this.tab.onSel) this.tab.onSel(this);
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
-    this.status.textContent = selected.length
-      ? `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`
-      : `${total}개 항목` + (this.entries.length !== total ? ` (숨김·찾기로 안 보임 ${this.entries.length - total}개)` : '');
+    if (selected.length) { this.status.textContent = `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`; return; }
+    const hidden = this.showHidden ? 0 : this.entries.reduce((n, e) => n + (e.name[0] === '.' ? 1 : 0), 0), found = this.entries.length - total - hidden;
+    this.status.replaceChildren(`${total}개 항목${found > 0 ? ` (찾기로 안 보임 ${found}개)` : ''}`,
+      ...(hidden ? [` · 숨김 파일 ${hidden}개 `, el('button.linkish', { type: 'button', title: '이름이 . 으로 시작하는 파일입니다. 대개 설정 파일이라 처음에는 감춰 둡니다', onclick: () => this.toggleHidden() }, '보기')] : []));
   }
 
   markCur() {
@@ -923,7 +928,7 @@ class Pane {
       } catch (err) { return fieldError(input, err.message); } finally { busy = false; }
     };
     await modal({
-      title: '이름 바꾸기', body: el('div', el('div.field-label', e.name + ' →'), input),
+      title: '이름 바꾸기', body: el('div', this.isRemote && sshWarn([e], '이름을 바꾸면') ? el('div.warn', rich(sshWarn([e], '이름을 바꾸면'))) : null, el('div.field-label', e.name + ' →'), input),
       buttons: [{ label: '취소', value: null }, { label: '변경', primary: true, validate: apply, value: true }],
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
@@ -966,7 +971,7 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : hot('되돌릴 수 없습니다') + '.'}\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : hot('되돌릴 수 없습니다') + '.'}\n${this.isRemote && sshWarn(s, '지우면') ? `\n${sshWarn(s, '지우면')}\n` : ''}\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
     // "영구" 는 정말 되돌릴 수 없는 것이 있을 때만
     const del = plan && plan.safe ? '삭제' : '영구 삭제';
@@ -1176,7 +1181,8 @@ class Pane {
     const here = (x) => x.path === this.join(destDir, x.name);
     const todo = items.filter((x) => !inside(x) && (copy || !here(x)));
     if (!todo.length) { toast(items.some(inside) ? '폴더를 자기 자신 안으로 보낼 수 없습니다.' : '이미 이 폴더에 있습니다.', 'info', 2500); return null; }
-    if (ask && !(await confirmBox('이동', `${todo.length}개 항목을\n${destDir}\n폴더로 이동할까요?`, { ok: '이동' }))) return null;
+    const risk = copy ? '' : sshWarn(todo, '옮기면');
+    if ((ask || risk) && !(await confirmBox('이동', `${todo.length}개 항목을\n${destDir}\n폴더로 이동할까요?${risk ? '\n\n' + risk : ''}`, { ok: '이동', danger: !!risk }))) return null;
     const fsId = this.tab.fsId, verb = copy ? '복사' : '이동';
     if (copy && !(await this.okThroughPc(todo))) return null;
     let have;

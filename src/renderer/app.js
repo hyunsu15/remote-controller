@@ -559,6 +559,10 @@ async function init() {
     State.info = await api.call('app:info');
     State.encodings = State.info.encodings;
     await Profiles.reload();
+    // 처음 쓰는 사람에게는 서버의 숨김 파일을 감추고 첫 안내를 보인다. 쓰던 사람의 화면은 그대로
+    const known = State.profiles.length > 0;
+    if (!localStorage.getItem('hidden_remote')) localStorage.setItem('hidden_remote', known ? 'yes' : 'no');
+    if (known && localStorage.getItem('srvTipDone') && !localStorage.getItem('termTipDone')) localStorage.setItem('termTipDone', '1');
   } catch (e) {
     alertBox('초기화 오류', e.message);
   }

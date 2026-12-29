@@ -183,6 +183,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .pane-status .enc-wrap { margin-left: auto; }
 .pane-status .enc-select { padding: 0 .3rem; font-size: .88rem; }
 .pane-status .ps-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
 /* 둘 다 끊기면 다시 연결 버튼은 맨 위 하나만 (둘 다 연결) */
 .both-closed .toolbar:not(.has-view) .reconnect { display: none; }
 .pinfo { flex: 1; min-width: 0; }
