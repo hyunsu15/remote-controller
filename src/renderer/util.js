@@ -153,6 +153,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
     const btnRow = el('div.modal-btns');
     for (const b of buttons) {
       btnRow.append(el('button.btn' + (b.primary ? '.primary' : '') + (b.danger ? '.danger' : '') + (b.lose ? '.danger-text' : ''), {
+        title: b.title || '',
         type: 'button',
         onclick: async () => {
           if (b.validate && !(await b.validate())) return;

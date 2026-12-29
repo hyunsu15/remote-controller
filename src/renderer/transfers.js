@@ -277,7 +277,8 @@ const Transfers = {
       const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); pane.go(j.destDir); } }, '그 폴더 열기'))], 'ok', 7000);
       return t;
     }
-    if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
+    const not = { up: '올리지', down: '받지', scopy: '복사하지' }[j.direction] || '보내지';
+    if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개는` : `${jobName(skip[0])} ${skip[0].isDir ? '폴더는' : '파일은'}`} ${not} 않았습니다. 같은 이름이 이미 있습니다.`, 'info', 6000);
   },
 
   /** 실패·취소한 것들을 다시 (opts.noBackup: 이전 내용을 보관하지 못한 파일은 보관하지 않고). 서버 연결이 끊겼으면 연결부터 한다. 못 한 것은 그대로 남기고 이유를 한 번만 알린다 */
@@ -370,18 +371,18 @@ const Transfers = {
   /** 같은 이름이 있을 때 묻는 창. q.folder: 폴더가 겹쳐 덮어쓸 수 없음. 반환 { action, applyAll } | null(취소) */
   async conflictBox(q) {
     // 어느 쪽 파일인지 이름으로 (보낼 파일/기존 파일은 올릴 때와 받을 때가 헷갈린다)
-    const [mine, theirs, verb, resume] = {
-      up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기'],
-      down: ['서버 파일', '내 PC 파일', '받습니다', '이어받기'],
-      relay: ['보내는 서버 파일', '받는 서버 파일', '보냅니다', '이어서 보내기'],
-    }[q.direction] || [q.direction === 'move' ? '옮길 파일' : '복사할 파일', '이미 있는 파일'];
+    const [mine, theirs, verb, resume, where, skip] = {
+      up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기', '서버', '올리지 않기'],
+      down: ['서버 파일', '내 PC 파일', '받습니다', '이어받기', '내 PC', '받지 않기'],
+      relay: ['보내는 서버 파일', '받는 서버 파일', '보냅니다', '이어서 보내기', '받는 서버', '보내지 않기'],
+    }[q.direction] || (q.direction === 'move' ? ['옮길 파일', '이미 있는 파일', '', '', '그 폴더', '옮기지 않기'] : ['복사할 파일', '이미 있는 파일', '', '', '그 폴더', '복사하지 않기']);
     const applyAll = el('input', { type: 'checkbox' });
     const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
     const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
     return modal({
-      title: `같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다`,
+      title: `${where}에 같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다. 어떻게 할까요?`,
       width: q.many && !q.folder ? 700 : q.canResume ? 660 : 560,
       sticky: true, // 바깥을 잘못 눌러 전송이 취소되지 않게. Esc 는 작업 취소
       body: el('div',
@@ -396,12 +397,12 @@ const Transfers = {
           el('div.hint', `바뀐 파일만 덮어쓰기: 크기가 다르거나 ${mine}이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 남은 파일에도 묻지 않고 적용합니다.`)] : null),
       buttons: [
         { label: q.many ? '전체 취소' : '작업 취소', value: () => ({ action: 'cancel' }) },
-        { label: ['새 이름으로', el('span.btn-name', { title: q.newName }, ` (${q.newName})`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
+        { label: ['둘 다 두기', el('span.btn-name', { title: q.newName }, ` — ${q.newName}`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
         q.many && !q.folder && { label: '바뀐 파일만 덮어쓰기', lose: !over.kept, value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ ' + resume, value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
-        !q.folder && { label: '덮어쓰기', lose: !over.kept, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
-        // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기
-        { label: '건너뛰기', primary: true, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
+        !q.folder && { label: theirs + ' 바꾸기', title: '지금 있는 것을 덮어씁니다', lose: !over.kept, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+        // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 이쪽. 권하는 것으로 보이지 않게 색은 넣지 않는다
+        { label: skip, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
       ].filter(Boolean),
     });
   },
