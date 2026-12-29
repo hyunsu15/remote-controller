@@ -84,8 +84,9 @@ function cdCommand(shellId, dir, win = WIN) {
   if (!win) return `cd '${shellId === 'fish' ? dir.replace(/[\\']/g, '\\$&') : dir.replace(/'/g, "'\\''")}'`;
   if (shellId === 'cmd') return isUnc(dir) ? `pushd "${dir}"` : `cd /d "${dir}"`; // cmd 는 공유 폴더로 cd 할 수 없다
   if (shellId === 'bash') return `cd '${dir.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`;
-  // PowerShell 은 둥근 작은따옴표(‘ ’ ‚ ‛)도 따옴표로 읽는다
-  return `cd -LiteralPath '${dir.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`;
+  // PowerShell 은 둥근 작은따옴표(‘ ’ ‚ ‛)도 따옴표로 읽고, 영문 윈도우에서는 입력하는 도중에 사라진다 → 글자 번호로 넣는다
+  const q = `'${dir.replace(/'/g, "''").replace(/[\u2018-\u201b]/g, (c) => `'+[char]0x${c.charCodeAt(0).toString(16)}+'`)}'`;
+  return `cd -LiteralPath ${q.includes('[char]') ? `(${q})` : q}`;
 }
 
 /**

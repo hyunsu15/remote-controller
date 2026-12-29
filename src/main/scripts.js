@@ -558,7 +558,9 @@ class LocalRun {
     this.tail = '';
     const cwd = s.cwd && fs.existsSync(s.cwd) ? s.cwd : (s.filePath ? path.dirname(file) : os.homedir());
     const args = [...c.args, ...splitArgs(s.args || '')];
-    this.child = spawn(c.cmd, args, { cwd, env, windowsHide: true, detached: !WIN, stdio: ['pipe', 'pipe', 'pipe'] }); // detached: 그만두기에서 딸린 프로그램까지 끝내려고
+    // 있는 .bat/.cmd 파일도 CP949 로 보고 읽는다 → 명령 창의 코드 페이지를 맞춘다 (영문 윈도우에서 한글이 ?? 로 나옴)
+    const run = interp === 'cmd' && !this.tmp && this.outEnc === enc.norm('cp949') ? ['/d', '/c', 'chcp', '949>nul', '&', ...args.slice(2)] : args;
+    this.child = spawn(c.cmd, run, { cwd, env, windowsHide: true, detached: !WIN, stdio: ['pipe', 'pipe', 'pipe'] }); // detached: 그만두기에서 딸린 프로그램까지 끝내려고
     this.ctx.onInfo(`실행: ${path.basename(c.cmd)} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}  (출력 인코딩 ${this.outEnc.toUpperCase()})`);
     this.child.stdout.on('data', (d) => this.onOut(this.decOut.write(d)));
     this.child.stderr.on('data', (d) => this.onOut(this.decErr.write(d), true));

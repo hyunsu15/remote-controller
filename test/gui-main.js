@@ -91,7 +91,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   await js(`__f1.local.go(${JSON.stringify(tmpLocal)}); true`);
   await wait(800);
   await js(`(async () => { const items = __f1.local.entries; await __f1.transfer('up', items, __f1.remote.cwd); })(); true`);
-  await wait(2500);
+  await seen(`__f1.remote.entries.some((e) => e.name === '올릴폴더') && /^(?!.*(진행|대기)).*완료/.test(document.querySelector('#xferSummary').textContent)`);
   await shot('05-after-upload');
 
   // 같은 이름 재업로드 → 충돌 질문 대화상자

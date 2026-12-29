@@ -231,6 +231,10 @@ const FTP_K = S.dir('ftp-euckr');
     fs.writeFileSync(f, iconv.encode('@echo off\r\necho 인자=%1\r\n', 'cp949'));
     const r = await runLocal({ filePath: f, args: '안녕', useDefault: false }, null, '');
     assert.ok(r.out.includes('인자=안녕'), r.out + r.info.join('\n'));
+    // 명령 창의 코드 페이지, 빈칸이 든 인자, 종료 코드
+    fs.writeFileSync(f, iconv.encode('@echo off\r\nchcp\r\necho 인자=%~1/%~2\r\nexit /b 7\r\n', 'cp949'));
+    const r2 = await runLocal({ filePath: f, args: '"가 나" 다', useDefault: false }, null, '');
+    assert.ok(/949/.test(r2.out) && r2.out.includes('인자=가 나/다'), r2.out + r2.info.join('\n')); assert.strictEqual(r2.code, 7);
   });
 
   // 정리

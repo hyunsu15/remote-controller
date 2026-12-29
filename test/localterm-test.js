@@ -9,7 +9,7 @@ const { execFileSync, fork } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { LocalTerminal, shells, settled } = require('../src/main/localterm');
+const { LocalTerminal, shells, settled, cdCommand } = require('../src/main/localterm');
 
 // 스스로 끝내면 아직 닫히지 않은 콘솔을 기다리다 멈출 때가 있다. 자식에서 점검하고 결과를 받으면 바로 끝낸다
 if (!process.send) {
@@ -63,6 +63,17 @@ async function closing() {
   idle.close();
 }
 
+/** 폴더로 옮기는 명령을 진짜 PowerShell 이 읽게 해 본다. 둥근 따옴표는 영문 윈도우에서 입력 중에 사라지므로 명령에 그대로 있으면 안 된다 */
+function curly() {
+  if (process.platform !== 'win32') return;
+  for (const n of ["it's $(calc) & 100%", '둥근’따옴표‘; echo 뚫림', "’'’"]) {
+    const d = path.join(dir, n), cmd = cdCommand('powershell', d); fs.mkdirSync(d);
+    const out = execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue'; ${cmd}; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-Location).ProviderPath))`, 'utf16le').toString('base64')], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const at = Buffer.from(out.trim(), 'base64').toString();
+    check(`powershell: "${n}" 폴더로 옮기는 명령`, !/[\u2018-\u201b]/.test(cmd) && path.basename(at) === n, { cmd, at });
+  }
+}
+
 async function ending(shell, bad) {
   const [a, b, c] = await Promise.all([open(shell), open(shell), open(shell)]);
   a.write(bad + '\r'); await sleep(200); await until(() => !a.busy); a.write('exit\r');
@@ -93,7 +104,7 @@ async function quitting() {
 }
 
 (async () => {
-  try { await Promise.all([closing(), ending('powershell', 'dir C:\\없는폴더'), ending('cmd', 'dir C:\\없는폴더'), ctrlD()]); await quitting(); } catch (e) { failed++; console.log('중단: ' + e.stack); }
+  try { curly(); await Promise.all([closing(), ending('powershell', 'dir C:\\없는폴더'), ending('cmd', 'dir C:\\없는폴더'), ctrlD()]); await quitting(); } catch (e) { failed++; console.log('중단: ' + e.stack); }
   console.log(failed ? '실패 ' + failed : '모두 통과');
   process.send({ failed });
 })();
