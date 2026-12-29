@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const net = require('net');
 const { Client } = require('ssh2');
 const enc = require('./encoding');
+const { inspectKey } = require('./keyfile');
 const pwc = require('./pwchange');
 
 /* ---------------- known hosts ---------------- */
@@ -48,10 +49,12 @@ async function connectSSH(profile, ctx) {
   if (profile.protocol && profile.protocol !== 'ssh') throw new Error('SSH 서버가 아니라 명령을 실행할 수 없습니다.');
   let cands = profile.candidates;
   if (!Array.isArray(cands)) cands = profile.password ? [{ key: 'profile', password: profile.password }] : [];
-  let privateKey = null;
+  let privateKey = null, keyNote = '';
   if (profile.keyPath) {
-    try { privateKey = fs.readFileSync(profile.keyPath); }
-    catch (e) { throw new Error('개인키 파일을 읽을 수 없습니다: ' + profile.keyPath); }
+    const k = inspectKey(profile.keyPath, profile.passphrase);
+    if (k.state === 'ok') privateKey = k.data;
+    else if (!cands.length) throw new Error('로그인 실패: ' + k.message);
+    else keyNote = '\n→ 키 파일도 쓰지 못했습니다: ' + k.message.replace('\n→', ''); // 비밀번호로라도 해 본다
   }
   let start = 0;
   for (let round = 0; round <= cands.length; round++) {
@@ -69,8 +72,10 @@ async function connectSSH(profile, ctx) {
     // 인증 실패이면서 아직 시도하지 않은 후보가 남았으면 재접속해서 계속
     if (r.authPhase && r.next > start && r.next < cands.length) { start = r.next; continue; }
     if (r.authPhase && cands.length > 1) {
-      throw new Error(`인증 실패: 비밀번호 후보 ${cands.length}개를 모두 시도했지만 맞는 것이 없습니다.`);
+      throw new Error(`인증 실패: 비밀번호 후보 ${cands.length}개를 모두 시도했지만 맞는 것이 없습니다.${keyNote}`);
     }
+    if (r.authPhase && r.error && keyNote) throw new Error(r.error.message + keyNote);
+    if (r.authPhase && r.error && privateKey && !cands.length && /로그인을 거부/.test(r.error.message)) throw new Error('인증 실패: 서버가 이 키를 받아 주지 않았습니다.\n→ 사용자 이름이 맞는지 보세요 (클라우드 서버는 ubuntu, ec2-user, opc 처럼 정해진 이름인 경우가 많습니다). 맞다면 이 키의 공개키가 서버에 등록되어 있는지 서버 담당자에게 물어보세요.');
     throw r.error;
   }
   throw new Error('인증 실패');

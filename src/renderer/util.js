@@ -431,6 +431,9 @@ class AutoReconnect {
 }
 const isAuthError = (msg) => /인증 실패|로그인 실패|인증에 실패|비밀번호가 틀/.test(msg || '');
 
+/** 화면에 보일 때: "인증 실패" → 쉬운 말 (판단은 원래 문구로 한다) */
+const plainAuth = (msg) => String(msg || '').replace(/(?:인증|로그인) 실패(?=:|$|\n)/g, '로그인하지 못했습니다');
+
 /** 수평/수직 분할 바 드래그 */
 function makeSplitter(handle, { onMove, cursor }) {
   handle.addEventListener('mousedown', (e) => {

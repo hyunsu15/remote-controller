@@ -770,6 +770,12 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .ow-scopes .check { margin-top: 4px; }
 .mk-kind { margin-bottom: 4px; }
 /* 서버 편집: 고급 설정 / 연결 테스트 */
+/* 키 파일을 쓸 수 있는지 */
+.key-note { margin-top: 5px; font-size: .92rem; white-space: pre-line; }
+.key-note.ok { color: var(--ok); }
+.key-note.err { color: var(--danger-fg); }
+.auth-swap { margin-top: 12px; }
+.form-intro { margin-bottom: 10px; color: var(--fg2); }
 details.adv { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 details.adv > summary { cursor: pointer; padding: 4px 2px 8px; color: var(--fg); font-weight: 600; user-select: none; }
 details.adv > summary .muted { font-weight: 400; }

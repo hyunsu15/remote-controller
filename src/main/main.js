@@ -10,6 +10,7 @@ const fs = require('fs');
 const { ProfileStore } = require('./profiles');
 const { KnownHosts, TerminalSession, execOnce, connectSSH, probe } = require('./ssh');
 const { AppImport } = require('./external');
+const { inspectKey } = require('./keyfile');
 const pwc = require('./pwchange');
 const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
@@ -241,7 +242,7 @@ function registerIpc() {
     if (d.id) { try { base = store.getFull(d.id); } catch (_) {} }
     const prof = { ...base, ...d, id: d.id || 'conn-test' };
     prof.password = d.password || base.password || '';
-    prof.passphrase = d.passphrase || base.passphrase || '';
+    prof.passphrase = d.passphrase || (d.keyPath === base.keyPath && base.passphrase) || '';
     const cands = [];
     const add = (c) => { if (c.password && !cands.some((x) => x.password === c.password)) cands.push(c); };
     if (d.password) add({ key: 'override', password: d.password });
@@ -323,6 +324,13 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'showHiddenFiles'], ...opts });
     return r.canceled ? null : r.filePaths[0];
   });
+  /** 키 파일을 쓸 수 있는지. id 가 있고 암호를 안 넣었으면 저장된 암호로. 키 내용은 화면에 보내지 않는다 */
+  handle('key:check', (file, passphrase, id) => {
+    let pass = passphrase || '';
+    if (!pass && id) { try { const f = store.getFull(id); if (f.keyPath === file) pass = f.passphrase; } catch (_) {} }
+    const { state, message } = inspectKey(file, pass);
+    return { state, message };
+  });
   handle('dialog:openFiles', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
     return r.canceled ? [] : r.filePaths;
@@ -346,6 +354,13 @@ function registerIpc() {
   const profileFor = (id, override) => {
     const prof = store.getFull(id);
     if (override && override.username) prof.username = override.username;
+    if (override && override.keyPath) { // 키 파일로 로그인하겠다고 고름: 틀린 비밀번호는 같이 보내지 않는다
+      if (override.passphrase || override.keyPath !== prof.keyPath) prof.passphrase = override.passphrase || '';
+      prof.keyPath = override.keyPath;
+      prof.password = '';
+      prof.candidates = [];
+      return prof;
+    }
     if (override && override.password) {
       // 목록에 이미 있는 비밀번호면 그 항목으로 시도해 성공 시 기억되게 함
       const known = prof.candidates.find((c) => c.password === override.password);

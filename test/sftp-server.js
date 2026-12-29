@@ -118,8 +118,13 @@ function startServer(port, enc, root, opts = {}) {
             });
         });
       }
+      if (ctx.method === 'publickey' && opts.key) {
+        const k = require('ssh2').utils.parseKey(opts.key);
+        if (ctx.username === USER && k.getPublicSSH().equals(ctx.key.data) && (!ctx.signature || k.verify(ctx.blob, ctx.signature, ctx.hashAlgo) === true)) return ctx.accept();
+        return ctx.reject(['publickey', 'password']);
+      }
       if (opts.expire === 'kbd') return ctx.reject(['keyboard-interactive']);
-      ctx.reject(['password', 'keyboard-interactive']);
+      ctx.reject(opts.key ? ['publickey', 'password'] : ['password', 'keyboard-interactive']);
     });
     client.on('ready', () => {
       client.on('session', (accept, reject) => {
