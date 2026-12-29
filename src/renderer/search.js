@@ -2,10 +2,11 @@
 /**
  * 파일 내용 검색 (Ctrl+Shift+F)
  * 원격(SSH): 서버에서 grep 실행 / 로컬: 직접 읽어서 검색
- * 결과 클릭 → 해당 줄 미리보기, 더블클릭 → 그 폴더로 이동해 파일 선택
+ * 결과 클릭 → 해당 줄 미리보기, 더블클릭 → 서버 글자 파일은 편집기에서 그 줄로, 그 밖에는 그 폴더로 이동해 파일 선택
  */
 const ContentSearch = {
-  async open(pane, dir) {
+  /** text: 처음부터 넣고 바로 찾을 말 */
+  async open(pane, dir, text) {
     const tab = pane.tab;
     if (pane.isRemote && !tab.isSSH) return toast('이 서버에서는 명령을 실행할 수 없어 내용으로 찾을 수 없습니다. SSH(SFTP) 로 접속하세요.', 'error', 5000);
     if (pane.isRemote && !tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
@@ -15,9 +16,9 @@ const ContentSearch = {
     const last = tab.lastSearch[key] || {};
     const saved = JSON.parse(localStorage.getItem('searchOpts') || '{}');
 
-    const q = el('input.input', { value: last.pattern || '', placeholder: '파일 안에 적힌 글자 (예: 오류)' });
+    const q = el('input.input', { value: text || last.pattern || '', placeholder: '파일 안에 적힌 글자 (예: 오류)' });
     let ignoreCase = last.ignoreCase != null ? last.ignoreCase : saved.ignoreCase !== false;
-    let regex = last.regex != null ? last.regex : !!saved.regex;
+    let regex = text ? false : last.regex != null ? last.regex : !!saved.regex;
     const caseBox = el('input', { type: 'checkbox', checked: !ignoreCase, onchange: () => { ignoreCase = !caseBox.checked; } });
     const reBox = el('input', { type: 'checkbox', checked: regex, onchange: () => { regex = reBox.checked; } });
     const inc = el('input.input', { value: last.include != null ? last.include : (saved.include || ''), placeholder: '예: *.txt, *.log — 비우면 모든 파일' });
@@ -26,7 +27,7 @@ const ContentSearch = {
     const status = el('span.muted.small');
     const list = el('div.sr-list');
 
-    let results = last.results || [];
+    let results = (!text && last.results) || [];
     let selIdx = -1;
     let closeFn = null;
 
@@ -59,7 +60,7 @@ const ContentSearch = {
           const n = results.filter((x) => x.path === r.path).length;
           list.append(el('div.sr-file', { title: r.path, ondblclick: () => reveal(r) }, '📄 ', el('b', rel(r.path).split(/[\\/]/).pop()), el('span.muted.small', '  ' + rel(r.path)), el('span.sr-count', n)));
         }
-        const row = el('div.sr-row' + (i === selIdx ? '.sel' : ''), { title: '클릭: 미리보기 · 더블클릭: 폴더로 이동', onclick: () => { selIdx = i; draw(); peek(r); }, ondblclick: () => reveal(r) },
+        const row = el('div.sr-row' + (i === selIdx ? '.sel' : ''), { title: `클릭: 미리보기 · 더블클릭: ${edits(r) ? '편집기에서 이 줄 열기' : '폴더로 이동'}`, onclick: () => { selIdx = i; draw(); peek(r); }, ondblclick: () => (edits(r) ? edit(r) : reveal(r)) },
           el('span.sr-ln', r.line), el('span.sr-text', ...hl(r.text.trim())));
         list.append(row);
       });
@@ -73,6 +74,9 @@ const ContentSearch = {
       pane.selectByPath(r.path);
       pane.listEl.focus();
     };
+    /** 내장 편집기로 여는 서버 파일인지 */
+    const edits = (r) => { const o = pane.isRemote && OpenWith.resolve(pane, { path: r.path, name: r.path.split('/').pop() }).opener; return !!o && o.kind === 'builtin'; };
+    const edit = (r) => { closeFn && closeFn(null); Editors.openAt(tab.profile.id, r.path, { line: r.line - 1 }); };
     const peek = (r) => {
       const name = r.path.split(/[\\/]/).pop();
       Preview.show({
@@ -94,7 +98,7 @@ const ContentSearch = {
         },
         actions: (cur) => [
           { label: '📂 폴더로 이동', run: () => reveal(cur._r || r) },
-          pane.isRemote && { label: '✎ 편집', run: async () => { await reveal(cur._r || r); const e = pane.entries.find((x) => x.path === (cur._r || r).path); if (e) tab.editRemote(e); } },
+          pane.isRemote && { label: '✎ 편집', run: async () => { if (edits(cur._r || r)) return edit(cur._r || r); await reveal(cur._r || r); const e = pane.entries.find((x) => x.path === (cur._r || r).path); if (e) tab.editRemote(e); } },
         ].filter(Boolean),
       });
     };
@@ -130,7 +134,7 @@ const ContentSearch = {
     goBtn.addEventListener('click', runSearch);
     for (const i of [q, inc, dirIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); runSearch(); } });
 
-    if (last.ran) status.textContent = `지난번에 찾은 결과 ${results.length.toLocaleString()}건`;
+    if (last.ran && !text) status.textContent = `지난번에 찾은 결과 ${results.length.toLocaleString()}건`;
     draw();
     await modal({
       title: `🔎 내용으로 찾기 — ${pane.isRemote ? (tab.profile.name || tab.profile.host) : '내 PC'}, 하위 폴더까지`,

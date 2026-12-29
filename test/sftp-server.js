@@ -147,7 +147,7 @@ function startServer(port, enc, root, opts = {}) {
               return (opts.noExec === 'other' ? path.join(root + '-other', path.relative(root, p)) : p).replace(/\\/g, '/');
             });
             if (W) (W.sh = W.sh || []).push(args);
-            const c = require('child_process').spawn(shPath(), ['-c', un(sm[1]), 'rm', ...args], { windowsHide: true });
+            const c = require('child_process').spawn(shPath(), ['-c', Buffer.from(un(sm[1]), 'latin1').toString('utf8'), 'rm', ...args], { windowsHide: true });
             c.stdout.on('data', (d) => s.write(d)); c.stderr.on('data', (d) => s.stderr.write(d));
             c.stdin.on('error', () => {});
             s.on('data', (d) => c.stdin.write(d)); s.on('end', () => c.stdin.end()); s.on('close', () => c.stdin.end());

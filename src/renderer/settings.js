@@ -25,6 +25,9 @@ function hasFont(name) {
   return ['serif', 'sans-serif', 'monospace'].some((g) => w(`"${name}", ${g}`) !== w(g));
 }
 
+/** 설정의 편집기 쪽에 있는 켜고 끄는 것들 */
+const EDITOR_SETTINGS = ['editorComplete', 'editorColor', 'editorBrackets', 'editorSame', 'editorFold', 'editorAutoClose', 'editorDraft', 'shiftShift'];
+
 const Settings = {
   defaults: {
     theme: 'dark',          // dark | light | system
@@ -46,6 +49,15 @@ const Settings = {
     filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
     editorDefault: 'builtin', // 서버 글자 파일을 열 때: builtin(내장 편집기) | external(외부 프로그램)
     editorDiff: true,       // 내장 편집기에서 저장하기 전에 바뀐 줄을 보여 줌
+    // 내장 편집기의 편한 기능 (editassist.js, drafts.js, everywhere.js)
+    editorComplete: true,   // 치는 동안 자동 완성 목록
+    editorColor: true,      // 문법 색
+    editorBrackets: true,   // 괄호 짝 표시
+    editorSame: true,       // 같은 단어 표시
+    editorFold: true,       // 코드 접기 표시
+    editorAutoClose: false, // 괄호·따옴표 자동으로 닫기
+    editorDraft: true,      // 저장하지 않은 내용을 이 PC 에 임시 보관
+    shiftShift: true,       // Shift 두 번으로 통합 검색
     openDefault: null,      // 기본 편집 프로그램 {program, args, name} | null(Windows 기본)
     openScope: 'text',      // 기본 편집 프로그램 적용 대상: text(텍스트 파일만) | all
     openRules: [],          // 확장자별 [{exts: 'html htm', opener}]
@@ -167,6 +179,9 @@ const Settings = {
     const xferAlert = el('input', { type: 'checkbox', checked: d.xferAlert });
     const before = { ...this.data };
     const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
+    const editStyle0 = d.editStyle = Keys.styleOf(EDIT_STYLES);
+    const marks = Object.fromEntries(EDITOR_SETTINGS.map((k) => [k, el('input', { type: 'checkbox', checked: !!d[k] })]));
+    const mark = (k, text) => el('label.check', marks[k], ' ' + text);
     const ow = OpenWith.settingsSection(d);
     const bak = Backups.settingsSection(row);
     const boot = this.startupSection(row);
@@ -189,6 +204,15 @@ const Settings = {
       row('', el('label.check', remember, ' 서버마다 마지막으로 본 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),
       bak.node,
       ow.node)],
+      editor: ['편집기', el('div.set-page',
+      row('자동 완성', mark('editorComplete', '치는 동안 낱말 제안 목록 보기'), 'Tab 이나 Enter 로 넣고 Esc 로 닫습니다.',
+        '이 파일에 있는 이름, 그 언어의 키워드, 코드 틀(sout, fori, psvm 등)을 제안합니다. 꺼도 ' + Keys.label('edit.complete') + ' 로는 열 수 있습니다.'),
+      row('화면 표시', el('div', mark('editorColor', '문법 색 입히기 (Java·C·Pro*C·JS·Python·SQL·셸 등)'), mark('editorBrackets', '괄호 짝 표시'), mark('editorSame', '커서가 놓인 단어와 같은 단어 표시'), mark('editorFold', '줄 번호 옆에 코드 접기 표시'))),
+      row('입력', mark('editorAutoClose', '괄호와 따옴표를 열면 자동으로 닫기')),
+      row('임시 보관', mark('editorDraft', '저장하지 않은 내용을 이 PC 에 보관했다가 되살리기'), '프로그램이 갑자기 꺼져도 고치던 내용이 남습니다.', '암호화해서 저장하고, 서버에 저장하거나 버리면 지웁니다. 30일이 지난 것도 지웁니다. 끄면 보관해 둔 것을 모두 지웁니다.'),
+      row('통합 검색', mark('shiftShift', 'Shift 를 두 번 누르면 열기'), '기능·파일·서버·설정을 한 칸에서 찾아 바로 실행합니다.', '예) 편집기에서 Shift 두 번 → "리팩토링" → 이름 한꺼번에 바꾸기. 꺼도 ' + Keys.label('app.everywhere') + ' 로는 열 수 있습니다.'),
+      row('편집기 단축키', seg('editStyle', [...Object.entries(EDIT_STYLES).map(([m, x]) => [m, x.label]), ...(editStyle0 === 'custom' ? [['custom', '직접 지정']] : [])]),
+        '"IntelliJ 그대로"는 Ctrl+W 가 선택 넓히기, Ctrl+Y 가 줄 삭제입니다. 편집기 탭은 Ctrl+F4 로 닫습니다.', el('div', '하나씩 바꾸려면 ', el('button.btn.small', { type: 'button', onclick: () => Help.open('keys') }, '단축키 보기·바꾸기'))))],
       term: ['연결 · 터미널', el('div.set-page',
       row('서버를 열 때', seg('openMode', [['both', '터미널 + 파일'], ['term', '터미널만'], ['files', '파일만']]),
         'SSH 서버를 연결했을 때 보일 화면입니다.', '연 뒤에도 탭 바로 아래 🗂 파일 · ⌨ 터미널 버튼으로 언제든 켜고 끌 수 있습니다. FTP 서버와 클라우드 저장소(S3·WebDAV)는 항상 파일만 엽니다.'),
@@ -212,7 +236,7 @@ const Settings = {
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 고유 키(호스트 키)입니다.', '처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
-    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
+    return { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
   },
 
   /** 켜지기 전에 정해야 해서 설정 파일이 따로인 것들 (main/startup.js). 다시 켜면 적용된다 */
@@ -254,7 +278,7 @@ const Settings = {
 
   /** at: 도움말에서 찾은 항목 { tab, i } — 그 탭을 열고 그 줄을 보여 준다 */
   async open(at) {
-    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot } = this.form();
+    const { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot } = this.form();
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
@@ -264,7 +288,7 @@ const Settings = {
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
-    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
+    const snap = () => JSON.stringify([d, EDITOR_SETTINGS.map((k) => marks[k].checked), termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
     const opened = snap();
 
     const ok = await modal({
@@ -290,13 +314,15 @@ const Settings = {
     d.confirmPaste = confirmPaste.checked;
     d.termSuggest = termSug.checked;
     d.autoReconnect = autoRe.checked;
+    for (const k of EDITOR_SETTINGS) d[k] = marks[k].checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of [...EDITOR_SETTINGS, 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     this.tellMain();
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
+    if (d.editStyle !== editStyle0) Keys.setStyle(EDIT_STYLES, d.editStyle);
     try { await bak.save(); } catch (e) { return toast('이전 버전 보관 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
     let restart = false;
     try { restart = await boot.save(); } catch (e) { return toast('고급 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }

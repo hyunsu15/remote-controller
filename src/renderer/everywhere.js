@@ -1,0 +1,261 @@
+'use strict';
+/**
+ * ListPick: 쳐서 거르고 ↑↓ Enter 로 고르는 목록 창 (파일 구조, 쓰인 곳, 최근 파일, 리팩토링 메뉴)
+ * Everywhere: 통합 검색 (Shift 두 번, IntelliJ 의 Search Everywhere). 기능·열린 탭·파일·서버·설정을 한 칸에서 찾아 바로 실행한다
+ */
+
+/** 행 { icon, name, sub, tag(앞에 흐리게), key(단축키), find(함께 찾는 말), depth, dim, run } 이 친 말에 얼마나 맞는지. 안 맞으면 -1 */
+function rowScore(row, words) {
+  if (!words.length) return 0;
+  const name = row.name.toLowerCase(), tight = name.replace(/\s+/g, ''), rest = `${name} ${row.tag || ''} ${row.sub || ''} ${row.find || ''}`.toLowerCase();
+  let total = 0;
+  for (const w of words) {
+    if (name.startsWith(w)) total += 100;
+    else if (name.includes(w) || tight.includes(w)) total += 70;
+    else if (rest.includes(w)) total += 40;
+    else if (hasWord(rest, w)) total += 25;
+    else if (/^[\w$]{2,}$/.test(w) && subseq(tight, w) >= 40) total += 10;
+    else return -1;
+  }
+  return total;
+}
+const wordsOf = (text) => text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+function pickRow(r, on, words, act) {
+  return el('div.qo-item.lp-item' + (on ? '.active' : '') + (r.dim ? '.dim' : ''), {
+    title: r.sub || r.name,
+    onmousedown: (e) => { e.preventDefault(); if (e.button === 0) act(e); },
+    style: r.depth ? { paddingLeft: 10 + r.depth * 18 + 'px' } : null,
+  },
+  r.icon ? el('span', r.icon) : null, r.tag ? el('span.lp-tag', r.tag) : null,
+  el('span.qo-name' + (r.mono ? '.mono' : ''), highlight(r.name, words)), r.sub ? el('span.qo-path', r.sub) : null,
+  r.state ? el('span.lp-state' + (r.state === '켜짐' ? '.on' : ''), r.state) : null, r.key ? el('kbd', r.key) : null);
+}
+
+/** 위아래 키로 고르는 입력칸과 목록. rows() 를 다시 그릴 때마다 묻는다 */
+function pickKeys(input, list, st, choose) {
+  const mark = () => { const items = list.querySelectorAll('.lp-item'); items.forEach((x, i) => x.classList.toggle('active', i === st.active)); if (items[st.active]) items[st.active].scrollIntoView({ block: 'nearest' }); };
+  input.addEventListener('keydown', (e) => {
+    const n = list.querySelectorAll('.lp-item').length, move = (d, stop) => { e.preventDefault(); if (!n) return; st.active = stop ? Math.max(0, Math.min(n - 1, st.active + d)) : (st.active + d + n) % n; st.moved = true; mark(); };
+    if (e.key === 'ArrowDown') move(1);
+    else if (e.key === 'ArrowUp') move(-1);
+    else if (e.key === 'PageDown') move(12, true);
+    else if (e.key === 'PageUp') move(-12, true);
+    else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); choose(e); }
+  });
+  return mark;
+}
+
+const ListPick = {
+  /** buttons: [{ label, run }] 창 아래 버튼. 고르면 창을 닫고 run() */
+  async open({ title, rows, active = 0, placeholder = '', note = '', width = 700, buttons = [] }) {
+    const input = el('input.input.qo-input', { placeholder, spellcheck: false }), list = el('div.qo-list.lp-list');
+    const st = { active };
+    let shown = rows, closeFn = null;
+    const go = (r) => { if (!r) return; closeFn(null); r.run(); };
+    const draw = (first) => {
+      const words = wordsOf(input.value);
+      shown = words.length ? rows.map((r) => [rowScore(r, words), r]).filter((x) => x[0] >= 0).map((x) => x[1]) : rows;
+      if (!first) st.active = 0;
+      list.replaceChildren(...shown.slice(0, 1000).map((r, i) => pickRow(r, i === st.active, words, () => go(r))));
+      if (!shown.length) list.append(el('div.muted.lp-none', rows.length ? '일치하는 것이 없습니다.' : note || '없습니다.'));
+    };
+    const mark = pickKeys(input, list, st, () => go(shown[st.active]));
+    input.addEventListener('input', () => draw());
+    draw(true);
+    const v = await modal({
+      title, width: Math.min(width, window.innerWidth - 60),
+      body: el('div', input, note && rows.length ? el('div.hint', note) : null, list),
+      buttons: [...buttons.map((b) => ({ label: b.label, value: b })), { label: '닫기', value: null }],
+      onOpen: (_b, close) => { closeFn = close; setTimeout(mark, 0); },
+    });
+    if (v) v.run();
+  },
+};
+
+const Everywhere = {
+  TABS: [['all', '전체'], ['files', '파일'], ['acts', '기능'], ['servers', '서버'], ['here', '이 파일']],
+  LIMIT: { all: { acts: 8, here: 6, tabs: 6, recent: 8, servers: 6, settings: 5, files: 12 } },
+  NAMES: { acts: '기능', here: '이 파일의 함수', tabs: '열린 탭', recent: '최근 연 파일', servers: '서버', settings: '설정', files: '파일' },
+
+  /** 켜고 끄는 설정: 목록에서 바로 바꾼다 */
+  TOGGLES: [
+    ['editorComplete', '편집기: 자동 완성', 'completion'], ['editorColor', '편집기: 문법 색 입히기', 'syntax highlight'], ['editorBrackets', '편집기: 괄호 짝 표시', 'bracket'],
+    ['editorSame', '편집기: 같은 단어 표시', 'highlight usages'], ['editorFold', '편집기: 코드 접기 표시', 'folding'], ['editorAutoClose', '편집기: 괄호·따옴표 자동으로 닫기', 'auto close'],
+    ['editorDraft', '편집기: 고치던 내용 임시 보관', 'draft 복구'], ['editorDiff', '편집기: 저장 전에 바뀐 줄 보기', 'diff'],
+  ],
+
+  /** 지금 보고 있는 파일 화면의 패널 (없으면 null) */
+  pane() {
+    const a = App.active;
+    if (!a) return null;
+    if (a.kind === 'edit') { const f = Editors.filesOf(a.profile.id); return f && f.remote; }
+    const f = a.dock && a.dock.files ? a.dock.files : a;
+    return (f.activePane && f.activePane.cwd && f.activePane.cwd !== '::drives' && (!f.activePane.isRemote || f.fsId)) ? f.activePane : null;
+  },
+  base(pane) { const a = App.active; return a && a.kind === 'edit' ? Editors.rootOf(a) : pane.cwd; },
+
+  acts() {
+    const a = App.active, ed = a && a.kind === 'edit' ? a : null, pane = this.pane(), out = [];
+    const app = (id, run, ok = true) => { const x = Keys.action(id); if (ok) out.push({ icon: '⚙', name: x.label.replace(/ \(.*\)$/, ''), key: Keys.label(id), find: x.alias, run }); };
+    const more = (name, run, find, key, ok = true) => { if (ok) out.push({ icon: '⚙', name, find, key, run }); };
+    if (ed) for (const id of Object.keys(EDIT_RUN)) { const x = Keys.action(id); out.push({ icon: '✎', name: x.label, key: Keys.label(id), find: x.alias, dim: !ed.can(id), run: () => { ed.cm.focus(); ed.act(id); } }); }
+    more('⚙ 환경 설정', () => Settings.open(), 'settings preferences 옵션');
+    more('단축키 보기·바꾸기', () => Help.open('keys'), 'keymap shortcut 키 변경');
+    app('app.help', () => Help.open());
+    app('app.newServer', () => Profiles.edit(null));
+    more('서버 추가·편집: 지금 서버', () => Profiles.edit(Profiles.byId(a.profile.id)), '서버 정보 수정', '', !!(a && a.profile && Profiles.byId(a.profile.id)));
+    app('app.localFiles', () => App.openLocal());
+    app('app.closeTab', () => App.closeTab(App.active), !!a);
+    app('app.reopenTab', () => App.reopenClosed(), !!App.closedStack.length);
+    app('app.split', () => (App.split ? App.unsplit() : App.splitNew(App.active)), !!a);
+    app('app.togglePanel', () => a.dock.toggleKey(), !!(a && a.dock));
+    app('app.reconnect', () => (a.dock ? a.dock.reconnect() : a.reconnect()), !!(a && a.reconnect));
+    more('⚡ 일괄 명령', () => App.openBatch(), '여러 서버 명령 batch');
+    more('📜 스크립트', () => App.openScripts(), '예약 배포 자동 실행 script');
+    if (pane && !ed) {
+      app('files.quickOpen', () => QuickOpen.open(pane));
+      app('files.grep', () => ContentSearch.open(pane), !pane.isRemote || pane.tab.isSSH);
+      app('files.newFile', () => pane.create('file')); app('files.newFolder', () => pane.create('dir')); app('files.refresh', () => pane.refresh());
+    }
+    for (const [k, name, find] of this.TOGGLES) out.push({ icon: '◐', name, find: find + ' 켜기 끄기 설정', state: Settings.get(k) ? '켜짐' : '꺼짐', stay: true, run: () => Settings.set(k, !Settings.get(k)) });
+    return out;
+  },
+
+  sources() {
+    const ed = App.active && App.active.kind === 'edit' ? App.active : null;
+    return {
+      acts: this.acts(),
+      here: ed ? ed.outline().map((x) => ({ icon: 'ƒ', name: x.name, sub: `${x.kind} · ${x.line + 1}줄`, run: () => ed.goTo({ line: x.line, ch: Math.max(0, ed.cm.getLine(x.line).indexOf(x.name)) }) })) : [],
+      tabs: App.tabs.filter((t) => t !== App.active).map((t) => ({ icon: '▣', name: t.title, sub: t.path || (t.profile && t.profile.host) || '', run: () => App.activate(t) })),
+      recent: Editors.recentRows().filter((r) => !ed || r.sub !== `${ed.profile.name || ed.profile.host}: ${ed.path}`),
+      servers: State.profiles.map((p) => ({ icon: '🖥', name: p.name || p.host, sub: `${p.username ? p.username + '@' : ''}${p.host}${p.group ? ' · ' + p.group : ''}`, run: () => App.goServer(p) })),
+    };
+  },
+
+  async openFile(pane, e, there) {
+    const name = e.p.split(/[\\/]/).pop(), parent = e.p.slice(0, -name.length).replace(/(?!^)[\\/]$/, '');
+    if (pane.isRemote && !e.d && !there) {
+      const st = await api.call('editor:stat', pane.tab.fsId, e.p).catch(() => undefined);
+      if (st === null) return toast('서버에 이 파일이 없습니다. 지워졌거나 이름이 바뀌었습니다.', 'error', 4000);
+      return pane.tab.editRemote({ name, path: e.p, isDir: false, mtime: st && st.mtime, size: st && st.size });
+    }
+    const host = App.tabs.find((t) => t === pane.tab || (t.dock && t.dock.files === pane.tab));
+    if (host) App.activate(host);
+    if (e.d) return pane.go(e.p);
+    await pane.go(/^[A-Za-z]:$/.test(parent) ? parent + '\\' : parent);
+    pane.selectByPath(e.p);
+    pane.listEl.focus();
+  },
+
+  async open(tab = 'all') {
+    if ($('#modalRoot').children.length) return;
+    const src = this.sources(), pane = this.pane(), base = pane && this.base(pane);
+    const input = el('input.input.qo-input', { placeholder: '기능, 파일, 서버, 설정 — 예) 이름 바꾸기, main.c, 주석', spellcheck: false });
+    const tabs = el('div.seg.ew-tabs'), list = el('div.qo-list.lp-list'), foot = el('div.hint.ew-foot');
+    const st = { active: 0 };
+    let shown = [], index = null, asked = false, pages = null, closeFn = null, timer = null;
+
+    const kinds = { all: ['acts', 'here', 'tabs', 'recent', 'servers', 'settings', 'files'], files: ['tabs', 'recent', 'files'], acts: ['acts', 'settings'], servers: ['servers'], here: ['here'] };
+    const loadFiles = async () => {
+      if (asked || !pane) return;
+      asked = true;
+      draw(true);
+      try { index = (await QuickOpen.entriesOf(pane, base)).entries; } catch (_) { index = []; }
+      if (list.isConnected) draw(true);
+    };
+    const rowsOf = (kind, words) => {
+      if (kind === 'settings') {
+        if (!words.length || input.value.trim().length < 2) return [];
+        return Settings.search(input.value, pages = pages || Settings.form().pages).map((h) => ({ icon: '🛠', name: h.label, sub: `설정 › ${h.tabLabel}`, run: () => Settings.open(h) }));
+      }
+      if (kind === 'files') {
+        if (!index || !words.length) return [];
+        const toks = words.map((w) => w.replace(/\\/g, '/')), hit = [];
+        for (const e of index) { let n = 0; for (const t of toks) { const s = scoreOf(e, t); if (s < 0) { n = -1; break; } n += s; } if (n >= 0) hit.push([n - e.lrel.length * 0.3 - (e.d ? 5 : 0), e]); }
+        return hit.sort((a, b) => b[0] - a[0]).slice(0, 200).map(([, e]) => ({ icon: e.d ? '📁' : '📄', name: e.rel.split(/[\\/]/).pop(), sub: e.rel, file: e, run: () => this.openFile(pane, e) }));
+      }
+      return src[kind].map((r) => [rowScore(r, words), r]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0] || !!a[1].dim - !!b[1].dim).map((x) => x[1]);
+    };
+    const draw = (keep) => {
+      const words = wordsOf(input.value), was = shown[st.active];
+      const groups = kinds[tab].map((k) => [k, rowsOf(k, words)]);
+      if (tab === 'all' && !words.length) for (const g of groups) if (!['tabs', 'recent'].includes(g[0])) g[1] = [];
+      // 잘 맞는 묶음을 위로. 파일은 늦게 오므로 늘 아래에 (고르던 줄이 밀리지 않게)
+      if (tab === 'all' && words.length) groups.sort((a, b) => (a[0] === 'files') - (b[0] === 'files') || (b[1].length ? rowScore(b[1][0], words) : -1) - (a[1].length ? rowScore(a[1][0], words) : -1));
+      shown = [];
+      const kids = [];
+      for (const [k, rows] of groups) {
+        const cut = rows.slice(0, tab === 'all' ? this.LIMIT.all[k] : 300);
+        if (!cut.length) continue;
+        kids.push(el('div.ew-group', this.NAMES[k], rows.length > cut.length ? el('span.muted', ` ${rows.length.toLocaleString()}개 가운데 ${cut.length}개`) : null));
+        for (const r of cut) { const i = shown.length; shown.push(r); kids.push(pickRow(r, false, words, (e) => { st.active = i; choose(e); })); }
+      }
+      const text = input.value.trim();
+      if (text && pane && (tab === 'all' || tab === 'files') && (!pane.isRemote || pane.tab.isSSH)) {
+        const i = shown.length, r = { icon: '🔎', name: `"${text}" 이(가) 들어 있는 파일 찾기`, sub: base, run: () => ContentSearch.open(pane, base, text) };
+        shown.push(r);
+        kids.push(el('div.ew-group', '파일 내용'), pickRow(r, false, [], (e) => { st.active = i; choose(e); }));
+      }
+      if (!shown.length) kids.push(el('div.muted.lp-none', words.length ? '찾는 것이 없습니다.' : { here: '편집기에서 파일을 열어 두었을 때 함수 목록이 나옵니다.', files: '찾을 파일 이름을 치세요.' }[tab] || '찾을 말을 치세요. Tab 으로 범위를 바꿉니다.'));
+      const at = keep && st.moved && was ? shown.findIndex((r) => r.name === was.name && r.sub === was.sub) : 0;
+      st.active = Math.max(0, at);
+      list.replaceChildren(...kids);
+      foot.textContent = (tab === 'servers' || tab === 'here' || tab === 'acts' ? '' : !pane ? '파일 이름은 서버나 내 PC 파일 화면을 열어 두면 함께 찾습니다. ' : asked && !index ? `⏳ ${base} 의 파일 목록을 읽는 중… ` : index ? `파일: ${base} 아래 ${index.length.toLocaleString()}개 ` : '') + 'Tab: 범위 · Enter: 실행·열기 · Ctrl+Enter: 파일이 있는 폴더로';
+      mark();
+    };
+    const choose = async (e) => {
+      const r = shown[st.active];
+      if (!r) return;
+      if (r.stay) { r.run(); src.acts = this.acts(); const i = st.active; draw(); st.active = i; return mark(); } // 켜고 끄기: 창을 닫지 않는다
+      closeFn(null);
+      if (r.file && e && e.ctrlKey) return this.openFile(pane, r.file, true);
+      return r.run();
+    };
+    const show = (k) => { tab = k; st.moved = false; [...tabs.children].forEach((b) => b.classList.toggle('on', b.dataset.k === k)); draw(); };
+    const usable = this.TABS.filter(([k]) => k !== 'here' || src.here.length);
+    for (const [k, label] of usable) tabs.append(el('button', { type: 'button', tabindex: -1, dataset: { k }, onclick: () => { show(k); input.focus(); } }, label));
+    const mark = pickKeys(input, list, st, choose);
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || e.ctrlKey || e.altKey) return;
+      e.preventDefault(); e.stopPropagation();
+      const i = usable.findIndex(([k]) => k === tab), n = usable.length;
+      show(usable[(i + (e.shiftKey ? n - 1 : 1)) % n][0]);
+      if (input.value.trim().length > 1) loadFiles();
+    });
+    input.addEventListener('input', () => {
+      st.moved = false;
+      draw();
+      // 서버의 파일 목록은 두 글자를 치고 잠깐 멈췄을 때 한 번만 읽는다
+      clearTimeout(timer);
+      if (input.value.trim().length > 1 && tab !== 'acts' && tab !== 'servers' && tab !== 'here') timer = setTimeout(loadFiles, 250);
+    });
+    show(tab);
+    await modal({
+      title: '통합 검색', width: Math.min(820, window.innerWidth - 60), body: el('div.ew', tabs, input, list, foot),
+      buttons: [{ label: '닫기', value: null }], onOpen: (_b, close) => { closeFn = close; },
+    });
+    clearTimeout(timer);
+  },
+
+  /** Shift 만 짧게 두 번. 그사이 다른 키나 마우스를 쓰면 처음부터 다시 센다 */
+  watch() {
+    let down = 0, last = 0;
+    const reset = () => { down = 0; last = 0; };
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Shift' || e.ctrlKey || e.altKey || e.metaKey) return reset();
+      if (!e.repeat) down = e.timeStamp;
+    }, true);
+    window.addEventListener('keyup', (e) => {
+      if (e.key !== 'Shift' || !down) return;
+      const quick = e.timeStamp - down < 300, twice = last && down - last < 400;
+      down = 0;
+      last = quick ? e.timeStamp : 0;
+      if (!quick || !twice) return;
+      reset();
+      if (Settings.get('shiftShift') !== false && !$('#modalRoot').children.length) this.open();
+    }, true);
+    window.addEventListener('mousedown', reset, true);
+    window.addEventListener('blur', reset);
+  },
+};

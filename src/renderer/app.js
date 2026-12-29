@@ -567,6 +567,8 @@ async function init() {
     alertBox('초기화 오류', e.message);
   }
   Transfers.init();
+  Everywhere.watch();
+  Drafts.start();
 
   $('#btnAddProfile').addEventListener('click', () => Profiles.edit(null));
   $('#btnWelcomeAdd').addEventListener('click', () => Profiles.edit(null));
@@ -657,6 +659,8 @@ async function init() {
     if ($('#modalRoot').children.length) return;
     // 터미널 안에서는 Ctrl+N / Ctrl+W 등을 셸(bash)에 넘기고, Shift 를 더한 조합만 앱이 사용 (Keys.match 의 inTerm)
     const inTerm = !!(document.activeElement && document.activeElement.closest('.term-box'));
+    // 편집기 안에서는 편집기 단축키가 먼저 (IntelliJ 방식의 Ctrl+W 등)
+    if (App.active && App.active.kind === 'edit' && App.active.el.contains(e.target) && App.active.actionOf(e)) return;
     const M = (id) => Keys.match(e, id, inTerm);
     const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
     if (M('app.help')) run(() => Help.open());
@@ -667,6 +671,7 @@ async function init() {
     else if (e.altKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) {
       const t = App.tabs[parseInt(e.code.slice(5), 10) - 1]; if (t) { e.preventDefault(); App.activate(t); }
     }
+    else if (!inTerm && M('app.everywhere')) run(() => Everywhere.open());
     else if (M('app.searchServer')) run(() => $('#profileSearch').focus());
     else if (M('app.reopenTab')) run(() => App.reopenClosed());
     else if (M('app.localFiles')) run(() => App.openLocal());

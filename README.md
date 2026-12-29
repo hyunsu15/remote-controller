@@ -205,14 +205,24 @@ git push origin main v1.5.0-beta.1
   - `Ctrl+F` 로 글자 찾기 (`Enter` 다음, `Shift+Enter` 이전). 불러온 부분에서만 찾습니다
 - **🔎 내용으로 찾기 (`Ctrl+Shift+F`)**: 파일 내용에서 찾기. 서버는 SSH로 서버에서 `grep`을 실행하고(검색어를 서버 인코딩으로 바꿔 보냄), 내 PC는 직접 읽어서 찾습니다
   - 대소문자 구분 / 정규식 / 파일 종류(`*.java, *.xml`), `.git`·`node_modules` 제외
-  - 결과를 클릭하면 그 줄을 강조한 미리보기, 더블클릭하면 그 폴더로 이동해 파일 선택
+  - 결과를 클릭하면 그 줄을 강조한 미리보기, 더블클릭하면 서버의 글자 파일은 **편집기에서 그 줄로** 열고, 그 밖에는 그 폴더로 이동해 파일 선택
   - FTP는 서버에서 명령을 실행할 수 없어 지원하지 않습니다
 - 서버의 글자 파일을 더블클릭하면 **내장 편집기** 탭으로 열립니다. 고친 뒤 `Ctrl+S` 를 누르면 **바뀐 줄을 보여 주고** 서버에 올립니다 (확인 창은 "다음부터 묻지 않기"로 끌 수 있음)
-  - 셸·설정(properties/ini/conf)·YAML·JSON·XML/HTML·CSS·JS·Java/C·Python·SQL·nginx·Dockerfile·Markdown 색칠, 줄 번호, 찾기 `Ctrl+F` / 바꾸기 `Ctrl+H` (정규식), 줄로 가기 `Ctrl+G`, 되돌리기, 긴 줄 접기
+  - 셸·설정(properties/ini/conf)·YAML·JSON·XML/HTML·CSS·JS·Java/C·Pro*C(`.pc`)·Python·SQL·nginx·Dockerfile·Markdown 색칠, 줄 번호, 찾기 `Ctrl+F` / 바꾸기 `Ctrl+H` (정규식), 줄로 가기 `Ctrl+G`, 되돌리기, 긴 줄 접기
   - 여러 파일을 탭으로 열고, 저장하지 않은 탭에는 **●** 가 붙습니다. 닫거나 프로그램을 끌 때 물어봅니다
   - **인코딩(UTF-8·EUC-KR/CP949·UTF-16, BOM)과 줄바꿈(CRLF/LF)을 원래대로 지킵니다.** 글자가 깨져 보이면 위쪽에서 다른 인코딩을 고르세요. 그 인코딩에 없는 글자(EUC-KR 파일의 이모지 등)가 있으면 `?` 로 바꾸지 않고 저장을 멈추고 알려 줍니다
   - 연 뒤에 서버 파일이 바뀌었으면(크기·수정 시간) 덮어쓸지 물어봅니다. 연결이 끊기거나 서버 탭을 닫아도 고친 내용은 남고, 끊긴 동안 저장한 것은 다시 연결하면 이어서 올립니다
   - 글자 파일이 아니거나 5MB 가 넘으면 외부 프로그램으로 엽니다
+- **편집기의 편한 기능** (IntelliJ 와 같은 키. ⚙ 설정 → **편집기**에서 하나씩 끌 수 있고, 키는 `F1` → 단축키에서 바꿉니다)
+  - **Shift 두 번 → 통합 검색**: 기능("리팩토링", "주석"…)·파일·최근 파일·서버·설정을 한 칸에서 찾아 바로 실행합니다. 단축키도 함께 보여 줍니다
+  - **이름 한꺼번에 바꾸기** `Shift+F6` (바꿀 줄을 고를 수 있고, 주석·문자열은 따로), 같은 단어 하나씩 `Alt+J` / 모두 `Ctrl+Alt+Shift+J` 골라 함께 고치기, 변수로 뽑기 `Ctrl+Alt+V`, 리팩토링 메뉴 `Ctrl+Alt+Shift+T`
+  - **자동 완성**: 이 파일의 이름, 키워드, 코드 틀(`sout`, `fori`, `psvm` 등). `Ctrl+Space` 로도 엽니다
+  - **만든 곳** `Ctrl+B`(또는 `Ctrl`+클릭) / **쓰인 곳** `Alt+F7`: 이 파일에 없으면 서버 폴더의 다른 파일에서도 찾습니다 (SSH). 파일 구조 `Ctrl+F12`, 최근 파일 `Ctrl+E`, 이전/다음 위치 `Ctrl+Alt+←/→`
+  - 줄 복제 `Ctrl+D`, 줄 삭제 `Ctrl+Shift+K`, 줄 옮기기 `Alt+Shift+↑/↓`, 주석 `Ctrl+/`, 선택 넓히기 `Alt+Shift+→`, 접기 `Ctrl+-`, JSON·XML 정렬 `Ctrl+Alt+L`
+  - **▶ 실행** `Shift+F10`: 저장한 뒤 서버에서 그 파일의 폴더로 가 명령(문법 검사, `make` 등)을 실행하고, 결과의 오류 줄을 누르면 편집기의 그 줄로 갑니다 (SSH). 다음 오류 `F2`
+  - **임시 보관**: 저장하지 않은 내용을 이 PC 에 암호화해 두었다가, 프로그램이 갑자기 꺼졌으면 다시 열 때 되살립니다
+  - `Ctrl+W`(탭 닫기)와 `Ctrl+Y`(다시 하기)는 그대로입니다. 이것까지 IntelliJ 처럼 쓰려면 설정에서 **IntelliJ 그대로**를 고르세요
+  - 글자 모양으로 찾는 것이라 이름만 같은 다른 변수도 나올 수 있습니다. 여러 파일을 한꺼번에 바꾸지는 않습니다
 - **외부 프로그램으로 고치기**: 파일 우클릭 → 더보기 → "외부 프로그램으로 열기". 늘 그렇게 하려면 ⚙ 설정 → 파일 → **서버 글자 파일**. 저장하면 자동으로 업로드됩니다
 - **🕘 이전 버전 / 되돌리기**: 서버 파일을 고치거나, 덮어쓰거나(업로드·서버 간 전송·폴더 동기화·옮기기), 지우기 직전의 내용을 내 PC 에 암호화해서 30일 동안 보관하고 그 뒤 자동으로 지웁니다
   - 서버 파일 우클릭 → **이전 버전…**: 지금 서버 파일과 비교, 되돌리기, 내 PC 에 저장. 되돌리기 전 내용도 보관하므로 다시 돌아올 수 있습니다
@@ -488,6 +498,7 @@ src/main/webdavfs.js    WebDAV 어댑터 · cloudhttp.js HTTP 연결 · xml.js �
 src/main/transfer.js    전송 대기열 (재귀, 충돌 정책, 취소, 서버 간 전송)
 src/main/sync.js        폴더 비교 (읽기만)
 src/main/texteditor.js  내장 편집기의 읽기·저장 (인코딩·줄바꿈 지키기)
+src/main/drafts.js      편집기에서 저장하지 않은 내용의 임시 보관 (암호화) · editrun.js 편집기에서 서버 명령 실행
 src/main/backups.js     서버 파일의 이전 버전 보관 (암호화, 30일) · backup-ipc.js 화면과 연결
 src/main/deploysteps.js 배포 지시어 문법 · deploy.js 배포 실행, 기록, 되돌리기
 src/main/pwchange.js    서버 비밀번호 변경 (만료 감지, passwd 자동 응답)
@@ -504,6 +515,7 @@ src/main/startup.js     켜질 때 정하는 것 (그래픽 가속, 동시에 �
 src/renderer/match.js   찾기 칸의 *·!·여러 낱말, 글자를 쳐서 파일로 가기
 src/renderer/termlight.js  터미널이 CPU 를 덜 쓰게 (가려진 탭, 커서)
 src/renderer/editor.js  내장 편집기 탭 · diffview.js 두 내용 비교 창 · compare.js 내 PC 파일·폴더 비교
+src/renderer/editassist.js 편집기의 편한 기능 · editlang.js 언어별 규칙 · editrun.js 실행 칸 · drafts.js 임시 보관 · everywhere.js 통합 검색
 src/renderer/backups.js 이전 버전·삭제한 파일 창 · deploy.js 배포 도우미
 src/renderer/*          화면 (서버·비밀번호 목록, 설정, 터미널, 파일 관리자, 파일 찾기, 전송, 일괄 명령, 스크립트, 비밀번호 변경, 로그 보기)
 ```

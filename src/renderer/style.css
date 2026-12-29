@@ -1066,6 +1066,56 @@ html.light .CodeMirror-linenumber { color: var(--fg2); }
 .ed-path { font-family: var(--mono); color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; user-select: text; }
 .ed-pos { cursor: pointer; white-space: nowrap; color: var(--fg2); }
 .ed-pos:hover { color: var(--strong); }
+.edit-view .same-word { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 2px; }
+.edit-view .CodeMirror .CodeMirror-matchingbracket { color: inherit; background: color-mix(in srgb, var(--ok) 32%, transparent); outline: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); border-radius: 2px; }
+.edit-view .CodeMirror .CodeMirror-nonmatchingbracket { color: var(--err); text-decoration: underline; }
+.edit-view .CodeMirror-foldgutter { width: 1.1em; }
+.edit-view .CodeMirror-foldgutter-open, .edit-view .CodeMirror-foldgutter-folded { color: var(--fg2); }
+.edit-view .CodeMirror-foldgutter-open { opacity: .45; }
+.edit-view .CodeMirror-gutters:hover .CodeMirror-foldgutter-open { opacity: 1; }
+.edit-view .CodeMirror-foldmarker { color: var(--fg2); background: var(--bg4); border-radius: 3px; text-shadow: none; padding: 0 2px; font-family: inherit; }
+.edit-view .ed-err { background: color-mix(in srgb, var(--err) 20%, transparent); }
+.edit-view .ed-warned { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.CodeMirror-hints { z-index: 60; max-height: 17em; padding: 3px; background: var(--popup); border: 1px solid var(--popup-line); border-radius: 5px; box-shadow: 0 4px 16px rgb(0 0 0 / .3); font-family: var(--mono); }
+li.CodeMirror-hint { display: flex; gap: 14px; max-width: 46em; padding: 2px 8px; color: var(--fg); }
+li.CodeMirror-hint-active { background: var(--sel-focus); color: var(--fg); }
+.hint-word { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.hint-kind { color: var(--fg2); font-size: .86em; }
+.ed-run { flex: none; display: flex; flex-direction: column; height: 32%; min-height: 130px; border-top: 1px solid var(--line); background: var(--bg2); }
+.ed-run.hidden { display: none; }
+.ed-run-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px 0; }
+.ed-run-bar .input { flex: 1; min-width: 0; }
+.ed-run-tips { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+.ed-run-state { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-run-state.ok { color: var(--ok); }
+.ed-run-state.err { color: var(--err); }
+.ed-run-out { flex: 1; min-height: 0; margin: 4px 8px 6px; padding: 4px 8px; overflow: auto; font-family: var(--mono); background: var(--input); border: 1px solid var(--line); border-radius: 4px; user-select: text; }
+.run-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-line.go { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.run-line.bad { color: var(--err); }
+.run-line.warn { color: var(--warn); }
+.run-line.go:hover, .run-line.on { background: var(--sel); }
+.rn-info { margin: 8px 0 4px; }
+.rn-list { max-height: 40vh; margin: 8px 0; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--input); }
+.rn-row { display: flex; align-items: center; gap: 8px; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
+.rn-row:hover { background: var(--bg3); }
+.rn-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); white-space: pre; }
+.rn-text mark { background: var(--mark); color: inherit; border-radius: 2px; }
+.rn-expr { padding: 4px 8px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+.lp-list { height: auto; max-height: 52vh; min-height: 120px; margin-top: 8px; }
+.ew .lp-list { height: 52vh; }
+.lp-item .qo-name { flex: none; max-width: 75%; overflow: hidden; text-overflow: ellipsis; }
+.lp-item .qo-name.mono { flex: 1; max-width: none; font-weight: 400; }
+.lp-item .qo-path { flex: 1; min-width: 0; }
+.lp-item kbd, .lp-state { margin-left: auto; flex: none; }
+.lp-item.dim .qo-name { color: var(--fg2); font-weight: 400; }
+.lp-tag { color: var(--fg2); font-family: var(--mono); font-size: .88rem; flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; min-width: 3em; }
+.lp-state { color: var(--fg2); font-size: .88rem; }
+.lp-state.on { color: var(--ok); }
+.lp-none { padding: 14px; white-space: pre-line; }
+.ew-tabs { margin-bottom: 8px; }
+.ew-group { padding: 6px 10px 2px; color: var(--fg2); font-size: .86rem; font-weight: 700; }
+.ew-foot { margin-top: 6px; }
 .ed-list { margin: 8px 0; padding-left: 1.4em; user-select: text; }
 /* 서버 파일의 이전 버전 */
 .xrow[data-act="retry nobak"] .xact { width: auto; display: flex; gap: 4px; }

@@ -28,6 +28,7 @@ const EDITOR_MODES = [
   [/\.java$/i, 'text/x-java', 'Java'],
   [/\.(kt|kts)$/i, 'text/x-kotlin', 'Kotlin'],
   [/\.(c|h)$/i, 'text/x-csrc', 'C'],
+  [/\.pc$/i, 'text/x-proc', 'Pro*C'],
   [/\.(cc|cpp|cxx|hpp|hh|ino)$/i, 'text/x-c++src', 'C++'],
   [/\.cs$/i, 'text/x-csharp', 'C#'],
   [/\.(scala|sc)$/i, 'text/x-scala', 'Scala'],
@@ -39,6 +40,7 @@ const EDITOR_MODES = [
 function editorMode(filePath, text) {
   const name = filePath.split('/').pop();
   if (/\/nginx\//i.test(filePath) && /\.conf$|\/sites-(available|enabled)\//i.test(filePath)) return ['text/x-nginx-conf', 'nginx'];
+  if (/\.pc$/i.test(name) && (/\/pkgconfig\//.test(filePath) || /^\s*(prefix|Name)\s*[=:]/m.test(text.slice(0, 500)))) return ['text/x-properties', '설정']; // pkg-config 파일도 .pc 다
   const hit = EDITOR_MODES.find(([re]) => re.test(name));
   if (hit) return [hit[1], hit[2]];
   // 확장자가 없으면 첫 줄(#!/bin/sh, <?xml …)로
@@ -63,10 +65,10 @@ function editorIndent(text) {
 /** 열린 편집기 탭들 */
 const Editors = {
   tabs: new Map(), // 메인 쪽 열쇠 → EditorTab
-  told: '[]',
+  told: '',
 
-  /** 파일 패널에서 열기. 이미 열려 있으면 그 탭으로 */
-  async open(files, e) {
+  /** 파일 패널에서 열기. 이미 열려 있으면 그 탭으로. at: { line, ch } 그 자리로 */
+  async open(files, e, at) {
     const pane = files.remote;
     pane.setBusy(`${e.name} 여는 중…`);
     let r;
@@ -82,17 +84,26 @@ const Editors = {
       return files.editRemote(e, OpenWith.resolve(pane, e, true).opener || { kind: 'system' }, false, why);
     }
     const tab = this.tabs.get(r.key);
-    if (!tab) return App.addTab(new EditorTab({ profile: files.profile, path: e.path, name: e.name }, r));
-    App.activate(tab);
-    tab.refresh();
+    this.remember(files.profile, e);
+    if (tab) {
+      App.activate(tab);
+      await tab.refresh();
+      if (at) tab.goTo(at);
+      return tab;
+    }
+    const t = App.addTab(new EditorTab({ profile: files.profile, path: e.path, name: e.name }, r));
+    if (at) t.goTo(at);
+    await Drafts.offer(t);
+    return t;
   },
 
   /** 저장하지 않은 파일이 달라지면 메인에 알린다 (프로그램을 끌 때 물어보려고) */
   report() {
     const names = [...this.tabs.values()].filter((t) => t.dirty).map((t) => t.name), s = JSON.stringify(names);
-    if (s === this.told) return;
-    this.told = s;
-    api.call('editor:unsaved', names).catch(() => {});
+    const keep = Drafts.on;
+    if (s + keep === this.told) return;
+    this.told = s + keep;
+    api.call('editor:unsaved', names, keep).catch(() => {});
   },
 
   /** 탭을 닫기 전에: 저장하지 않은 것이 있으면 한 번만 묻는다. false 면 닫지 않는다 */
@@ -109,7 +120,7 @@ const Editors = {
     });
     if (!v) return false;
     for (const t of list) {
-      if (v === 'drop') { t.dropped = true; continue; }
+      if (v === 'drop') { t.dropped = true; Drafts.drop(t); continue; }
       App.activate(t);
       if (!(await t.save())) return false; // 올리지 못했으면 닫지 않는다
     }
@@ -157,8 +168,10 @@ class EditorTab {
         B('⇄ 바꾸기', '찾아서 바꾸기 (Ctrl+H)', () => this.openFind(true)),
         this.wrapBtn,
         B('⟳ 다시 읽기', '서버에 있는 내용으로 다시 읽기', () => this.reload()),
+        this.runBtn = B('▶ 실행', '저장하고 서버에서 명령을 실행한 뒤 오류 난 줄로 가기', () => this.openRun()),
+        this.moreBtn = el('button.btn.small', { type: 'button', title: '이름 바꾸기, 줄 편집, 이동 같은 다른 기능', onclick: () => { const r = this.moreBtn.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, tidyMenu(this.assistMenu())); } }, '⋯ 더보기'),
         this.status, el('span.spacer'), this.encSel, this.eolEl),
-      this.buildFind(), this.warn, this.host,
+      this.buildFind(), this.warn, this.host, this.runEl = el('div.ed-run.hidden'),
       el('div.tail-foot.ed-foot', el('span.ed-path', { title: this.path }, `${this.profile.name || this.profile.host}: ${this.path}`), el('span.spacer'), this.modeEl, this.posEl));
     this.cm = CodeMirror(this.host, {
       lineNumbers: true, theme: this.theme(), lineWrapping: localStorage.getItem('editorWrap') === '1',
@@ -172,17 +185,21 @@ class EditorTab {
           cm.replaceSelection(' '.repeat(n - (CodeMirror.countColumn(cm.getLine(p.line), p.ch, cm.getOption('tabSize')) % n)));
         },
         'Shift-Tab': 'indentLess',
+        // 단축키는 onKey 에서 처리한다: 사용자가 지운 키가 CodeMirror 의 다른 뜻으로 동작하지 않게
+        ...(PC.mac ? {} : Object.fromEntries(['Ctrl-D', 'Ctrl-Y', 'Ctrl-Z', 'Shift-Ctrl-Z', 'Ctrl-U', 'Shift-Ctrl-U', 'Alt-U', 'Ctrl-F', 'Ctrl-G', 'Shift-Ctrl-G', 'Shift-Ctrl-F', 'Shift-Ctrl-R'].map((k) => [k, false]))),
       },
+      foldOptions: { widget: ' ⋯ ' },
     });
     this.wrapBtn.classList.toggle('on', this.cm.getOption('lineWrapping'));
     this.cm.on('change', () => { this.sync(); this.findSoon(); });
     this.cm.on('cursorActivity', () => this.drawPos());
     this.el.addEventListener('keydown', (e) => this.onKey(e), true);
     this.host.addEventListener('contextmenu', (e) => this.menu(e));
+    this.initAssist();
   }
 
   theme() { return Settings.isLight() ? 'default' : 'rm-dark'; }
-  applySettings() { this.cm.setOption('theme', this.theme()); this.cm.refresh(); }
+  applySettings() { this.cm.setOption('theme', this.theme()); this.applyAssist(); this.cm.refresh(); }
 
   /* ---------- 내용 ---------- */
   setDoc(doc) {
@@ -193,8 +210,10 @@ class EditorTab {
     this.cm.setOption('readOnly', doc.lossy);
     this.cm.setOption('indentWithTabs', indent.tabs);
     this.cm.setOption('indentUnit', indent.unit);
-    this.cm.setOption('mode', mode);
+    this.label = label;
+    this.mode = mode;
     this.modeEl.textContent = label;
+    this.applyAssist();
     this.sent.clear();
     this.pending = 0;
     this.cm.setValue(doc.text);
@@ -228,6 +247,7 @@ class EditorTab {
     this.undoBtn.disabled = !h.undo;
     this.redoBtn.disabled = !h.redo;
     Editors.report();
+    Drafts.track(this);
   }
 
   /* ---------- 저장 ---------- */
@@ -245,7 +265,8 @@ class EditorTab {
     try {
       const chk = await api.call('editor:save', this.key, text, 0, true);
       if (chk.state === 'bad') { this.showBad(chk.bad); return false; }
-      if (Settings.get('editorDiff') && text !== this.savedText && !(await this.confirmDiff(text))) return false;
+      if ((Settings.get('editorDiff') || this.mustDiff) && text !== this.savedText && !(await this.confirmDiff(text))) return false;
+      this.mustDiff = false;
       const rev = ++this.rev;
       this.sent.set(rev, { gen, text });
       this.sync();
@@ -451,9 +472,15 @@ class EditorTab {
   async gotoLine() {
     const v = await promptText('줄 번호로 가기', `1 ~ ${this.cm.lineCount()}`, String(this.cm.getCursor().line + 1), { ok: '가기' });
     const n = parseInt(v, 10);
-    if (!(n > 0)) return;
-    this.cm.setCursor({ line: Math.min(n, this.cm.lineCount()) - 1, ch: 0 });
-    this.cm.scrollIntoView(null, this.host.clientHeight / 3);
+    if (n > 0) this.goTo({ line: n - 1 });
+  }
+
+  /** 그 자리로 옮기고 화면 가운데쯤에 보인다. 떠난 자리는 "이전 위치"에 남는다 */
+  goTo({ line, ch = 0, to }) {
+    Editors.leave(this);
+    line = Math.max(0, Math.min(line, this.cm.lastLine()));
+    if (to) this.cm.setSelection({ line, ch }, { line, ch: to }); else this.cm.setCursor({ line, ch });
+    this.cm.scrollIntoView({ line, ch }, Math.max(40, this.host.clientHeight / 3));
     this.cm.focus();
   }
 
@@ -465,18 +492,17 @@ class EditorTab {
     this.cm.focus();
   }
 
-  /** 한글 입력 상태에서도 되도록 e.code 로 본다 */
+  /** 한글 입력 상태에서도 되도록 e.code 로 본다. 단축키는 keys.js 의 '내장 편집기' 묶음 */
   onKey(e) {
-    const c = Keys.combo(e), k = c && (PC.mac ? c.replace('Meta+', 'Ctrl+') : c);
     const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
-    if (k === 'Ctrl+S') run(() => this.save());
-    else if (k === 'Ctrl+F') run(() => this.openFind(false));
-    else if (k === 'Ctrl+H') run(() => this.openFind(true));
-    else if (k === 'Ctrl+G') run(() => this.gotoLine());
-    else if (k === 'F3' || k === 'Shift+F3') run(() => (this.finding ? this.step(k === 'F3' ? 1 : -1) : this.openFind(false)));
-    else if (k === 'Escape' && this.finding) run(() => this.closeFind());
-    else if (e.key === 'Enter' && !e.isComposing && e.target === this.findIn) run(() => this.step(e.shiftKey ? -1 : 1));
-    else if (e.key === 'Enter' && !e.isComposing && e.target === this.replIn) run(() => this.replaceOne());
+    const id = this.actionOf(e);
+    if (id) return run(() => this.act(id));
+    if (e.isComposing) return;
+    if (e.key === 'Escape' && !this.hinting) {
+      if (this.finding) run(() => this.closeFind());
+      else if (!this.runEl.classList.contains('hidden') && (this.runEl.contains(e.target) || !this.cm.somethingSelected())) run(() => this.closeRun());
+    } else if (e.key === 'Enter' && e.target === this.findIn) run(() => this.step(e.shiftKey ? -1 : 1));
+    else if (e.key === 'Enter' && e.target === this.replIn) run(() => this.replaceOne());
   }
 
   menu(e) {
@@ -488,9 +514,10 @@ class EditorTab {
       { label: '붙여넣기', key: 'Ctrl+V', disabled: ro, action: async () => { this.cm.replaceSelection(await api.call('clip:read'), 'end', 'paste'); this.cm.focus(); } },
       { label: '모두 선택', key: 'Ctrl+A', action: () => { this.cm.execCommand('selectAll'); this.cm.focus(); } },
       '-',
-      { label: '찾기…', key: 'Ctrl+F', action: () => this.openFind(false) },
-      { label: '바꾸기…', key: 'Ctrl+H', disabled: ro, action: () => this.openFind(true) },
-      { label: '줄 번호로 가기…', key: 'Ctrl+G', action: () => this.gotoLine() },
+      { label: '찾기…', key: Keys.label('edit.find'), action: () => this.openFind(false) },
+      { label: '바꾸기…', key: Keys.label('edit.replace'), disabled: ro, action: () => this.openFind(true) },
+      '-',
+      ...this.assistMenu(),
       '-',
       { label: '서버 경로 복사', action: () => api.call('clip:write', this.path) },
     ]));
@@ -501,6 +528,9 @@ class EditorTab {
   async onClose() {
     if (this.dirty && !this.dropped && !(await Editors.okToClose([this]))) return false;
     clearTimeout(this.findTimer);
+    this.stopRun();
+    this.cm.closeHint();
+    Drafts.forget(this);
     Editors.tabs.delete(this.key);
     Editors.report();
     await api.call('editor:close', this.key).catch(() => {});

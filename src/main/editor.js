@@ -234,7 +234,7 @@ class RemoteEdits {
   /** 프로그램 종료 확인용. unsaved: 내장 편집기에서 고치고 서버에 올리지 않은 파일 이름 */
   summary() {
     const all = [...this.map.values()].filter((ed) => !ed.text);
-    return { unsaved: this.unsaved || [], open: all.filter((ed) => this.live(ed)).length, unsent: all.filter((ed) => this.unsent(ed)).map((ed) => path.posix.basename(ed.remote)) };
+    return { unsaved: this.unsaved || [], drafts: !!this.drafts, open: all.filter((ed) => this.live(ed)).length, unsent: all.filter((ed) => this.unsent(ed)).map((ed) => path.posix.basename(ed.remote)) };
   }
 
   stopAll() { for (const ed of [...this.map.values()]) this.stop(ed); }
