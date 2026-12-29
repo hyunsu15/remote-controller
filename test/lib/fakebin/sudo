@@ -1,0 +1,11 @@
+#!/bin/sh
+# 시험용 sudo. 비밀번호는 RM_SUDO (비었으면 묻지 않음, none 이면 권한 없음)
+echo "$*" >> "$RM_SUDO_LOG"
+if [ "$RM_SUDO" = none ]; then echo "test is not in the sudoers file." >&2; exit 1; fi
+if [ "$1" = -n ]; then shift
+  if [ -n "$RM_SUDO" ]; then echo "sudo: a password is required" >&2; exit 1; fi
+else
+  shift 3; read -r pw
+  if [ "$pw" != "$RM_SUDO" ]; then echo "Sorry, try again." >&2; echo "sudo: no password was provided" >&2; echo "sudo: 1 incorrect password attempt" >&2; exit 1; fi
+fi
+exec "$@"

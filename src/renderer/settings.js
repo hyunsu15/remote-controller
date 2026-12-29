@@ -27,6 +27,8 @@ function hasFont(name) {
 
 /** 설정의 편집기 쪽에 있는 켜고 끄는 것들 */
 const EDITOR_SETTINGS = ['editorComplete', 'editorColor', 'editorBrackets', 'editorSame', 'editorFold', 'editorAutoClose', 'editorDraft', 'shiftShift'];
+/** 설정 창에서 켜고 끄기만 하는 것 모두 (PROC_SETTINGS 는 procs.js) */
+const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS];
 
 const Settings = {
   defaults: {
@@ -58,6 +60,10 @@ const Settings = {
     editorAutoClose: false, // 괄호·따옴표 자동으로 닫기
     editorDraft: true,      // 저장하지 않은 내용을 이 PC 에 임시 보관
     shiftShift: true,       // Shift 두 번으로 통합 검색
+    // 실행 중인 스크립트 (procs.js)
+    procCount: true,        // 서버 파일 아래에 개수 (보고 있는 탭만 1분마다 확인)
+    procMark: true,         // 실행 중인 파일에 점, 저장·덮어쓰기 전에 알림
+    procSudo: false,        // 다른 계정 것을 sudo 로 멈추기·출력 보기
     openDefault: null,      // 기본 편집 프로그램 {program, args, name} | null(Windows 기본)
     openScope: 'text',      // 기본 편집 프로그램 적용 대상: text(텍스트 파일만) | all
     openRules: [],          // 확장자별 [{exts: 'html htm', opener}]
@@ -180,7 +186,7 @@ const Settings = {
     const before = { ...this.data };
     const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
     const editStyle0 = d.editStyle = Keys.styleOf(EDIT_STYLES);
-    const marks = Object.fromEntries(EDITOR_SETTINGS.map((k) => [k, el('input', { type: 'checkbox', checked: !!d[k] })]));
+    const marks = Object.fromEntries(CHECKS().map((k) => [k, el('input', { type: 'checkbox', checked: !!d[k] })]));
     const mark = (k, text) => el('label.check', marks[k], ' ' + text);
     const ow = OpenWith.settingsSection(d);
     const bak = Backups.settingsSection(row);
@@ -224,7 +230,9 @@ const Settings = {
       row('', el('label.check', confirmTerm, ' 연결된 터미널 탭을 닫을 때 확인')),
       row('', el('label.check', confirmPaste, ' 터미널에 여러 줄을 붙여넣기 전에 내용을 보여 주고 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
-        '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'))],
+        '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
+      row('실행 중인 스크립트', el('div', mark('procCount', '서버 파일 아래에 개수 표시'), mark('procMark', '실행 중인 파일에 점을 찍고, 저장하거나 덮어쓰기 전에 알리기'), mark('procSudo', '다른 계정이 실행한 것도 sudo 로 멈추기·출력 보기')),
+        '⋯ 더보기 → 실행 중인 스크립트, 또는 ' + Keys.label('app.procs') + ' 로 엽니다.', '개수는 보고 있는 탭의 서버에만 1분마다 물어봅니다. sudo 는 이 계정에 권한이 있는 서버에서만 됩니다. 켜도 다른 계정 것을 멈추거나 출력을 볼 때만 쓰고, 비밀번호는 접속해 있는 동안만 기억합니다.'))],
       perf: ['고급', el('div.set-page',
       el('div.hint', '보통은 바꾸지 않아도 됩니다.'),
       row('기억할 줄 수', seg('termScrollback', [[1000, '1천'], [3000, '3천 (기본)'], [5000, '5천'], [10000, '1만'], [30000, '3만']]),
@@ -288,7 +296,7 @@ const Settings = {
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
-    const snap = () => JSON.stringify([d, EDITOR_SETTINGS.map((k) => marks[k].checked), termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
+    const snap = () => JSON.stringify([d, CHECKS().map((k) => marks[k].checked), termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
     const opened = snap();
 
     const ok = await modal({
@@ -314,10 +322,10 @@ const Settings = {
     d.confirmPaste = confirmPaste.checked;
     d.termSuggest = termSug.checked;
     d.autoReconnect = autoRe.checked;
-    for (const k of EDITOR_SETTINGS) d[k] = marks[k].checked;
+    for (const k of CHECKS()) d[k] = marks[k].checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of [...EDITOR_SETTINGS, 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of [...CHECKS(), 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     this.tellMain();

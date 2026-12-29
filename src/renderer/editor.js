@@ -265,6 +265,7 @@ class EditorTab {
     try {
       const chk = await api.call('editor:save', this.key, text, 0, true);
       if (chk.state === 'bad') { this.showBad(chk.bad); return false; }
+      if (!(await Procs.okToSave(this, text))) return false;
       if ((Settings.get('editorDiff') || this.mustDiff) && text !== this.savedText && !(await this.confirmDiff(text))) return false;
       this.mustDiff = false;
       const rev = ++this.rev;

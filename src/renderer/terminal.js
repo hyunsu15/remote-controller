@@ -155,6 +155,7 @@ class TerminalTab {
     return [
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       { label: '▶ 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
+      ...(this.isLocal ? [] : [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), disabled: this.state !== 'open', action: () => Procs.open(this) }]),
       this.saveItem(),
       this.quietItem(),
       this.encSel.menuItem(),

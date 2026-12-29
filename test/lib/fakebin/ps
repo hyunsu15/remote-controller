@@ -1,0 +1,14 @@
+#!/bin/bash
+# 시험용 ps. 윈도우의 Git Bash 에는 -o 가 되는 ps 가 없어 /proc 을 읽어 같은 모양으로 낸다. 리눅스에서는 진짜 ps 를 쓴다.
+# 명령줄에 "root전용" 이 있으면 root 가 실행한 것으로 바꿔 낸다 (다른 계정 흉내)
+# RM_HIDE: 이 글자가 있는 줄은 빼고 (함께 도는 다른 시험의 것)
+fake() { grep -v -e "${RM_HIDE:-^$}" | sed 's/^\( *[0-9][0-9]*  *[0-9][0-9]*  *\)[0-9][0-9]*  *[^ ][^ ]*\(.*root전용\)/\10 root\2/'; }
+if [ "$1" = -p ]; then [ -d "/proc/$2" ]; exit; fi
+if [ "$(uname)" = Linux ]; then /bin/ps "$@" | fake; exit; fi
+me=$(id -u); name=$(id -un); read -r up _ </proc/uptime; up=${up%.*}
+for d in /proc/[0-9]*; do
+  { read -r s <"$d/stat" && mapfile -d '' -t a <"$d/cmdline"; } 2>/dev/null || continue; l="${a[*]}" # 다른 프로그램을 띄우지 않고 읽는다 (윈도우에서는 띄우는 것이 느리다)
+  s=${s##*") "}; set -- $s
+  t=$((up - ${20} / 1000)); [ $t -ge 0 ] || t=0
+  printf '%6d %6d %6d %-32s %02d:%02d:%02d 0.5 %s\n' "${d#/proc/}" "$2" "$me" "$name" $((t / 3600)) $((t / 60 % 60)) $((t % 60)) "$l"
+done | fake

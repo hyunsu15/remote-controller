@@ -504,9 +504,9 @@ class SftpFS extends BaseFS {
 
   /**
    * sh 스크립트를 실행한다. args(서버 바이트 그대로)는 $1, $2 …. return { out, err } (latin1)
-   * hold(stop): 표준 입력을 열어 두고, 닫는 함수를 넘겨준다. 없으면 바로 닫는다.
+   * hold(stop): 표준 입력을 열어 두고, 닫는 함수를 넘겨준다. 없으면 input(있으면)을 넣고 바로 닫는다.
    */
-  _sh(script, args = [], { hold, timeout } = {}) {
+  _sh(script, args = [], { hold, timeout, input } = {}) {
     const q = (x) => "'" + x.replace(/'/g, "'\\''") + "'";
     const cmd = `sh -c ${q(script)} rm ${args.map(q).join(' ')}`.trimEnd();
     return new Promise((resolve, reject) => {
@@ -526,7 +526,7 @@ class SftpFS extends BaseFS {
           s.stderr.on('data', (d) => { if ((badLen += d.length) < 256 * 1024) bad.push(d); });
           s.on('error', () => {});
           s.on('close', () => end(resolve, { out: Buffer.concat(out).toString('latin1'), err: Buffer.concat(bad).toString('latin1') }));
-          if (hold) hold(() => { try { s.end(); } catch (_) {} }); else s.end();
+          if (hold) hold(() => { try { s.end(); } catch (_) {} }); else s.end(input);
         });
       } catch (e) { end(reject, e); }
     });
