@@ -138,12 +138,13 @@ function runTransfers(fsys, opts) {
       await fsys.open();
       const done = [];
       await new Promise((resolve) => {
+        // 서버에 조금이라도 쓰였을 때 취소 (진행 알림은 0.5초마다라, 빠른 컴퓨터에서는 그 전에 다 올라간다)
+        const sent = setInterval(() => { try { if (!fs.statSync(path.join(S.dir(s.root), '큰파일.bin')).size) return; } catch (_) { return; } clearInterval(sent); tm.cancel(ids[0]); }, 1);
         const tm = new TransferManager((ch, p) => {
-          if (ch === 'xfer:update' && p.name === '큰파일.bin' && p.status === 'running' && p.doneBytes > 0 && !tm._c) { tm._c = true; tm.cancel(p.id); }
           if (ch === 'xfer:finished') { const j = tm.list().find((x) => x.status === 'error'); done.push(p.status === 'error' ? `오류: ${j && j.error}` : p.status); if (done.length === 2) resolve(); }
         });
         tm.setPolicy('overwrite');
-        tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: big, name: '큰파일.bin' }] });
+        const ids = tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: big, name: '큰파일.bin' }] });
         tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: path.join(up, '첫번째.txt'), name: '첫번째.txt' }] });
       });
       assert.deepStrictEqual(done, ['cancelled', 'done']);
@@ -153,6 +154,34 @@ function runTransfers(fsys, opts) {
       try { await fsys.remove('/큰파일.bin', false); } catch (_) {}
       fsys.close();
     });
+    // 보내기 전에 받는 쪽을 살펴보는 동안, 접속하는 동안 취소
+    for (const [when, step] of [['폴더를 읽는', 'xlist'], ['전송 연결을 여는', '_xchan']]) for (const direction of ['up', 'down']) {
+      await t(`${s.label}: ${when} 동안 취소하면 ${direction === 'up' ? '올리지' : '받지'} 않고, 있던 파일도 그대로`, async () => {
+        const fsys = createRemoteFS({ ...base, ...s }, ctx);
+        await fsys.open();
+        const root = S.dir(s.root), here = path.join(TMP, '받는곳'), name = '취소.txt'; fs.mkdirSync(here, { recursive: true });
+        const from = path.join(direction === 'up' ? TMP : root, name), to = path.join(direction === 'up' ? root : here, name);
+        fs.writeFileSync(from, '새 내용'); fs.writeFileSync(to, '원래 내용'); fs.writeFileSync(path.join(root, '다음.txt'), '다음');
+        const done = [], real = fsys[step].bind(fsys);
+        let ids, hit = 0;
+        await new Promise((resolve) => {
+          const tm = new TransferManager((ch, p) => {
+            if (ch === 'xfer:ask') tm.answer(p.askId, { action: 'overwrite' });
+            if (ch === 'xfer:finished') { const j = tm.list().find((x) => x.status === 'error'); done.push(p.status === 'error' ? `오류: ${j && j.error}` : p.status); if (done.length === 2) resolve(); }
+          });
+          fsys[step] = (...a) => { const r = real(...a); if (!hit++) setImmediate(() => tm.cancel(ids[0])); return r; };
+          tm.setPolicy('overwrite');
+          const one = (n) => (direction === 'up' ? { path: path.join(TMP, n), name: n } : { path: '/' + n, name: n, size: 6 });
+          fs.writeFileSync(path.join(TMP, '다음.txt'), '다음');
+          ids = tm.enqueue(fsys, { sessId: 'c2', direction, destDir: direction === 'up' ? '/' : here, items: [one(name)] });
+          tm.enqueue(fsys, { sessId: 'c2', direction, destDir: direction === 'up' ? '/' : here, items: [one('다음.txt')] });
+        });
+        await new Promise((r) => setTimeout(r, 150)); // 취소한 뒤에 몰래 쓰지 않는지
+        fsys.close();
+        assert.deepStrictEqual({ hit: hit > 0 || direction + step === 'downxlist', done, to: fs.readFileSync(to, 'utf8') }, { hit: true, done: [hit ? 'cancelled' : 'done', 'done'], to: hit ? '원래 내용' : '새 내용' });
+        for (const n of [name, '다음.txt']) fs.rmSync(path.join(root, n), { force: true });
+      });
+    }
   }
 
   console.log('\n[인코딩 불일치 감지]');

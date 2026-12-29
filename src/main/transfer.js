@@ -408,7 +408,11 @@ class TransferManager {
       let sent = 0, over = false;
       const x = {
         at: (n) => { if (over) return; job.doneBytes += n - sent; sent = n; this.emit(job); },
-        ready: () => { job.sending = true; decided(); },
+        ready: () => {
+          // 받는 쪽을 살펴보는 동안 취소했다: 그 때문에 목록을 못 읽었을 수 있으니, 있던 파일을 모르고 덮어쓰지 않게 여기서 멈춘다
+          if (job.cancelled) throw new Error('cancelled');
+          job.sending = true; decided();
+        },
         hold: async (p) => {
           const key = this.writeKey(job, p);
           while (this.writing.has(key)) await this.writing.get(key);
