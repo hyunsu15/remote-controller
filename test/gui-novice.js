@@ -116,7 +116,7 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, men
   await js(`(() => { const p = ${F}.remote; p.selectByPath(p.view.find((x) => x.name === 'deploy.sh').path); p.rename(); return true; })()`); await until(`document.querySelector('.modal-back .input')`);
   await js(`document.querySelector('.modal-back .input').value = '잘못.sh'; true`); await btn('변경'); await wait(() => fs.existsSync(path.join(root, '잘못.sh'))); await until(`!document.querySelector('.modal-back')`); await quiet();
   await js(`${F}.remote.listEl.focus(); true`); await press('z', ['control']); check('이름을 바꾼 뒤 Ctrl+Z 는 원래 이름으로', await wait(() => fs.existsSync(path.join(root, 'deploy.sh')) && !fs.existsSync(path.join(root, '잘못.sh'))), fs.readdirSync(root)); await quiet();
-  await clear(); await press('z', ['control']); check('더 되돌릴 것이 없으면 그렇게 알림', /되돌릴 이름 바꾸기가 없습니다/.test(await toasts()), await toasts());
+  await clear(); await press('z', ['control']); check('더 되돌릴 것이 없으면 그렇게 알림', /되돌릴 것이 없습니다/.test(await toasts()), await toasts());
   await js(`QuickOpen.open(${F}.remote); true`); await until(`document.querySelector('.modal-back')`); await btn('내 PC에서 찾기'); check('이름으로 찾기: 반대쪽으로 바꿀 수 있음', await until(`/내 PC, 하위/.test(document.querySelector('.modal-title')?.textContent)`), await title()); await btn('닫기');
 
   /* ---------- 이동과 새로 고침이 겹칠 때 ---------- */

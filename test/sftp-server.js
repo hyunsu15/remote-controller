@@ -25,11 +25,26 @@ Module._extensions['.js'] = function (module, filename) {
       .join("((b) => (b === undefined ? undefined : b.toString('latin1')))(bufferParser.readString())");
     return module._compile(src, filename);
   }
+  // 명령을 받은 바이트 그대로도 볼 수 있게 (EUC-KR 이름이 든 명령)
+  if (filename.endsWith(path.join('ssh2', 'lib', 'protocol', 'handlers.misc.js'))) {
+    return module._compile(fs.readFileSync(filename, 'utf8').replace(/(case 'exec': \/\/ C->S[\s\S]*?)data = bufferParser\.readString\(true\);/,
+      "$1data = bufferParser.readString(); globalThis.__rmExecRaw = data.toString('latin1'); data = data.toString('utf8');"), filename);
+  }
   return origJs(module, filename);
 };
 
 const { Server, utils } = require('ssh2');
 const { STATUS_CODE } = utils.sftp;
+
+/** 진짜 sh. 윈도우에서는 Git 에 들어 있는 것 */
+let _sh = null;
+function shPath() {
+  if (_sh) return _sh;
+  if (process.platform !== 'win32') return (_sh = 'sh');
+  const git = require('child_process').execSync('where git', { encoding: 'utf8' }).split(/\r?\n/)[0];
+  for (let d = path.dirname(git); d !== path.dirname(d); d = path.dirname(d)) for (const x of ['usr/bin/sh.exe', 'bin/sh.exe']) if (fs.existsSync(path.join(d, x))) return (_sh = path.join(d, x));
+  return (_sh = 'sh');
+}
 
 const USER = 'test';
 const PASS = '테스트pw';
@@ -43,6 +58,7 @@ do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey
  * opts.warn: 만료 예고 일수 (로그인 배너에 "will expire in N days")
  * opts.noShell: 'reject' = 셸 요청 거부, 'exit' = 안내만 찍고 바로 종료 (SFTP 전용 계정)
  * opts.onCmd(cmd): 셸에 친 명령을 시험 쪽에 알려 준다
+ * opts.noExec: true = 명령 실행 거부 (SFTP 전용 계정), 'other' = 셸이 SFTP 와 다른 폴더를 봄 (chroot)
  * opts.watch: { ok, bad, clients:Set, size } 를 주면 로그인 성공/실패 횟수, 접속 목록, 터미널 크기를 기록
  * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
  */
@@ -111,8 +127,26 @@ function startServer(port, enc, root, opts = {}) {
         session.on('pty', (a, _r, i) => { size(i); a && a(); });
         session.on('window-change', (a, _r, i) => { size(i); a && a(); });
         session.on('env', (a) => a && a());
-        session.on('exec', (acceptExec, _rej, info) => {
+        session.on('exec', (acceptExec, rejExec, info) => {
+          if (opts.noExec === true) return rejExec();
           const s = acceptExec();
+          const sm = /^sh -c '((?:[^']|'\\'')*)' rm((?: '(?:[^']|'\\'')*')*)$/.exec(globalThis.__rmExecRaw);
+          if (sm) {
+            // 앱이 보내는 sh 스크립트는 흉내 내지 않고 진짜 sh 로 실행한다 ($1 … 의 서버 경로만 시험 폴더로 바꿔서)
+            const un = (x) => x.replace(/'\\''/g, "'");
+            const args = [...sm[2].matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => {
+              const p = toDisk(un(m[1]));
+              return (opts.noExec === 'other' ? path.join(root + '-other', path.relative(root, p)) : p).replace(/\\/g, '/');
+            });
+            if (W) (W.sh = W.sh || []).push(args);
+            const c = require('child_process').spawn(shPath(), ['-c', un(sm[1]), 'rm', ...args], { windowsHide: true });
+            c.stdout.on('data', (d) => s.write(d)); c.stderr.on('data', (d) => s.stderr.write(d));
+            c.stdin.on('error', () => {});
+            s.on('data', (d) => c.stdin.write(d)); s.on('end', () => c.stdin.end()); s.on('close', () => c.stdin.end());
+            c.on('error', () => { s.exit(127); s.end(); });
+            c.on('close', (code) => { try { s.exit(code || 0); s.end(); } catch (_) {} });
+            return;
+          }
           const fm = /^find '((?:[^']|'\\'')*)'/.exec(info.command);
           if (fm) {
             // 빠른 찾기용 find 흉내: 폴더는 끝에 / 를 붙여 먼저, 그다음 파일

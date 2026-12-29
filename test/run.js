@@ -78,7 +78,7 @@ function killTree(p) {
 
 const kids = new Set(), wiping = [];
 /** 테스트가 쓰는 시험 서버의 포트와 폴더. gui-main 은 화면에 포트가 나오므로 기본 포트 그대로 */
-const SERVED = ['gui-main', 'integration', 'integration2', 'integration3', 'integration4', 'edit-test', 'sync-test'];
+const SERVED = ['gui-main', 'integration', 'integration2', 'integration3', 'integration4', 'edit-test', 'sync-test', 'servercopy-test'];
 const servedEnv = (t) => ({ RM_SERVER_SHIFT: String((SERVED.indexOf(t.name) < 0 ? SERVED.length : SERVED.indexOf(t.name)) * 200), RM_SERVER_DIR: path.join(fs.realpathSync.native(os.tmpdir()), 'rm-srv-' + crypto.createHash('md5').update(ROOT).digest('hex').slice(0, 6), t.name) });
 
 /** 테스트마다 따로 쓰는 임시 폴더. 끝난 뒤에 여기서 지운다 (테스트가 스스로 지우면 프로그램이 아직 잡고 있어 남는다) */

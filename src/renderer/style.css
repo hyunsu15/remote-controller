@@ -1074,3 +1074,26 @@ html.light .CodeMirror-linenumber { color: var(--fg2); }
 .bak-row:hover { background: var(--row-hover); }
 .bak-act { display: flex; gap: 4px; justify-content: flex-end; }
 .bak-gone { color: var(--danger-fg); }
+
+/* 서버 안에서 옮기기·복사 (sendto.js) */
+.clip-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px; font-size: .92rem; background: color-mix(in srgb, var(--accent) 14%, var(--bg2)); border-bottom: 1px solid var(--accent); }
+.clip-bar.hidden { display: none; }
+.clip-bar .btn { flex: none; }
+.clip-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-weight: 600; }
+.clip-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow.cut > * { opacity: .45; }
+/* 끌다가 폴더 위에 멈춤: 다 차면 그 폴더가 열린다 (FileDrag.SPRING) */
+.springing { background-image: linear-gradient(color-mix(in srgb, var(--accent) 45%, transparent), color-mix(in srgb, var(--accent) 45%, transparent)) !important; background-repeat: no-repeat !important; background-size: 0 100%; animation: springing .65s .15s linear both; }
+@keyframes springing { to { background-size: 100% 100%; } }
+.sendto-sec { padding: 7px 10px 3px; font-size: .85rem; color: var(--muted); }
+.sendto .path-box { flex: none; }
+.sendto .path-input { padding: .4rem .55rem; }
+.sendto-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; max-height: 5.6rem; overflow-y: auto; }
+.sendto-chips .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sendto-list { height: 34vh; margin-top: 8px; }
+.sendto-list .qo-item { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.sendto-list .qo-item:hover, .sendto-list .qo-item:focus { background: var(--sel); outline: none; }
+.sendto-list .qo-name { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.sendto-note { padding: 8px 10px; }
+.sendto-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.sendto-goal { min-width: 0; overflow-wrap: anywhere; }

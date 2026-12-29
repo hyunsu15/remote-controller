@@ -133,9 +133,9 @@ const Transfers = {
     const pct = j.totalBytes ? Math.min(100, (j.doneBytes / j.totalBytes) * 100) : (j.status === 'done' ? 100 : 0);
     const local = isLocalJob(j);
     const statusText = j.undone ? '되돌림' : {
-      queued: '대기', running: j.backing ? '보관 중' : local ? (j.direction === 'move' ? '이동 중' : '복사 중') : '전송 중', done: '완료', error: '실패', cancelled: '취소됨', skipped: '건너뜀',
+      queued: '대기', running: j.backing ? '보관 중' : j.direction === 'move' ? '이동 중' : local || j.direction === 'scopy' ? '복사 중' : '전송 중', done: '완료', error: '실패', cancelled: '취소됨', skipped: '건너뜀',
     }[j.status];
-    const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], relay: ['⇄', '서버 간 전송 (내 PC 를 거치지 않음)'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
+    const DIR = { up: ['⬆', '업로드'], down: ['⬇', '다운로드'], relay: ['⇄', '서버 간 전송 (내 PC 를 거치지 않음)'], scopy: ['⧉', '서버 안에서 복사'], copy: ['⧉', '내 PC 복사'], move: ['➜', '내 PC 이동'] }[j.direction] || ['?', ''];
     const s = this.speed.get(j.id);
     const bps = s ? s.bps : 0;
     const eta = j.status === 'running' && bps > 0 && j.totalBytes ? fmtDuration((j.totalBytes - j.doneBytes) / bps) : '';
@@ -149,14 +149,16 @@ const Transfers = {
         el('div.xsub.muted', j.status === 'error' ? el('span.err', { title: j.error }, j.error) :
           j.status === 'running' && j.current ? j.current : `→ ${j.destDir}`)),
       el('div.xprog', el('div.bar', el('div.fill', { style: { width: pct.toFixed(1) + '%' } })),
-        el('div.xnums.muted', `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}` +
-          (j.files > 1 || j.isDir ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
+        el('div.xnums.muted', (j.direction === 'scopy' && !j.totalBytes ? fmtSize(j.doneBytes) : `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}`) +
+          ((j.files > 1 || j.isDir) && !(j.direction === 'scopy' && !j.viaPc) ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
           (j.skipped ? `  ·  건너뜀 ${j.skipped}` : '') +
           (j.renamed && !j.savedAs ? `  ·  새 이름으로 ${j.renamed}` : '') +
           (j.deleted ? `  ·  삭제 ${j.deleted}` : '') +
           (j.changed ? `  ·  비교 뒤 바뀌어 그대로 둠 ${j.changed}` : '') +
           (j.converted ? `  ·  변환 ${j.converted}` : '') +
           (j.resumed ? `  ·  이어받기 ${j.resumed}` : '') +
+          (j.viaPc ? '  ·  이 PC 를 거침' : '') +
+          (j.linksSkipped ? `  ·  링크 폴더 ${j.linksSkipped}개 뺌` : '') +
           (j.convert ? `  (${j.convert.remote.toUpperCase()}⇄${j.convert.local.toUpperCase()})` : ''))),
       el('div.xspeed.muted', j.status === 'running' ? `${fmtSize(bps)}/s ${eta ? '· ' + eta : ''}` : (j.status === 'done' && avg ? `평균 ${fmtSize(avg)}/s` : '')),
       el('div.xstatus', statusText));
@@ -185,7 +187,7 @@ const Transfers = {
     this.batches.delete(key);
     const by = (s) => all.filter((x) => x.status === s);
     const done = by('done'), err = by('error'), skip = by('skipped');
-    const what = { up: '업로드', down: '다운로드' }[j.direction] || '전송';
+    const what = { up: '업로드', down: '다운로드', scopy: '복사' }[j.direction] || '전송';
     const one = all.length === 1;
     if (err.length) {
       return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000);
@@ -193,7 +195,11 @@ const Transfers = {
     if (done.length) {
       const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
       const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs;
-      return toast(`✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}`, 'ok', renamed ? 5000 : 2500);
+      const text = `✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}`;
+      const pane = j.direction === 'scopy' && (FilesTabs.get(j.tabUid) || {}).remote;
+      if (!pane || pane.cwd === j.destDir) return toast(text, 'ok', renamed ? 5000 : 2500);
+      const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); pane.go(j.destDir); } }, '그 폴더 열기'))], 'ok', 7000);
+      return t;
     }
     if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개` : skip[0].name} 건너뜀 (같은 이름이 있음)`, 'info', 2500);
   },

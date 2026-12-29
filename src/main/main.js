@@ -447,6 +447,7 @@ function registerIpc() {
   handle('fs:list', (id, p) => getFs(id).list(p));
   handle('fs:mkdir', (id, p) => getFs(id).mkdir(p));
   handle('fs:createFile', (id, p) => getFs(id).createFile(p));
+  handle('fs:canCopy', (id) => getFs(id).canCopy());
   handle('fs:chmod', (id, p, mode) => getFs(id).chmod(p, mode));
   /** 이전 버전 보관·되돌리기. fs:rename 과 fs:remove 도 여기서 (먼저 보관하고 나서 한다) */
   require('./backup-ipc').register({

@@ -48,6 +48,11 @@ jobs:
 
       - run: npm ci
 
+      # 서버에서 돌리는 sh·cp 명령이 맥과 리눅스의 sh 에서도 통하는지
+      - name: 서버 안에서 복사 확인
+        if: matrix.name != 'windows'
+        run: node test/servercopy-test.js
+
       - name: Windows 빌드와 실행 확인
         if: matrix.name == 'windows'
         shell: bash

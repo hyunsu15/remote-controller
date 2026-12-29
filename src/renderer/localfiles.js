@@ -6,7 +6,67 @@
  *   - Ctrl+C / Ctrl+X / Ctrl+V, F6(반대쪽으로 복사) / Shift+F6(이동), Ctrl+Z 되돌리기
  * 즐겨찾기는 원격 서버 즐겨찾기와 따로 이 PC 에만 저장된다 (pcFavorites).
  */
-const LocalClip = { items: null, move: false, from: null }; // 앱 안 클립보드 (내 PC 탭끼리 공유)
+
+/** 내 PC 안에서 복사·이동 (💻 내 PC 탭과 서버 화면의 내 PC 쪽이 함께 쓴다). 마지막 작업은 tab.lastOp 에 두고 되돌린다 */
+const LocalOps = {
+  /** 시작했으면 true. quietSame: 끌다가 제자리에 놓은 것은 조용히 무시 */
+  async run(tab, items, destDir, move, { quietSame } = {}) {
+    if (!destDir || destDir === '::drives') return void toast('대상 폴더를 먼저 여세요. (드라이브 목록에는 넣을 수 없습니다)', 'error');
+    const norm = PC.key;
+    const parent = (x) => x.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '') || '/';
+    items = items.filter((x) => x.name && x.name !== '..' && norm(x.path) !== norm(destDir));
+    const same = items.filter((x) => norm(parent(x.path)) === norm(destDir));
+    if (same.length && (quietSame || move)) items = items.filter((x) => !same.includes(x));
+    if (!items.length) return void (same.length && !quietSame && toast('이미 이 폴더에 있습니다.', 'info', 2500));
+    try {
+      const ids = await api.call('xfer:local', {
+        tabUid: tab.uid, label: '내 PC', move,
+        items: items.map((x) => ({ path: x.path, name: x.name, isDir: x.isDir, size: x.size, mtime: x.mtime })),
+        destDir,
+      });
+      const what = items.length === 1 ? `"${items[0].name}"` : `${items.length}개`;
+      const dname = destDir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || destDir;
+      tab.lastOp = { ids, move, destDir, text: `${what} ${move ? '이동' : '복사'} → ${dname}` };
+      if (tab.drawButtons) tab.drawButtons();
+      this.tell(tab); // 작은 파일은 벌써 끝났을 수 있다
+      return true;
+    } catch (e) { toast(`${move ? '이동' : '복사'} 시작 실패: ` + e.message, 'error'); }
+  },
+
+  /** 다 끝났으면 한 번 알린다. 💻 내 PC 탭에 받는 폴더가 보이면 그것으로 충분하다 (되돌리기 단추도 늘 있다) */
+  tell(tab) {
+    const op = tab.lastOp, jobs = op && op.ids.map((id) => Transfers.jobs.get(id));
+    if (!op || op.told || jobs.some((j) => !j || ['queued', 'running'].includes(j.status))) return;
+    op.told = true;
+    const done = jobs.filter((j) => j.status === 'done'), panes = tab.kind === 'local' ? [tab.a, tab.b] : [tab.local];
+    const shown = panes.some((p) => p.samePath(p.cwd, op.destDir));
+    if (!done.length || (tab.kind === 'local' && shown)) return;
+    let t;
+    const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label);
+    t = toast([`✔ ${done.length === 1 ? done[0].name : `${done.length}개`} ${op.move ? '옮김' : '복사함'}\n→ ${op.destDir}`,
+      el('div.toast-btns', B('↶ 되돌리기', () => this.undo(tab, op)), shown ? '' : B('그 폴더 열기', () => (tab.kind === 'local' ? tab.activePane : tab.local).go(op.destDir)))], 'ok', 9000);
+  },
+
+  /** op: 알림에서 누른 작업 (묻지 않는다. 그 뒤에 다른 작업을 했으면 되돌리지 않는다) */
+  async undo(tab, asked) {
+    const op = tab.lastOp;
+    if (!op) return toast('되돌릴 작업이 없습니다. 이 PC 에서 지운 파일은 휴지통에 있습니다.', 'info', 2500);
+    if (asked && asked !== op) return toast('그 뒤에 다른 작업을 해서 되돌릴 수 없습니다.', 'info', 3000);
+    if (!asked && !(await confirmBox('되돌리기', `${op.text}\n\n이 작업을 되돌릴까요?\n복사한 파일은 휴지통으로 가고, 옮긴 파일은 원래 자리로 돌아갑니다.`, { ok: '되돌리기' }))) return;
+    try {
+      const r = await api.call('xfer:undo', op.ids);
+      tab.lastOp = null;
+      if (tab.drawButtons) tab.drawButtons();
+      const parts = [];
+      if (r.restored) parts.push(`${r.restored}개 제자리로`);
+      if (r.trashed) parts.push(`${r.trashed}개 휴지통으로`);
+      toast(`되돌렸습니다${parts.length ? ': ' + parts.join(', ') : ''}.` + (r.overwritten ? `\n덮어쓴 파일 ${r.overwritten}개의 예전 내용은 되살릴 수 없습니다.` : '') + (r.failed.length ? `\n되돌리지 못한 것 ${r.failed.length}개: ${r.failed[0]}` : ''), r.failed.length ? 'error' : 'ok', r.failed.length || r.overwritten ? 7000 : 2500);
+    } catch (e) { toast('되돌리기 실패: ' + e.message, 'error', 5000); }
+    this.refresh(tab);
+  },
+
+  refresh(tab) { if (tab.kind === 'local') { tab.a.refresh(); tab.b.refresh(); } else tab.local.refresh(); },
+};
 
 class LocalFilesTab {
   constructor() {
@@ -20,7 +80,6 @@ class LocalFilesTab {
     if (localStorage.getItem(this.favKey) == null) localStorage.setItem(this.favKey, localStorage.getItem('localBookmarks') || '[]');
     this.whenReady = new Promise((r) => { this.setReady = r; }); // 두 패널의 첫 폴더가 열림
     this.lastOp = null; // { ids, text } 되돌리기용
-    this.running = new Map(); // 작업 id → 상태
     this.build();
   }
 
@@ -69,7 +128,7 @@ class LocalFilesTab {
       el('div.toolbar',
         el('span.pc-badge', { title: '이 탭은 서버에 연결하지 않습니다. 이 PC 의 폴더와 셸만 씁니다.' }, '💻 내 PC 전용'),
         this.sideBtn, this.copyBtn, this.moveBtn,
-        el('button.btn.small.pc-wide', { title: '복사(Ctrl+C) / 잘라내기(Ctrl+X) 한 것을 지금 패널의 폴더에 붙여넣기 (Ctrl+V)', onclick: () => this.paste(this.activePane) }, '📥 붙여넣기'),
+        el('button.btn.small.pc-wide', { title: '복사(Ctrl+C) / 잘라내기(Ctrl+X) 한 것을 지금 패널의 폴더에 붙여넣기 (Ctrl+V)', onclick: () => Clip.paste(this.activePane) }, '📥 붙여넣기'),
         this.undoBtn,
         el('span.spacer'),
         el('button.btn.small', { title: '하위 폴더까지 파일 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 이름으로 찾기'),
@@ -100,7 +159,7 @@ class LocalFilesTab {
   /** 툴바 [⋯ 파일 더보기] */
   moreItems() {
     return [
-      this.el.classList.contains('pc-compact') && { label: '📥 붙여넣기', key: Keys.label('local.paste'), action: () => this.paste(this.activePane) },
+      this.el.classList.contains('pc-compact') && { label: '📥 붙여넣기', key: Keys.label('local.paste'), action: () => Clip.paste(this.activePane) },
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       '-',
       { label: '⇄ 왼쪽·오른쪽 폴더 맞바꾸기', action: () => this.swap() },
@@ -407,7 +466,7 @@ class LocalFilesTab {
       '-',
       this.activePane.selected().length && { label: `고른 ${this.activePane.selected().length}개를 여기로 복사`, action: () => this.run(this.activePane.selected(), p.path, false) },
       this.activePane.selected().length && { label: `고른 ${this.activePane.selected().length}개를 여기로 이동`, action: () => this.run(this.activePane.selected(), p.path, true) },
-      LocalClip.items && { label: `여기에 붙여넣기 (${LocalClip.items.length}개 ${LocalClip.move ? '이동' : '복사'})`, action: () => this.pasteTo(p.path) },
+      Clip.pc && { label: `여기에 붙여넣기 (${Clip.pc.items.length}개 ${Clip.pc.move ? '옮기기' : '복사'})`, action: () => Clip.paste(this.activePane, p.path) },
       '-',
       !fav && { label: '⭐ 즐겨찾기에 추가', action: () => this.addFavs([p.path]) },
       fav && { label: '이름 바꾸기…', action: async () => {
@@ -489,76 +548,13 @@ class LocalFilesTab {
   /** Pane.transferSelected(F6) 가 부르는 이름 */
   transfer(_dir, items, destDir) { return this.run(items, destDir, false); }
 
-  async run(items, destDir, move, { quietSame } = {}) {
-    if (!destDir || destDir === '::drives') return toast('대상 폴더를 먼저 여세요. (드라이브 목록에는 넣을 수 없습니다)', 'error');
-    const norm = PC.key;
-    const parent = (x) => x.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '') || '/';
-    items = items.filter((x) => x.name && x.name !== '..' && norm(x.path) !== norm(destDir));
-    // 같은 폴더에 다시 놓은 것은 무시 (끌다가 제자리에 놓은 경우)
-    const same = items.filter((x) => norm(parent(x.path)) === norm(destDir));
-    if (same.length && (quietSame || move)) items = items.filter((x) => !same.includes(x));
-    if (!items.length) return;
-    try {
-      const ids = await api.call('xfer:local', {
-        tabUid: this.uid, label: '내 PC', move,
-        items: items.map((x) => ({ path: x.path, name: x.name, isDir: x.isDir, size: x.size, mtime: x.mtime })),
-        destDir,
-      });
-      const what = items.length === 1 ? `"${items[0].name}"` : `${items.length}개`;
-      const dname = destDir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || destDir;
-      this.lastOp = { ids, text: `${what} ${move ? '이동' : '복사'} → ${dname}` };
-      for (const id of ids) this.running.set(id, true);
-      this.drawButtons();
-    } catch (e) { toast(`${move ? '이동' : '복사'} 시작 실패: ` + e.message, 'error'); }
-  }
-
-  onJobFinished() {
-    this.a.refresh(); this.b.refresh();
-  }
-
-  /* ---------- 앱 안 클립보드 ---------- */
-  clip(pane, move) {
-    const s = pane.selected();
-    if (!s.length) return toast('먼저 파일을 고르세요.', 'info', 1500);
-    LocalClip.items = s.map((x) => ({ path: x.path, name: x.name, isDir: x.isDir, size: x.size, mtime: x.mtime }));
-    LocalClip.move = move;
-    toast(`${s.length}개를 ${move ? '잘라 두었습니다' : '복사해 두었습니다'}. 넣을 폴더를 열고 Ctrl+V`, 'info', 2200);
-  }
-
-  paste(pane) { return this.pasteTo(pane.cwd); }
-
-  pasteTo(dir) {
-    if (!LocalClip.items) return toast('붙여넣을 것이 없습니다. 파일을 고르고 Ctrl+C(복사) 또는 Ctrl+X(잘라내기)를 먼저 누르세요.', 'info', 3000);
-    const { items, move } = LocalClip;
-    if (move) LocalClip.items = null; // 잘라낸 것은 한 번만
-    this.run(items, dir, move);
-  }
-
-  /* ---------- 되돌리기 ---------- */
-  async undo() {
-    const op = this.lastOp;
-    if (!op) return toast('되돌릴 작업이 없습니다.', 'info', 1500);
-    if (!(await confirmBox('되돌리기', `${op.text}\n\n이 작업을 되돌릴까요?\n복사한 파일은 휴지통으로 가고, 옮긴 파일은 원래 자리로 돌아갑니다.`, { ok: '되돌리기' }))) return;
-    try {
-      const r = await api.call('xfer:undo', op.ids);
-      this.lastOp = null;
-      this.drawButtons();
-      const parts = [];
-      if (r.restored) parts.push(`${r.restored}개 제자리로`);
-      if (r.trashed) parts.push(`${r.trashed}개 휴지통으로`);
-      toast(`되돌렸습니다${parts.length ? ': ' + parts.join(', ') : ''}.` + (r.overwritten ? `\n덮어쓴 파일 ${r.overwritten}개의 예전 내용은 되살릴 수 없습니다.` : '') + (r.failed.length ? `\n되돌리지 못한 것 ${r.failed.length}개: ${r.failed[0]}` : ''), r.failed.length ? 'error' : 'ok', r.failed.length || r.overwritten ? 7000 : 2500);
-    } catch (e) { toast('되돌리기 실패: ' + e.message, 'error', 5000); }
-    this.a.refresh(); this.b.refresh();
-  }
+  run(items, destDir, move, opts) { return LocalOps.run(this, items, destDir, move, opts); }
+  undo() { return LocalOps.undo(this); }
 
   /* ---------- 패널 키 / 메뉴 ---------- */
   onPaneKey(e, pane) {
     const M = (id) => Keys.match(e, id);
     if (M('local.move')) { this.activePane = pane; this.sendSelected(true); return true; }
-    if (M('local.copy')) { this.clip(pane, false); return true; }
-    if (M('local.cut')) { this.clip(pane, true); return true; }
-    if (M('local.paste')) { this.paste(pane); return true; }
-    if (M('local.undo')) { this.undo(); return true; }
     if (M('files.transfer')) { this.activePane = pane; this.sendSelected(false); return true; }
     return false;
   }
@@ -569,9 +565,6 @@ class LocalFilesTab {
     return [
       s.length && { label: `${where} 패널로 복사`, key: Keys.label('files.transfer'), action: () => this.run(s, other.cwd, false) },
       s.length && { label: `${where} 패널로 이동`, key: Keys.label('local.move'), action: () => this.run(s, other.cwd, true) },
-      s.length && { label: '복사', key: Keys.label('local.copy'), action: () => this.clip(pane, false) },
-      s.length && { label: '잘라내기', key: Keys.label('local.cut'), action: () => this.clip(pane, true) },
-      LocalClip.items && { label: `붙여넣기 (${LocalClip.items.length}개)`, key: Keys.label('local.paste'), action: () => this.paste(pane) },
       !s.length && pane.cwd !== '::drives' && { label: '⭐ 지금 폴더를 즐겨찾기에 추가', action: () => this.addFavs([pane.cwd]) },
       (one ? one.isDir : !s.length && pane.cwd !== '::drives') && { label: '⌨ 이 폴더에서 터미널', action: () => this.dock.openHere(one ? one.path : pane.cwd) },
     ];
@@ -650,7 +643,9 @@ api.on('xfer:finished', ({ sessId }) => {
   if (!String(sessId).startsWith('local:')) return;
   const uid = sessId.slice(6);
   const t = App.tabs.find((x) => x.kind === 'local' && x.uid === uid);
-  if (t) { t.onJobFinished(); t.renderSide(); }
+  if (t) t.renderSide();
+  const tab = t || FilesTabs.get(uid); // 서버 화면의 내 PC 쪽에서 한 것
+  if (tab) { LocalOps.refresh(tab); LocalOps.tell(tab); }
 });
 
 /* ---------- 🌐 네트워크 공유 폴더 (\\서버\공유) ---------- */

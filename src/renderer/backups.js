@@ -2,7 +2,7 @@
 /* 서버 파일의 이전 버전: 목록·비교·되돌리기, 삭제한 파일 찾기, 지우기 전 안내, 설정 칸. 보관은 main/backups.js 가 한다 */
 
 /** 언제 보관한 것인지 (무엇을 하기 직전의 내용인지) */
-const BACKUP_REASON = { edit: '고치기 전', upload: '업로드로 덮어쓰기 전', sync: '폴더 동기화 전', move: '옮겨 와서 덮어쓰기 전', delete: '삭제 전', restore: '되돌리기 전', deploy: '배포 전' };
+const BACKUP_REASON = { edit: '고치기 전', upload: '업로드로 덮어쓰기 전', sync: '폴더 동기화 전', copy: '복사해 덮어쓰기 전', move: '옮겨 와서 덮어쓰기 전', delete: '삭제 전', restore: '되돌리기 전', deploy: '배포 전' };
 
 const Backups = {
   SHOW: 500, // 한 번에 그리는 줄 수

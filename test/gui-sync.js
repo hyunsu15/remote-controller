@@ -106,8 +106,8 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
 
     // 우클릭 메뉴
     await ctx('remote', '서버만.log'); m = await items();
-    const want = ['미리보기', '열기 / 편집', '실시간 보기', '다운로드', '이름 바꾸기', '삭제', '이전 버전', '경로 복사', '터미널에서 이 폴더로', '더보기'];
-    check('서버 파일 우클릭 10개', m.length === 10 && want.every((w, i) => m[i].includes(w)), m);
+    const want = ['미리보기', '열기 / 편집', '실시간 보기', '다운로드', '잘라내기', '복사', '다른 폴더로 보내기', '이름 바꾸기', '삭제', '이전 버전', '경로 복사', '터미널에서 이 폴더로', '더보기'];
+    check('서버 파일 우클릭 13개', m.length === 13 && want.every((w, i) => m[i].includes(w)), m);
     const pos = await js(`(() => { const r = document.querySelector('#ctxMenu .has-sub').getBoundingClientRect(); return [r.left + 20, r.top + 8]; })()`);
     win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(pos[0]), y: Math.round(pos[1]) }); await until(`document.querySelector('.ctx-sub')`, 2000);
     m = await items(true);

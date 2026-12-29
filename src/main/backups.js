@@ -127,7 +127,7 @@ class BackupStore {
   /* ---------------- 보관 ---------------- */
   /**
    * 덮어쓰거나 지우기 직전에 부른다. f: RemoteFS,
-   * info: { reason: 'edit'|'upload'|'sync'|'move'|'delete'|'restore'|'deploy', runId?, force?, mode?(권한), onProgress?(받은 바이트, 크기), cancelled?() }
+   * info: { reason: 'edit'|'upload'|'sync'|'copy'|'move'|'delete'|'restore'|'deploy', runId?, force?, mode?(권한), onProgress?(받은 바이트, 크기), cancelled?() }
    * 반환: 보관한 항목 | { existed: false } 서버에 파일이 없음 | { skipped: 'off' | 'size', size? }
    * 보관하지 못하면 오류를 던진다. 계속할지는 부른 쪽이 정한다.
    */

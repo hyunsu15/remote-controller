@@ -436,6 +436,7 @@ class S3FS extends CloudFS {
     from = normRemote(from); to = normRemote(to);
     if (from === to) return;
     if ((to + '/').startsWith(from + '/')) throw new Error('폴더를 자기 자신 안으로 옮길 수 없습니다.');
+    this.keepRawName(from, to);
     const a = this.target(from), b = this.target(to);
     const [[file, dir], [toFile, toDir]] = await Promise.all([this.look(a), this.look(b)]);
     if (!file && !dir) throw notFound(from);
