@@ -427,7 +427,7 @@ const Profiles = {
   /** 키 파일 + 키 암호 칸. 고르자마자 쓸 수 있는 키인지 알린다. id: 저장된 서버면 저장된 키 암호로도 본다 */
   keyFields(p, passField) {
     const path = el('input.input', { value: p.keyPath || '', placeholder: '받은 키 파일 — .pem 이나 id_rsa · id_ed25519', spellcheck: false });
-    const pass = el('input.input', { type: 'password', placeholder: p.has_passphrase ? '●●●● 저장됨 (👁 로 확인)' : '키에 암호가 걸려 있을 때만' });
+    const pass = el('input.input', { type: 'password', placeholder: !p.keyPath || !p.has_passphrase ? '키에 암호가 걸려 있을 때만' : passField ? '●●●● 저장됨 (👁 로 확인)' : '●●●● 저장됨' });
     const note = el('div.key-note.hidden');
     let turn = 0;
     const check = async () => {
@@ -912,7 +912,8 @@ const Profiles = {
         if (f.clearPw.checked && !f.password.value) out.password = '';
         else if (f.password.value && f.password.value !== revealed.profile) out.password = f.password.value;
       }
-      if (f.passphrase.value && f.passphrase.value !== revealed.passphrase) out.passphrase = f.passphrase.value;
+      if (!byKey()) { if (p.keyPath) out.passphrase = ''; } // 키를 안 쓰기로 하면 키 암호도 지운다
+      else if (f.passphrase.value && f.passphrase.value !== revealed.passphrase) out.passphrase = f.passphrase.value;
       // 다른 이름으로 저장: 저장된 비밀번호(단일/목록)를 이어받으려면 복제 후 수정
       const pwUnchanged = !f.password.value || f.password.value === revealed.profile;
       if (asNew && ((pwUnchanged && p.has_password) || p.has_passphrase || (p.pwList || []).length)) out._copyFrom = p.id;

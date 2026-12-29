@@ -72,8 +72,11 @@ T.run(async ({ win, js, until, check, quiet, btn, title, toasts, clear, shot }) 
   const drop = (x, eff) => js(`${F}.remote.droppedOutside({ screenX: ${x}, screenY: window.screenY + 50, dataTransfer: { dropEffect: '${eff}' } }); true`);
   await clear(); await drop('window.screenX + 50', 'none'); await drop('window.screenX - 200', 'copy'); check('창 안이거나 놓였으면 조용함', !(await toasts())); await drop('window.screenX - 200', 'none'); check('창 밖이면 받는 방법', /내 PC 칸에 놓거나.*다운로드/.test(await toasts()), await toasts());
 
+  // 비밀번호로 바꾸면 키와 키 암호는 남지 않음
+  await js(`Profiles.edit(State.profiles[0]); true`); await until(top); await way('비밀번호'); await set('비밀번호', '틀림'); await btn('저장'); check('비밀번호로 바꾸면 키와 키 암호를 지움', await until(`!State.profiles[0].keyPath && !State.profiles[0].has_passphrase && State.profiles[0].has_password`), await js(`JSON.stringify(State.profiles[0])`));
+
   // 로그인 실패 창에서 키 파일로
-  await js(`(async () => { for (const t of [...App.tabs]) await App.closeTab(t, { noConfirm: true }); await api.call('profiles:save', { id: State.profiles[0].id, keyPath: '', password: '틀림' }); await Profiles.reload(); App.goServer(State.profiles[0]); return true; })()`);
+  await js(`(async () => { for (const t of [...App.tabs]) await App.closeTab(t, { noConfirm: true }); App.goServer(State.profiles[0]); return true; })()`);
   await until(`/로그인하지 못했습니다/.test(${top}?.textContent)`); await pressB('키 파일로 로그인', top); await pressB('파일 고르기', top); await until(`/암호가 걸린/.test(${top}.querySelector('.key-note').textContent)`); await shot('05-retry-key');
   await js(`(() => { const i = [...${top}.querySelectorAll('input[type=password]')].pop(); i.value = 'abc'; return true; })()`); await btn('다시 연결');
   check('실패 창에서 키 파일로 로그인', await until(`${F}?.state === 'open'`)); await quiet(); check('접속되면 키를 기억함', await until(`State.profiles[0].keyPath === ${J(PEM)} && State.profiles[0].has_passphrase`));
