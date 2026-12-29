@@ -111,6 +111,7 @@ body.dragging, body.dragging * { user-select: none !important; }
 .small { font-size: .88rem; }
 .mono { font-family: var(--mono); }
 .spacer { flex: 1; }
+.hot { color: var(--danger-fg); }
 .pre { white-space: pre-wrap; word-break: break-all; user-select: text; }
 .break { word-break: break-all; }
 .err { color: var(--err); }
@@ -132,12 +133,15 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .btn.primary:hover { background: var(--accent); }
 .btn.danger { background: var(--danger-bg); border-color: var(--danger-line); color: #fff; }
 .btn.danger:hover { filter: brightness(1.1); }
+.btn.danger-text:not(:disabled) { color: var(--danger-fg); }
+.btn.danger-text:not(:disabled):hover { background: var(--danger-bg); border-color: var(--danger-line); color: #fff; }
 .btn.accent { background: var(--accent-soft); border-color: var(--accent2); }
 .btn.accent:hover { background: var(--accent-soft-h); }
 .btn.on { background: var(--accent-soft); border-color: var(--accent); }
 .icon-btn { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 1px 7px; cursor: pointer; color: var(--fg2); font-size: 1.08rem; min-width: 24px; min-height: 24px; }
 .icon-btn:hover { background: var(--bg4); color: var(--fg); }
 .icon-btn.tiny { font-size: .92rem; padding: 0 5px; }
+.icon-btn.del:hover { color: var(--danger-fg); }
 .input { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: .38rem .6rem; width: 100%; outline: none; user-select: text; }
 .input:focus { border-color: var(--accent); }
 .input.port { width: 90px; flex: none; }

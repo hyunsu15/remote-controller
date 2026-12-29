@@ -261,7 +261,7 @@ const OpenWith = {
       rules.forEach((r, i) => {
         const exts = el('input.input.mono.ow-exts', { value: r.exts, placeholder: '예) html htm xml' });
         const pick = this.picker(r.opener && r.opener.program ? r.opener : null);
-        const del = el('button.icon-btn.tiny', { type: 'button', title: '규칙 삭제', onclick: () => { collectRules(); rules.splice(i, 1); renderRules(); } }, '✕');
+        const del = el('button.icon-btn.tiny.del', { type: 'button', title: '규칙 삭제', onclick: () => { collectRules(); rules.splice(i, 1); renderRules(); } }, '✕');
         rows.push({ exts, pick });
         rulesBox.append(el('div.inline.ow-rule', exts, pick, del));
       });
@@ -283,7 +283,7 @@ const OpenWith = {
         filesBox.append(el('div.inline.ow-file',
           el('span.mono.small.ow-file-path', { title: files[k].label || k }, files[k].label || k),
           el('span.small', '→ ' + this.name(files[k].opener)),
-          el('button.icon-btn.tiny', { type: 'button', title: '지정 해제', onclick: () => { delete files[k]; renderFiles(); } }, '✕')));
+          el('button.icon-btn.tiny.del', { type: 'button', title: '지정 해제', onclick: () => { delete files[k]; renderFiles(); } }, '✕')));
       }
     };
     renderFiles();

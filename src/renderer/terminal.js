@@ -145,11 +145,11 @@ class TerminalTab {
       !E && { label: '📡 여러 터미널에 동시 입력…', action: () => this.bcMenu(btn) },
       '-',
       L && L.both && { label: `🔗 폴더 자동으로 맞추기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
-      ...(L ? L.menuItems('term').filter((x) => x === '-' || !x.danger) : []),
+      ...(L ? L.menuItems('term').filter((x) => x === '-' || !x.last) : []),
       '-',
       ...this.zoomItems(),
       '-',
-      ...(L ? L.menuItems('term').filter((x) => x.danger) : []),
+      ...(L ? L.menuItems('term').filter((x) => x.last) : []),
     ];
   }
 
@@ -309,14 +309,15 @@ class TerminalTab {
       { label: '출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
-      { label: '이 서버의 명령 제안 기록 지우기', action: async () => {
-        if (await confirmBox('명령 제안 기록 지우기', `${this.profile.host} 에서 친 명령 기록(흐린 글씨 제안에 쓰는 것)을 지울까요?\n서버의 셸 기록(~/.bash_history)은 그대로입니다.`, { ok: '지우기' })) {
-          TermHistory.clear(this.profile); this.suggest.clear(); toast('지웠습니다.', 'ok', 1200);
-        }
-      } },
       { label: '다시 연결', action: () => this.askReconnect() },
       '-',
       { label: '🔑 이 서버 비밀번호 변경…', disabled: this.state !== 'open', action: () => PwChange.open(this, { reason: 'manual' }) },
+      '-',
+      { label: '이 서버의 명령 제안 기록 지우기…', danger: true, action: async () => {
+        if (await confirmBox('명령 제안 기록 지우기', `${this.profile.host} 에서 친 명령 기록(흐린 글씨 제안에 쓰는 것)을 지울까요? ${hot('되돌릴 수 없습니다')}.\n서버의 셸 기록(~/.bash_history)은 그대로입니다.`, { ok: '지우기', danger: true })) {
+          TermHistory.clear(this.profile); this.suggest.clear(); toast('지웠습니다.', 'ok', 1200);
+        }
+      } },
     ]);
   }
 

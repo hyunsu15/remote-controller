@@ -63,14 +63,14 @@ try {
   # ---------- 지우기 (앱이 켜져 있는 동안) ----------
   Set-Content "$data\profiles.json" '{}'
   $rm = Start-Process "$root\RemoteManager 지우기.exe" -PassThru; $d = MsgBox $rm.Id '프로그램 파일'
-  Check '지우기 창' $d ''
+  Check '제거 창' $d ''
   Shot $d 'remover'
-  Press $d '지우기'; $m = MsgBox $rm.Id '켜져 있습니다'
+  Press $d '제거'; $m = MsgBox $rm.Id '켜져 있습니다'
   Check '켜져 있으면 지우지 않는다' ($m -and (Test-Path "$exeDir\RemoteManager.exe")) ''
   Press $m '확인'; Stop-App $w
 
   # ---------- 서버 목록은 남기기 (기본) ----------
-  Press $d '지우기'; $m = MsgBox $rm.Id '지웠습니다'
+  Press $d '제거'; $m = MsgBox $rm.Id '지웠습니다'
   Check '프로그램 파일만 지운다' ($m -and -not (Test-Path $root) -and (Test-Path "$data\profiles.json")) "$(Test-Path $root) $(Test-Path $data) $(Wins $rm.Id | ForEach-Object { Texts $_ })"
   Check '서버 목록을 남겼다고 알려 준다' ((Texts $m) -like '*남겨 두었습니다*') (Texts $m)
   Press $m '확인'; [void]$rm.WaitForExit(5000)
@@ -78,12 +78,12 @@ try {
   # ---------- 서버 목록까지 지우기: 한 번 더 묻고, 취소할 수 있다 ----------
   $w = Start-App; Stop-App $w
   $rm = Start-Process "$root\RemoteManager 지우기.exe" -PassThru; $d = MsgBox $rm.Id '프로그램 파일'
-  Press $d '저장한 서버 목록·비밀번호·설정도 지우기'; Press $d '지우기'; $m = MsgBox $rm.Id '모두 없어집니다'
+  Press $d '저장한 서버 목록·비밀번호·설정도 지우기'; Press $d '제거'; $m = MsgBox $rm.Id '모두 없어집니다'
   Check '서버 목록을 지우기 전에 한 번 더 묻는다' $m ''
   Shot $m 'remover-confirm'
   Press $m '취소'; Start-Sleep -Milliseconds 300
   Check '취소하면 아무것도 지우지 않는다' ((Test-Path "$data\profiles.json") -and (Test-Path "$exeDir\RemoteManager.exe")) ''
-  Press $d '지우기'; $m = MsgBox $rm.Id '모두 없어집니다'; Press $m '확인'; $m = MsgBox $rm.Id '지웠습니다'
+  Press $d '제거'; $m = MsgBox $rm.Id '모두 없어집니다'; Press $m '확인'; $m = MsgBox $rm.Id '지웠습니다'
   Check '둘 다 지운다 (서버 목록은 휴지통으로)' ($m -and -not (Test-Path $root) -and -not (Test-Path $data) -and @(InBin).Count -eq 1) "$(Test-Path $root) $(Test-Path $data) $(InBin)"
   Press $m '확인'; [void]$rm.WaitForExit(5000)
 

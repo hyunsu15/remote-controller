@@ -298,7 +298,7 @@ class EditorTab {
 
   /* ---------- 다시 읽기 / 인코딩 ---------- */
   async okToDrop(what) {
-    return !this.dirty || confirmBox('고친 내용 버리기', `${this.name} 에 저장하지 않은 내용이 있습니다.\n${what} 고친 내용은 사라집니다.`, { ok: '버리고 다시 읽기', danger: true });
+    return !this.dirty || confirmBox('고친 내용 버리기', `${this.name} 에 저장하지 않은 내용이 있습니다.\n${what} ${hot('고친 내용은 사라집니다')}.`, { ok: '버리고 다시 읽기', danger: true });
   }
 
   async reload() {

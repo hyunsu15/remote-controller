@@ -142,7 +142,7 @@ class Dock {
     return (from || dead || (this.hostHidden ? this.panel : this.host)).reconnect();
   }
 
-  /** [⋯ 더보기] 에 넣을 항목. kind: 메뉴를 연 쪽 */
+  /** [⋯ 더보기] 에 넣을 항목. kind: 메뉴를 연 쪽. last: 메뉴 맨 아래에 둘 것 */
   menuItems(kind) {
     const what = kind === 'term' ? '터미널' : '파일';
     const mine = kind === this.kind;
@@ -150,7 +150,7 @@ class Dock {
       this.both && { label: DockPrefs.termPos === 'top' ? '⇅ 터미널을 아래로' : '⇅ 터미널을 위로', action: () => this.setTermPos(DockPrefs.termPos === 'top' ? 'bottom' : 'top') },
       mine && { label: `↗ ${what} 새 탭으로 열기`, action: () => this.popOut() },
       mine && '-',
-      mine && { label: `⏏ ${what} 연결 끊기`, danger: true, action: () => this.close() },
+      mine && { label: `⏏ ${what} 연결 끊기`, last: true, action: () => this.close() },
     ].filter(Boolean);
   }
 

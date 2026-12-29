@@ -157,7 +157,7 @@ const Backups = {
   /** 지우기 전 확인 창에 넣을 말과, 지울 때 함께 넘길 것 */
   async planDelete(tab, items) {
     const p = await api.call('backup:planDelete', tab.fsId, items.map((x) => ({ path: x.path, isDir: x.isDir, isLink: x.isLink, size: x.size })));
-    if (!p.enabled) return { text: '되돌릴 수 없습니다. (이전 버전 보관이 꺼져 있습니다)', opts: {} };
+    if (!p.enabled) return { text: `${hot('되돌릴 수 없습니다')}. (이전 버전 보관이 꺼져 있습니다)`, opts: {} };
     const files = items.filter((x) => !x.isDir && !x.isLink && x.size <= p.maxSize).length, inDirs = p.over ? 0 : p.dirFiles;
     const lost = [
       p.over === 'many' && `폴더 안의 파일은 너무 많아 보관하지 않습니다 (한도 ${p.maxFiles.toLocaleString()}개, ${fmtSize(p.maxBytes)}).`,
@@ -168,7 +168,7 @@ const Backups = {
     const kept = files + inDirs, empty = !kept && !lost.length; // 안에 파일이 없는 폴더뿐
     const text = [
       kept ? `지우기 전 내용을 이 PC 에 ${p.keepDays}일 동안 보관합니다${inDirs ? ` (폴더 안의 파일 ${inDirs}개, ${fmtSize(p.dirBytes)} 포함)` : ''}.\n지운 뒤에도 ⋯ 파일 더보기 → "삭제한 파일 · 이전 버전…" 에서 되돌릴 수 있습니다.` : '',
-      lost.length ? `⚠ ${lost.join('\n⚠ ')}\n   이것은 되돌릴 수 없습니다.` : empty ? '안에 파일이 없습니다. (빈 폴더는 따로 보관하지 않습니다)' : '',
+      lost.length ? `⚠ ${lost.join('\n⚠ ')}\n   이것은 ${hot('되돌릴 수 없습니다')}.` : empty ? '안에 파일이 없습니다. (빈 폴더는 따로 보관하지 않습니다)' : '',
     ].filter(Boolean).join('\n\n');
     return { text, kept, safe: !lost.length, opts: { keepDirs: !p.over } };
   },
@@ -201,7 +201,7 @@ const Backups = {
   /** 보관하지 못했을 때: 기본은 멈추기 */
   goOn(text, no, yes) {
     return modal({
-      title: '이전 내용을 보관하지 못했습니다', width: 520, sticky: true, body: el('div.pre', text),
+      title: '이전 내용을 보관하지 못했습니다', width: 520, sticky: true, body: el('div.pre', rich(text)),
       buttons: [{ label: no, value: false, focus: true }, { label: yes, value: true, danger: true }],
     }).then((v) => !!v);
   },
@@ -211,16 +211,24 @@ const Backups = {
     const r = await api.call('fs:rename', tab.fsId, from, to, over);
     if (r.big) toast(`파일이 커서 덮어쓰기 전 내용은 보관하지 않았습니다: ${to}`, 'info', 5000);
     if (!r.unkept) return;
-    if (!(await this.goOn(`${to}\n\n덮어쓸 파일의 지금 내용을 보관하지 못했습니다: ${r.unkept}\n보관하지 않고 덮어쓰면 되돌릴 수 없습니다.`, '옮기지 않기', '보관하지 않고 덮어쓰기'))) throw new Error('옮기지 않았습니다 (덮어쓸 파일을 보관하지 못함)');
+    if (!(await this.goOn(`${to}\n\n덮어쓸 파일의 지금 내용을 보관하지 못했습니다: ${r.unkept}\n보관하지 않고 덮어쓰면 ${hot('되돌릴 수 없습니다')}.`, '옮기지 않기', '보관하지 않고 덮어쓰기'))) throw new Error('옮기지 않았습니다 (덮어쓸 파일을 보관하지 못함)');
     await api.call('fs:rename', tab.fsId, from, to, over, true);
+  },
+
+  /** 덮어쓰기 전 안내. 서버 파일은 보관하고 있으면 되찾을 수 있고, 내 PC 파일은 되찾을 수 없다. 반환 { kept, text } */
+  async overNote(onServer, size) {
+    const s = onServer ? await api.call('backup:settings').catch(() => ({})) : null, where = onServer ? '서버' : '내 PC';
+    if (s && s.enabled && !(size > s.maxSize)) return { kept: true, text: `덮어써도 ${where}에 있던 내용은 이 PC 에 ${s.keepDays}일 동안 보관합니다.` };
+    const why = !s ? '' : s.enabled ? ` (${fmtSize(s.maxSize)}가 넘는 파일은 보관하지 않습니다)` : ' (이전 버전 보관이 꺼져 있습니다)';
+    return { kept: false, text: `덮어쓰면 ${where}에 있던 내용은 ${hot('되돌릴 수 없습니다')}.${why}` };
   },
 
   /** 폴더 동기화에서 서버 파일을 지우기 전 안내 */
   async syncNote(sizes) {
     const s = await api.call('backup:settings').catch(() => ({}));
-    if (!s.enabled) return '되돌릴 수 없습니다.';
+    if (!s.enabled) return hot('되돌릴 수 없습니다') + '.';
     const big = sizes.filter((n) => n > s.maxSize).length;
-    return `지우기 전 내용은 이 PC 에 ${s.keepDays}일 동안 보관합니다.${big ? `\n⚠ ${fmtSize(s.maxSize)}가 넘는 파일 ${big}개는 보관하지 않아 되돌릴 수 없습니다.` : ''}`;
+    return `지우기 전 내용은 이 PC 에 ${s.keepDays}일 동안 보관합니다.${big ? `\n⚠ ${fmtSize(s.maxSize)}가 넘는 파일 ${big}개는 보관하지 않아 ${hot('되돌릴 수 없습니다')}.` : ''}`;
   },
 
   /* ---------------- 설정 ---------------- */
@@ -228,8 +236,8 @@ const Backups = {
   settingsSection(row) {
     const on = el('input', { type: 'checkbox', disabled: true });
     const use = el('span.muted.bak-use', '…');
-    const clear = el('button.btn.small', { type: 'button', disabled: true, onclick: async () => {
-      if (!(await confirmBox('보관한 파일 모두 지우기', `${use.textContent}\n\n모든 서버의 보관한 이전 버전을 이 PC 에서 지웁니다. 서버의 파일은 그대로입니다.\n지우고 나면 이전 버전으로도, 배포하기 전으로도 되돌릴 수 없습니다.`, { ok: '모두 지우기', danger: true }))) return;
+    const clear = el('button.btn.small.danger-text', { type: 'button', disabled: true, onclick: async () => {
+      if (!(await confirmBox('보관한 파일 모두 지우기', `${use.textContent}\n\n모든 서버의 보관한 이전 버전을 이 PC 에서 지웁니다. 서버의 파일은 그대로입니다.\n지우고 나면 이전 버전으로도, 배포하기 전으로도 ${hot('되돌릴 수 없습니다')}.`, { ok: '모두 지우기', danger: true }))) return;
       try { const n = await api.call('backup:clear'); toast(`보관한 파일 ${n}개를 지웠습니다.`, 'ok'); } catch (e) { toast('지우지 못했습니다: ' + e.message, 'error', 6000); }
       show(await api.call('backup:settings'));
     } }, '모두 지우기…');
@@ -251,7 +259,7 @@ const Backups = {
 
 /** 고친 파일을 올리기 전에 서버 내용을 보관하지 못함 (main/editor.js) */
 api.on('backup:ask', async (id, info) => {
-  const yes = await Backups.goOn(`${info.path}\n\n서버의 지금 내용을 보관하지 못했습니다: ${info.backup}\n그래도 올리면 고치기 전으로 되돌릴 수 없습니다. 올리지 않아도 고친 내용은 편집기에 그대로 있습니다.`, '올리지 않기', '보관하지 않고 올리기');
+  const yes = await Backups.goOn(`${info.path}\n\n서버의 지금 내용을 보관하지 못했습니다: ${info.backup}\n그래도 올리면 고치기 전으로 ${hot('되돌릴 수 없습니다')}. 올리지 않아도 고친 내용은 편집기에 그대로 있습니다.`, '올리지 않기', '보관하지 않고 올리기');
   if (!yes) toast(`${info.name} 을(를) 올리지 않았습니다.`, 'info', 4000);
   await api.call('edit:answer', id, yes);
 });

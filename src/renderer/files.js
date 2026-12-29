@@ -109,7 +109,7 @@ class Pane {
       this.tab.dropLocal ? el('button.icon-btn.pane-more', { title: '더보기 — 홈 폴더, 폴더 선택, 숨김 파일', onclick: (e) => this.moreMenu(e) }, '⋯') : null);
     // 고른 것이 있을 때만 보이는 버튼 (자리는 남겨 두어 목록이 움직이지 않게)
     this.renameBtn = el('button.btn.small.idle', { onclick: () => this.rename(), title: '이름 바꾸기 (F2)' }, '이름 바꾸기');
-    this.removeBtn = el('button.btn.small.idle', { onclick: () => this.remove(), title: this.isRemote ? '서버에서 삭제 (Delete)' : '휴지통으로 보냅니다 (Delete)' }, '삭제');
+    this.removeBtn = el('button.btn.small.danger-text.idle', { onclick: () => this.remove(), title: this.isRemote ? '서버에서 삭제 (Delete)' : '휴지통으로 보냅니다 (Delete)' }, '삭제');
     this.tools = el('div.pane-tools',
       el('button.btn.small', { onclick: () => this.create('file'), title: '새 파일 또는 폴더 만들기 — 창에서 종류 선택 (Shift+F7 파일 / F7 폴더)' }, '＋ 새로', el('span.wide-only', ' 만들기')),
       this.tab.dropLocal ? null // 내 PC 탭은 위 툴바의 복사/이동 버튼을 씀
@@ -822,7 +822,7 @@ class Pane {
     // 공유 폴더(네트워크)는 휴지통이 없어 바로 지워진다
     const net = !this.isRemote && await api.call('local:isNetwork', this.cwd).catch(() => false);
     const msg = this.isRemote || net
-      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : '되돌릴 수 없습니다.'}\n\n${names}`
+      ? `${net ? '공유 폴더(네트워크)에는 휴지통이 없어 바로' : `"${this.tab.profile.name || this.tab.profile.host}" 서버의 ${this.cwd} 에서`} 다음 ${s.length}개 항목을 ${plan && plan.safe ? '' : '영구 '}삭제합니다.${dirs ? `\n(폴더 ${dirs}개는 하위 내용까지 모두 삭제)` : ''}\n${plan ? '\n' + plan.text : hot('되돌릴 수 없습니다') + '.'}\n\n${names}`
       : `다음 ${s.length}개 항목을 휴지통으로 옮깁니다.\n\n${names}`;
     // "영구" 는 정말 되돌릴 수 없는 것이 있을 때만
     const del = plan && plan.safe ? '삭제' : '영구 삭제';
@@ -1008,7 +1008,7 @@ class Pane {
       if (ex) {
         const folder = !!(ex.isDir || x.isDir), waiting = moving.slice(i + 1).filter((y) => have.has(key(y.name))).length;
         const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
-          : await Transfers.conflictBox({ direction: 'move', dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: this.freeName(name, x.isDir, (n) => have.has(key(n))) });
+          : await Transfers.conflictBox({ direction: 'move', onServer: this.isRemote, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: this.freeName(name, x.isDir, (n) => have.has(key(n))) });
         if (!r || r.action === 'cancel') break;
         if (r.applyAll) all = r.action;
         if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;
@@ -1502,7 +1502,7 @@ class FilesTab {
       const r = await api.call('fs:edit', this.fsId, e.path, e.mtime, this.convertOpt(), opener, force);
       if (r.unsent) {
         this.remote.setBusy(null);
-        if (await confirmBox('올리지 않은 수정이 있습니다', `${e.name} 을(를) 고친 내용이 아직 서버에 올라가지 않았습니다.\n서버 파일을 새로 받아 열면 고친 내용은 사라집니다.`, { ok: '버리고 새로 열기', danger: true })) await this.editRemote(e, opener || { kind: 'system' }, true, why);
+        if (await confirmBox('올리지 않은 수정이 있습니다', `${e.name} 을(를) 고친 내용이 아직 서버에 올라가지 않았습니다.\n서버 파일을 새로 받아 열면 ${hot('고친 내용은 사라집니다')}.`, { ok: '버리고 새로 열기', danger: true })) await this.editRemote(e, opener || { kind: 'system' }, true, why);
         return;
       }
       if (VIEW_ONLY_EXTS.has(OpenWith.ext(e.name))) toast(`${why}${e.name} 을(를) 열었습니다. 내 PC 에 두려면 ◀ 다운로드 를 누르세요.`, 'info', 3500);
@@ -1537,12 +1537,13 @@ const Edits = {
     const list = [...names];
     return `편집하려고 연 파일 ${list.length}개(${list.slice(0, 3).join(', ')}${list.length > 3 ? ' …' : ''})는 탭을 닫으면 저장해도 바로 올라가지 않습니다.\n이 서버를 다시 열면 이어서 올립니다.`;
   },
-  async conflict(id, { name, path, gone }) {
+  async conflict(id, { name, path, gone, size }) {
+    const over = gone ? null : await Backups.overNote(true, size);
     const yes = await modal({
       title: gone ? '서버에서 없어진 파일입니다' : '서버 파일이 그사이 바뀌었습니다',
-      body: el('div.pre', gone
+      body: el('div.pre', rich(gone
         ? `${path}\n\n이 파일을 연 뒤에 서버에서 지워졌거나 이름이 바뀌었습니다. 고친 내용으로 다시 만들까요?`
-        : `${path}\n\n이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다. 덮어쓰면 그 내용은 사라집니다.`,
+        : `${path}\n\n이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다.\n${over.text}`),
       el('div.hint', '올리지 않아도 고친 내용은 편집기에 그대로 있습니다. 다시 저장하면 또 물어봅니다.')),
       buttons: [{ label: '올리지 않기', value: false, focus: true }, { label: gone ? '다시 만들기' : '덮어쓰기', value: true, danger: true }],
       sticky: true,

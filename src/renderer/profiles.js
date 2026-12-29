@@ -350,7 +350,7 @@ const Profiles = {
   },
 
   async remove(p) {
-    if (!(await confirmBox('목록에서 삭제', `"${p.name || p.host}" 을(를) 서버 목록에서 삭제할까요?\n저장된 비밀번호도 함께 삭제됩니다. 서버에 있는 파일은 그대로입니다.`, { ok: '삭제', danger: true }))) return;
+    if (!(await confirmBox('목록에서 삭제', `"${p.name || p.host}" 을(를) 서버 목록에서 삭제할까요?\n${hot('저장된 비밀번호도 함께 삭제됩니다')}. 서버에 있는 파일은 그대로입니다.`, { ok: '삭제', danger: true }))) return;
     await api.call('profiles:delete', p.id);
     await this.reload();
   },
@@ -549,7 +549,7 @@ const Profiles = {
           el('span.pw-ok', it.lastOk ? '✔ 최근' : ''),
           el('button.icon-btn.tiny', { type: 'button', title: '위로 (먼저 시도)', disabled: i === 0, onclick: () => { pwItems.splice(i - 1, 0, ...pwItems.splice(i, 1)); drawList(); } }, '▲'),
           el('button.icon-btn.tiny', { type: 'button', title: '아래로', disabled: i === pwItems.length - 1, onclick: () => { pwItems.splice(i + 1, 0, ...pwItems.splice(i, 1)); drawList(); } }, '▼'),
-          el('button.icon-btn.tiny', { type: 'button', title: '삭제', onclick: () => { pwItems.splice(i, 1); drawList(); } }, '✕')));
+          el('button.icon-btn.tiny.del', { type: 'button', title: '삭제', onclick: () => { pwItems.splice(i, 1); drawList(); } }, '✕')));
       });
       f.pwBox.append(el('div.inline', { style: { marginTop: '4px' } },
         el('button.btn.small', { type: 'button', onclick: () => {
@@ -1092,7 +1092,7 @@ const Profiles = {
       if (!keys.length) body.append(el('div.muted', '기억한 서버가 아직 없습니다. 처음 접속할 때 자동으로 기억합니다.'));
       for (const k of keys) {
         body.append(el('div.kh-row', el('div', el('b', k), el('div.mono.small', m[k])),
-          el('button.btn.small.danger', { onclick: async () => { await api.call('knownhosts:remove', k); delete m[k]; draw(m); } }, '삭제')));
+          el('button.btn.small.danger-text', { title: '다음에 접속할 때 새로 기억합니다', onclick: async () => { await api.call('knownhosts:remove', k); delete m[k]; draw(m); } }, '삭제')));
       }
     };
     draw(map);

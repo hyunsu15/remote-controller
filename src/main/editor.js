@@ -27,7 +27,7 @@ const differs = (a, b) => (!a || !b ? a !== b : a.size !== b.size || !!(a.mtime 
 
 class RemoteEdits {
   /**
-   * opts: { sessions: Map(id → RemoteFS), send(channel, ...), ask({name, path, gone} | {name, path, backup: 까닭}) → Promise<bool>, alert(),
+   * opts: { sessions: Map(id → RemoteFS), send(channel, ...), ask({name, path, gone, size} | {name, path, backup: 까닭}) → Promise<bool>, alert(),
    *         backups?: BackupStore (올리기 전 내용을 보관) }
    */
   constructor(opts) {
@@ -128,7 +128,7 @@ class RemoteEdits {
       const now = await this.guard(on[0], this.stat(on[1], ed.remote));
       if (ed.base !== undefined && now !== undefined && differs(ed.base, now)) {
         this.alert();
-        const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, gone: !now });
+        const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, gone: !now, size: now ? now.size : 0 });
         if (ed.dead) return;
         if (!yes) {
           ed.failed = false;

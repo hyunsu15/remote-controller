@@ -374,7 +374,7 @@ class ScriptsTab {
         const ri = el('input.input', { value: r.response || '', placeholder: '예) y' });
         pi.addEventListener('input', () => { r.pattern = pi.value; });
         ri.addEventListener('input', () => { r.response = ri.value; });
-        rtable.append(el('tr', el('td', pi), el('td', ri), el('td', el('button.icon-btn.tiny', { onclick: () => { rules.splice(i, 1); drawRules(); } }, '✕'))));
+        rtable.append(el('tr', el('td', pi), el('td', ri), el('td', el('button.icon-btn.tiny.del', { type: 'button', title: '삭제', onclick: () => { rules.splice(i, 1); drawRules(); } }, '✕'))));
       });
       rtable.append(el('tr', el('td', { colSpan: 3 }, el('button.btn.small', { onclick: () => { rules.push({ pattern: '', response: '' }); drawRules(); } }, '+ 규칙 추가'))));
     };
@@ -459,7 +459,7 @@ class ScriptsTab {
 
   async remove(sc) {
     if (!sc.id) return;
-    if (!(await confirmBox('스크립트 삭제', `"${sc.name}" 을(를) 삭제할까요?`, { ok: '삭제', danger: true }))) return;
+    if (!(await confirmBox('스크립트 삭제', `"${sc.name}" 을(를) 삭제할까요?\n삭제하면 ${hot('되돌릴 수 없습니다')}.`, { ok: '삭제', danger: true }))) return;
     await api.call('scripts:delete', sc.id);
     if (this.cur && this.cur.id !== sc.id) { this.items = await api.call('scripts:list'); return this.renderList(); } // 고치던 것은 그대로
     this.cur = this.collect = null; // 지운 것의 고친 내용은 묻지 않는다
@@ -496,7 +496,7 @@ class ScriptsTab {
 
   async runLocal(sc) {
     if (this.runId) {
-      if (!(await confirmBox('실행 중', '이미 실행 중인 스크립트가 있습니다. 중지하고 새로 실행할까요?', { ok: '새로 실행' }))) return;
+      if (!(await confirmBox('실행 중', '이미 실행 중인 스크립트가 있습니다.\n새로 실행하면 ' + hot('지금 돌고 있는 것은 중간에 멈춥니다') + '.', { ok: '멈추고 새로 실행', danger: true }))) return;
       await api.call('local:stop', this.runId);
     }
     this.showOut(true);

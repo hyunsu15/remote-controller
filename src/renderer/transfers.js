@@ -286,7 +286,7 @@ const Transfers = {
   async ask(q) { await api.call('xfer:answer', q.askId, (await this.conflictBox(q)) || { action: 'cancel' }); },
 
   /** 같은 이름이 있을 때 묻는 창. q.folder: 폴더가 겹쳐 덮어쓸 수 없음. 반환 { action, applyAll } | null(취소) */
-  conflictBox(q) {
+  async conflictBox(q) {
     // 어느 쪽 파일인지 이름으로 (보낼 파일/기존 파일은 올릴 때와 받을 때가 헷갈린다)
     const [mine, theirs, verb, resume] = {
       up: ['내 PC 파일', '서버 파일', '올립니다', '이어서 올리기'],
@@ -297,6 +297,7 @@ const Transfers = {
     const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
+    const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
     return modal({
       title: `같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다`,
       width: q.many && !q.folder ? 700 : q.canResume ? 660 : 560,
@@ -305,6 +306,7 @@ const Transfers = {
         el('div.mono.small.break', q.dst),
         q.folder ? el('div.hint', '폴더는 덮어쓰거나 합치지 않습니다.') : el('div.cmp', line(mine, q.src), line(theirs, q.existing)),
         newer && !q.folder ? el('div.muted', newer) : null,
+        q.folder ? null : el('div.hint.after', rich(over.text)),
         q.canResume ? el('div.hint', `전송이 중간에 끊긴 파일로 보입니다. "${resume}"를 누르면 이미 있는 ${fmtSize(q.existing.size)} 뒤부터 ${verb}.`) : null,
         // 파일 하나만 보낼 때는 "나머지"가 없다
         q.many ? [el('label.check', applyAll, q.waiting ? ` 함께 고른 나머지(${q.waiting}개)에도 같은 선택 적용` : ' 이 폴더의 나머지 파일에도 같은 선택 적용'),
@@ -313,9 +315,9 @@ const Transfers = {
       buttons: [
         { label: q.many ? '전체 취소' : '작업 취소', value: () => ({ action: 'cancel' }) },
         { label: ['새 이름으로', el('span.btn-name', { title: q.newName }, ` (${q.newName})`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
-        q.many && !q.folder && { label: '바뀐 파일만 덮어쓰기', value: () => ({ action: 'newer', applyAll: true }) },
+        q.many && !q.folder && { label: '바뀐 파일만 덮어쓰기', lose: !over.kept, value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ ' + resume, value: () => ({ action: 'resume', applyAll: applyAll.checked }) },
-        !q.folder && { label: '덮어쓰기', value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
+        !q.folder && { label: '덮어쓰기', lose: !over.kept, value: () => ({ action: 'overwrite', applyAll: applyAll.checked }) },
         // Enter 를 그냥 눌러도 파일이 사라지지 않게 기본은 건너뛰기
         { label: '건너뛰기', primary: true, focus: true, value: () => ({ action: 'skip', applyAll: applyAll.checked }) },
       ].filter(Boolean),

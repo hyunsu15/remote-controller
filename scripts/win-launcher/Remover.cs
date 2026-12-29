@@ -40,18 +40,18 @@ static class Remover {
     // 이 프로그램은 풀어 둔 폴더 안에서만 쓴다. 엉뚱한 곳으로 옮겨 실행해도 정해진 폴더만 지운다
     bool hasRoot = Directory.Exists(root), hasData = Directory.Exists(Data);
     var f = new Form {
-      Text = Launcher.App + " 지우기", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowIcon = false,
+      Text = Launcher.App + " 제거", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowIcon = false,
       StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(470, 218), Font = new Font("Malgun Gothic", 9), AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi,
     };
     var gray = SystemColors.GrayText;
-    f.Controls.Add(new Label { Text = "이 PC 에 남은 " + Launcher.App + " 파일을 지웁니다.", AutoSize = true, Location = new Point(16, 14) });
+    f.Controls.Add(new Label { Text = Launcher.App + " 를 제거합니다. 다른 파일은 지우지 않습니다.", AutoSize = true, Location = new Point(16, 14) });
     f.Controls.Add(new CheckBox { Text = "프로그램 파일 (" + SizeOf(root) / 1048576 + "MB)", Checked = true, Enabled = false, AutoSize = true, Location = new Point(18, 44) });
     f.Controls.Add(new Label { Text = root, AutoEllipsis = true, ForeColor = gray, Location = new Point(35, 66), Size = new Size(420, 18) });
     var data = new CheckBox { Name = "data", Text = "저장한 서버 목록·비밀번호·설정도 지우기", Enabled = hasData, AutoSize = true, Location = new Point(18, 94) };
     f.Controls.Add(data);
     f.Controls.Add(new Label { Text = hasData ? Data : "저장한 것이 없습니다", AutoEllipsis = true, ForeColor = gray, Location = new Point(35, 116), Size = new Size(420, 18) });
     f.Controls.Add(new Label { Text = "내려받은 exe 파일은 직접 지워 주세요.", AutoSize = true, ForeColor = gray, Location = new Point(16, 148) });
-    var ok = new Button { Name = "ok", Text = "지우기", Location = new Point(284, 178), Size = new Size(82, 28) };
+    var ok = new Button { Name = "ok", Text = "제거", Location = new Point(284, 178), Size = new Size(82, 28) };
     var no = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Location = new Point(372, 178), Size = new Size(82, 28) };
     f.Controls.Add(ok); f.Controls.Add(no); f.CancelButton = no; f.ActiveControl = no;
     ok.Click += (s, a) => {

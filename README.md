@@ -31,7 +31,7 @@ Electron + ssh2 + basic-ftp + xterm.js 로 만들었습니다.
 | 맥 | 없음 | `~/Library/Application Support/RemoteManager` |
 | 리눅스 | 없음 | `~/.config/RemoteManager` |
 
-Windows 에서는 **⋯ 메뉴 → "이 PC 에서 지우기…"** 로 정리합니다. exe 를 이미 지웠으면 `%LOCALAPPDATA%\RemoteManager-portable` 안의 **"RemoteManager 지우기.exe"** 를 실행하세요. 서버 목록은 직접 고른 때에만 휴지통으로 보냅니다. 새 버전을 켜면 예전 버전의 프로그램 파일은 저절로 지워집니다.
+Windows 에서는 **⋯ 메뉴 → "RemoteManager 제거…"** 로 정리합니다. exe 를 이미 지웠으면 `%LOCALAPPDATA%\RemoteManager-portable` 안의 **"RemoteManager 지우기.exe"** 를 실행하세요. 서버 목록은 직접 고른 때에만 휴지통으로 보냅니다. 새 버전을 켜면 예전 버전의 프로그램 파일은 저절로 지워집니다.
 
 ### 릴리스
 

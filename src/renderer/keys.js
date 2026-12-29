@@ -317,6 +317,7 @@ const Help = {
       const now = Keys.termStyle();
       return el('span.seg.style-seg', Object.entries(TERM_STYLES).map(([m, s]) => el('button' + (m === now ? '.on' : ''), { type: 'button', dataset: { style: m }, title: '터미널 단축키를 한 번에 바꾸기', onclick: () => { Keys.setTermStyle(m); draw(); } }, s.label)));
     };
+    const changed = () => KEY_ACTIONS.filter((a) => Keys.isCustom(a.id)).length;
     const draw = () => {
       wrap.innerHTML = '';
       wrap.append(el('div.hint.keys-extra', { style: { marginBottom: '8px' } }, '키를 바꾸려면 "+ 키" 를 누르고 원하는 조합을 누르세요. 칩의 ✕ 로 지울 수 있습니다. 터미널에 커서가 있을 때 ⌨ 표시 동작은 Shift 를 더 눌러야 합니다 (예: Ctrl+Shift+W) — 셸 단축키와 겹치지 않게.'));
@@ -336,7 +337,10 @@ const Help = {
       }
       wrap.append(table,
         el('div.inline.keys-extra', { style: { marginTop: '10px' } },
-          el('button.btn.small', { type: 'button', onclick: () => { Settings.set('keys', {}); draw(); toast('모든 단축키를 기본값으로 되돌렸습니다.', 'ok', 1800); } }, '모두 기본값으로')),
+          el('button.btn.small', { type: 'button', disabled: !changed(), title: changed() ? '' : '바꾼 단축키가 없습니다', onclick: async () => {
+            if (!(await confirmBox('모두 기본값으로', `직접 바꾼 단축키 ${changed()}개가 ${hot('사라지고')} 처음 값으로 돌아갑니다.`, { ok: '기본값으로', danger: true }))) return;
+            Settings.set('keys', {}); draw(); toast('모든 단축키를 기본값으로 되돌렸습니다.', 'ok', 1800);
+          } }, '모두 기본값으로')),
         el('h3.keys-extra', { style: { marginTop: '16px' } }, '바꿀 수 없는 키'),
         el('div.keys-table', KEY_FIXED.map(([g, k, d]) => el('div.keys-row', el('span.keys-label', d), el('div.keys-chips', el('kbd', k)), el('span.muted.small', g)))));
       if (drawn) onDraw(); // 키를 바꿔 다시 그려도 찾던 줄만 보이게

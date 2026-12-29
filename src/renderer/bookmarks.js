@@ -36,7 +36,7 @@ const Bookmarks = {
         const line1 = el('div.inline', lab, pth,
           el('button.icon-btn.tiny', { type: 'button', title: '위로', disabled: i === 0, onclick: () => { items.splice(i - 1, 0, items.splice(i, 1)[0]); draw(); } }, '▲'),
           el('button.icon-btn.tiny', { type: 'button', title: '아래로', disabled: i === items.length - 1, onclick: () => { items.splice(i + 1, 0, items.splice(i, 1)[0]); draw(); } }, '▼'),
-          el('button.icon-btn.tiny', { type: 'button', title: '삭제', onclick: () => { items.splice(i, 1); draw(); } }, '✕'));
+          el('button.icon-btn.tiny.del', { type: 'button', title: '삭제', onclick: () => { items.splice(i, 1); draw(); } }, '✕'));
         let line2 = null;
         if (opts.remote) {
           const loc = el('input.input.bm-local', { value: b.local || '', placeholder: '같이 열 내 PC 폴더 (선택) — 고르면 왼쪽 내 PC 패널도 그 폴더로 이동' });

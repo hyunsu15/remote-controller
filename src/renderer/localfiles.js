@@ -418,7 +418,7 @@ class LocalFilesTab {
       } },
       fav && index > 0 && { label: '위로', action: () => { list.splice(index - 1, 0, list.splice(index, 1)[0]); this.setFavs(list); } },
       fav && index < list.length - 1 && { label: '아래로', action: () => { list.splice(index + 1, 0, list.splice(index, 1)[0]); this.setFavs(list); } },
-      fav && { label: '즐겨찾기에서 빼기 (폴더는 그대로)', danger: true, action: () => this.setFavs(list.filter((x) => x.path !== fav.path)) },
+      fav && { label: '즐겨찾기에서 빼기 (폴더는 그대로)', action: () => this.setFavs(list.filter((x) => x.path !== fav.path)) },
       hideable && { label: hidden ? '↺ 다시 보이기' : '－ 이 항목 숨기기', action: () => this.setHiddenPlaces([p.path], !hidden) },
       p.recent && { label: '최근 공유 폴더 목록에서 빼기', action: () => { NetShare.forget(p.path); this.renderSide(); } },
       NetShare.isUnc(p.path) && { label: '🔑 다른 계정으로 로그인…', action: () => NetShare.open(this.activePane, { path: NetShare.root(p.path) || p.path, error: '로그인 정보를 넣어 주세요.' }) },

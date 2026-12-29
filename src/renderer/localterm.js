@@ -146,7 +146,7 @@ class LocalTerm extends TerminalTab {
   /** 실행 중인 명령이 있으면 끝내도 되는지 묻는다 */
   async okToKill(title, ok) {
     if (!(await this.busy())) return true;
-    return confirmBox(title, `${this.label}\n\n이 터미널에서 명령이 실행 중입니다. 계속하면 그 명령도 끝납니다.`, { ok });
+    return confirmBox(title, `${this.label}\n\n이 터미널에서 명령이 실행 중입니다. 계속하면 ${hot('그 명령도 끝납니다')}.`, { ok, danger: true });
   }
 
   async askReconnect() { if (await this.okToKill('터미널 다시 열기', '다시 열기')) return this.reconnect(); }
@@ -255,8 +255,8 @@ class LocalTerms {
     const on = await Promise.all(this.terms.map((t) => t.busy()));
     const list = this.terms.filter((_t, i) => on[i]);
     if (!list.length) return true;
-    return confirmBox(title, list.length === 1 ? '내 PC 터미널에서 명령이 실행 중입니다. 계속하면 그 명령도 끝납니다.'
-      : `내 PC 터미널 ${list.length}개에서 명령이 실행 중입니다. 계속하면 그 명령도 모두 끝납니다.`, { ok });
+    return confirmBox(title, list.length === 1 ? `내 PC 터미널에서 명령이 실행 중입니다. 계속하면 ${hot('그 명령도 끝납니다')}.`
+      : `내 PC 터미널 ${list.length}개에서 명령이 실행 중입니다. 계속하면 ${hot('그 명령도 모두 끝납니다')}.`, { ok, danger: true });
   }
 
   async onClose() {
@@ -410,11 +410,11 @@ class LocalTerms {
       this.splitItem(),
       '-',
       L.both && { label: `🔗 폴더 자동으로 맞추기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
-      ...dock.filter((x) => !x.danger),
+      ...dock.filter((x) => !x.last),
       '-',
       ...t.zoomItems(),
       '-',
-      ...dock.filter((x) => x.danger),
+      ...dock.filter((x) => x.last),
     ];
   }
 }
@@ -446,7 +446,7 @@ class LocalDock extends Dock {
     const top = DockPrefs.termPos === 'top', n = this.panel ? this.panel.terms.length : 0;
     return [
       this.both && { label: top ? '⇅ 터미널을 아래로' : '⇅ 터미널을 위로', action: () => this.setTermPos(top ? 'bottom' : 'top') },
-      { label: n > 1 ? `⏏ 터미널 ${n}개 모두 끄기` : '⏏ 터미널 끄기', danger: true, action: () => this.close() },
+      { label: n > 1 ? `⏏ 터미널 ${n}개 모두 끄기` : '⏏ 터미널 끄기', danger: true, last: true, action: () => this.close() },
     ].filter(Boolean);
   }
 
