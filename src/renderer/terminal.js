@@ -365,7 +365,9 @@ class TerminalTab {
     if (!this.termId || this.state !== 'open') return toast('터미널이 연결되어 있지 않습니다.', 'error');
     this.scriptName = sc.name;
     try {
-      await api.call('term:runScript', this.termId, { id: sc.id, name: sc.name, content: sc.content, responders: sc.responders || [], useDefault: sc.useDefault !== false });
+      const answers = sc.answers || await Deploy.askAnswers(await api.call('scripts:asks', sc), '📜 ' + sc.name);
+      if (!answers) return;
+      await api.call('term:runScript', this.termId, { answers, id: sc.id, name: sc.name, content: sc.content, responders: sc.responders || [], useDefault: sc.useDefault !== false });
       this.term.focus();
     } catch (err) { toast('스크립트 실행 실패: ' + err.message, 'error', 6000); }
   }

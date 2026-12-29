@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const enc = require('./encoding');
 const { tempDir } = require('./localfs');
-const { parseDeploy, isDeploy, EXAMPLE, BUILD_EXAMPLE } = require('./deploysteps');
+const { parseDeploy, isDeploy, isLocalAnswer, EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
 
 const WIN = process.platform === 'win32';
 const DEFAULT_INTERP = WIN ? 'cmd' : 'bash';
@@ -207,6 +207,7 @@ function defaultScripts() {
     },
     { id: crypto.randomUUID(), ...EXAMPLE }, // 배포 단계 예제
     { id: crypto.randomUUID(), ...BUILD_EXAMPLE },
+    { id: crypto.randomUUID(), ...SQL_EXAMPLE },
     !WIN ? {
       id: crypto.randomUUID(), name: '예제) 내 PC 의 bash 에서 비밀번호 받기', kind: 'local', useDefault: true, interp: 'bash',
       content: [
@@ -235,20 +236,34 @@ function defaultScripts() {
 /**
  * {password} {pw:라벨} {user} {host} {port}
  * {pw:라벨} 은 대상 프로파일의 비밀번호 목록에서 이름으로 찾는다. ({vault:라벨} 도 같은 뜻으로 허용)
+ * {ask:이름} 은 실행할 때 사용자가 입력한 값 (answers). 저장하지 않는다
  */
-function makeResolver({ profile, password, store }) {
+function makeResolver({ profile, password, store, answers }) {
   const byLabel = (label) => {
     const c = profile && Array.isArray(profile.candidates) ? profile.candidates.find((x) => x.label === label) : null;
     return c ? c.password : null;
   };
-  return (s) => String(s || '').replace(/\{(password|user|host|port|(?:pw|vault):[^}]+)\}/g, (m, k) => {
+  return (s) => String(s || '').replace(/\{(password|user|host|port|(?:pw|vault|ask):[^}]+)\}/g, (m, k) => {
     if (k === 'password') return password || '';
     if (k === 'user') return (profile && profile.username) || '';
     if (k === 'host') return (profile && profile.host) || '';
     if (k === 'port') return String((profile && profile.port) || '');
+    if (k.startsWith('ask:')) { const v = (answers || {})[k.slice(4).trim()]; return v == null ? m : v; }
     if (/^(pw|vault):/.test(k)) { const v = byLabel(k.slice(k.indexOf(':') + 1).trim()); return v == null ? m : v; }
     return m;
   });
+}
+
+/** 실행할 때 물어볼 것들의 이름 ({ask:이름}, 겹치면 한 번만) */
+function asksOf(script) {
+  const text = [...String(script.content || '').split(/\r?\n/).filter((l) => !/^\s*#/.test(l)), ...(script.responders || []).map((r) => (r && r.response) || '')].join('\n');
+  return [...new Set([...text.matchAll(/\{ask:([^}]+)\}/g)].map((m) => m[1].trim()))];
+}
+
+/** 물어본 값이 다 있는지. 없으면 {ask:…} 글자가 그대로 입력되므로 시작하지 않는다 */
+function needAnswers(script, why = '') {
+  const no = asksOf(script).filter((k) => !(script.answers && script.answers[k]));
+  if (no.length) throw new Error(`실행할 때 입력해야 하는 값이 있습니다: ${no.join(', ')}${why}`);
 }
 
 /* ---------------- 자동 응답 ---------------- */
@@ -419,7 +434,7 @@ class Automation {
           case 'timeout': this.timeoutMs = Math.max(1, parseFloat(s.arg) || 120) * 1000; break;
           case 'idle': this.idleMs = Math.max(50, parseFloat(s.arg) * 1000 || 400); break;
           case 'prompt': this.promptRe = toRegex(s.arg); break;
-          case 'expect': this.responder.add(s.pattern, s.response); break;
+          case 'expect': if (!isLocalAnswer(this.steps, i)) this.responder.add(s.pattern, s.response); break;
           case 'echo': this.report('info', { message: this.resolve(s.arg).replace(/\{password\}/g, '') }); break;
           case 'wait': {
             const re = toRegex(s.arg);
@@ -633,4 +648,4 @@ function splitArgs(s) {
   return out;
 }
 
-module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, parseSteps, toRegex, INTERP, DEFAULT_INTERP, stripAnsi, findBash };
+module.exports = { ScriptStore, Automation, LocalRun, Responder, makeResolver, asksOf, needAnswers, parseSteps, toRegex, INTERP, DEFAULT_INTERP, stripAnsi, findBash };

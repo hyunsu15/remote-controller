@@ -7,10 +7,12 @@ require('../src/main/ssh2-patch');
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const { startServer } = require('./sftp-server');
 const { KnownHosts, TerminalSession } = require('../src/main/ssh');
-const { Automation, makeResolver, parseSteps, ScriptStore } = require('../src/main/scripts');
+const { Automation, makeResolver, asksOf, parseSteps, ScriptStore } = require('../src/main/scripts');
 const { Scheduler } = require('../src/main/scheduler');
 const { BackupStore } = require('../src/main/backups');
 const { DeployRuns } = require('../src/main/deploy');
+const { localRules, isLocalAnswer } = require('../src/main/deploysteps');
+const { settled } = require('../src/main/localterm');
 
 const PASS = '테스트pw', DAY = 86400000;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-dep-'));
@@ -247,6 +249,33 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     assert.deepEqual([e.status, e.local.status, e.servers[0].status], ['stopped', 'stopped', 'skipped']);
     assert.throws(() => process.kill(+get(proj, 'pid.txt'), 0), '빌드 프로그램이 남아 있음');
   });
+  // sqlplus 흉내: 화면(터미널)이 없으면 비밀번호를 묻지 못하고도 성공(0)으로 끝난다. 실제 sqlplus 도 그럴 수 있다
+  fs.writeFileSync(path.join(proj, 'sqlplus.js'), `const fs = require('fs');
+    if (!process.stdin.isTTY) { console.log('Enter password: '); process.exit(0); }
+    process.stdout.write('SQL*Plus: Release 19\\n\\nEnter password: '); process.stdin.setRawMode(true);
+    let s = ''; process.stdin.on('data', (d) => { s += d; if (!/[\\r\\n]/.test(s)) return;
+      if (s.trim() !== 'tiger!&%1') { console.log('\\nERROR:\\nORA-01017: ' + s.trim()); process.exit(1); }
+      fs.writeFileSync('result.csv', 'ID,이름\\n1,홍길동\\n'); console.log('\\n연결되었습니다. ' + s.trim()); process.exit(0); });`);
+  const sql = `@expect (?i)(password|비밀번호).*: => {ask:DB 비밀번호}\n@local cd ${proj}\n@local ${node} -e "require('fs').rmSync('result.csv',{force:true})"\n@local ${node} sqlplus.js\n@upload ${path.join(proj, 'result.csv')} => /opt/result.csv\necho 끝`;
+  const viaWindow = async (content, answers) => {
+    const sc = { name: 'sql', content, answers }, ps = [store.getFull('a')], v = runs.begin({ script: sc, profiles: ps, trigger: 'window' });
+    let err = null; try { await runs.prepare(runs.get(v.id), sc, ps); } catch (e) { err = e.message; }
+    return { err, end: runs.finish(v.id), file: fs.readFileSync(runs.file(v.id), 'utf8') };
+  };
+  await t('비밀번호를 묻는 명령(sqlplus): 실행할 때 입력한 값으로 답하고, 어디에도 남기지 않음', async () => {
+    let r = await viaWindow(sql, { 'DB 비밀번호': 'tiger!&%1' });
+    assert.equal(r.err, null); assert.equal(get(proj, 'result.csv'), 'ID,이름\n1,홍길동\n'); assert(/연결되었습니다/.test(r.end.local.out) && /Enter password/.test(r.end.local.out), r.end.local.out);
+    assert(!r.file.includes('tiger') && !JSON.stringify(sent).includes('tiger'), '비밀번호가 남음');
+    r = await viaWindow(sql, { 'DB 비밀번호': '틀린비번' }); assert(/종료 코드 1/.test(r.err) && /ORA-01017/.test(r.err) && !r.err.includes('틀린비번'), r.err); assert.equal(get(proj, 'result.csv'), null, '지난 결과가 남아 있지 않음');
+    r = await viaWindow(sql.split('\n').slice(1).join('\n')); assert(/result.csv/.test(r.err), r.err); // 답할 것이 없으면: 파일이 안 생겨 멈춤
+  });
+  await t('실행할 때 묻는 값: 예약에서는 시작하지 않고 알림, 서버에는 그 답을 쓰지 않음', async () => {
+    const n = watch.a.ok, { e, run } = await deploy(sql); assert(!run && /DB 비밀번호/.test(e.runs[0].message) && /예약/.test(e.runs[0].message), e.runs[0].message); assert.equal(watch.a.ok, n);
+    assert.deepEqual(asksOf({ content: '# {ask:주석}\n@expect a => {ask:가}\n@expect b => {ask:나}\n@expect c => {ask:가}', responders: [{ pattern: 'x', response: '{ask:다}' }] }), ['가', '나', '다']);
+    assert.throws(() => parseSteps('@local x {ask:가}'), /@expect/);
+    const s = parseSteps(sql + '\n@expect d => {ask:라}'), on = s.map((x, i) => (x.t === 'expect' ? isLocalAnswer(s, i) : null)).filter((x) => x !== null); assert.deepEqual(on, [true, false]);
+    assert.equal(localRules(parseSteps('@expect a => {password}\n@expect b => {pw:x}\n@expect c => y\n@local z'), 3).map((x) => x.pattern).join(), 'c');
+  });
   await t('미리 보기: 무엇이 언제 실행되는지, 아직 없는 파일은 빌드한 뒤에 확인', async () => {
     const c = await runs.check({ content: `@local cd ${proj}\n@local a\n@upload ${path.join(proj, '아직.jar')} => /x\n@local b` });
     assert.deepEqual(c.locals, [{ cmd: 'a', once: true }, { cmd: 'b', once: false }]); assert.equal(c.uploads[0].late, true); assert(c.deploy);
@@ -326,7 +355,7 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
   const term = async (content, o = {}) => {
     const s = new TerminalSession('t1', store.getFull('a'), (ch, _i, d) => { if (ch === 'term:data' && o.out) o.out.push(d); });
     await s.open({ ...ctx }, 80, 24); const states = [];
-    const sc = { id: 'q', name: '터미널', content }, res = makeResolver({ profile: s.profile, password: s.password });
+    const sc = { id: 'q', name: '터미널', content, answers: o.answers }, res = makeResolver({ profile: s.profile, password: s.password, answers: o.answers });
     const dep = runs.target({ script: sc, profile: s.profile, session: s, resolve: res, ctx, trigger: 'terminal' });
     const auto = new Automation(s, sc, res, dep.report((st, i) => { states.push([st, i.message]); if (o.on) o.on(st, i, s, auto); }), dep);
     const done = s.runAutomation(auto).then(() => { s.close(); return { states, run: dep.run }; });
@@ -354,6 +383,7 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     let r = await term(`@local cd ${proj}\n@local ${node} build.js 결과.jar\n@upload ${built} => /opt/app.jar`); let d = await r.done;
     assert.equal(d.run.status, 'ok', JSON.stringify(d.states.slice(-1))); assert(/^BUILD/.test(get('a', 'opt/app.jar')));
     try { fs.unlinkSync(path.join(proj, 'pid.txt')); } catch (_) {}
+    r = await term(sql, { answers: { 'DB 비밀번호': 'tiger!&%1' } }); d = await r.done; assert.equal(d.run.status, 'ok', JSON.stringify(d.states.slice(-1))); assert(/홍길동/.test(get('a', 'opt/result.csv')));
     r = await term(`@local cd ${proj}\n@local ${node} build.js x hang`);
     for (let i = 0; i < 100 && !get(proj, 'pid.txt'); i++) await sleep(50);
     const pid = +get(proj, 'pid.txt'); assert(pid); r.auto.stop(); d = await r.done; assert.equal(d.states[d.states.length - 1][0], 'stopped');
@@ -371,6 +401,7 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     const { plan } = await undo(runs.get(run.id)); assert(/알 수 없/.test(plan.servers[0].files[0].unknown)); assert.equal(get('a', 'opt/one.txt'), '1');
   });
 
+  await settled();
   fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 });
   console.log(`\n${pass}개 통과, ${fail}개 실패`);
   process.exit(fail ? 1 : 0);

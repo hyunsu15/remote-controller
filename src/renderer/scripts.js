@@ -16,6 +16,7 @@ const REMOTE_HELP = `한 줄에 명령 하나씩 터미널에 입력합니다. �
 @prompt 패턴             셸 프롬프트 모양 직접 지정 (예: SQL> )
 @echo 메시지             상태 표시줄에 메시지
 치환: {password} = 접속에 성공한 비밀번호, {pw:목록이름} = 서버 비밀번호 목록의 항목, {user} {host} {port}
+      {ask:이름} = 실행할 때 물어보는 값 (저장하지 않음, 예약 실행에서는 쓸 수 없음)
 패턴은 정규식, 앞에 (?i) 를 붙이면 대소문자 무시.
 비밀번호 프롬프트(Password:, 암호:, 비밀번호:)는 "기본 자동 응답"이 켜져 있으면 {password} 로 자동 입력됩니다.
 
@@ -86,6 +87,7 @@ class ScriptsTab {
               { label: '서버 자동화 (SSH 터미널)', action: () => this.newScript('remote') },
               { label: '배포 (백업 → 올리기 → 재시작 → 로그 확인)', action: () => this.newScript('deploy') },
               { label: '빌드 → 접속 → 배포 (내 PC 에서 빌드부터)', action: () => this.newScript('build') },
+              { label: 'SQL*Plus 실행 → 결과 파일을 서버로 보내기', action: () => this.newScript('sql') },
               { label: `내 PC 스크립트 (${PC.win ? 'cmd/ps1/py/js/sh' : 'sh/py/js'})`, action: () => this.newScript('local') },
             ]);
           } }, '+ 새로')),
@@ -297,7 +299,8 @@ class ScriptsTab {
 
   async newScript(kind) {
     if (!(await this.leave())) return;
-    if (kind === 'deploy' || kind === 'build') return this.select({ ...(await api.call('deploy:example', kind === 'build')), name: kind === 'build' ? '새 빌드·배포' : '새 배포', targets: [] });
+    const deploy = { deploy: '새 배포', build: '새 빌드·배포', sql: '새 SQL 결과 보내기' }[kind];
+    if (deploy) return this.select({ ...(await api.call('deploy:example', kind)), name: deploy, targets: [] });
     this.select(kind === 'local'
       ? { name: '새 내 PC 스크립트', kind: 'local', interp: State.info.defaultInterp, content: PC.win ? '@echo off\r\necho %RM_USER%@%RM_HOST%\r\n' : 'echo "$RM_USER@$RM_HOST"\n', useDefault: true, responders: [] }
       : { name: '새 서버 자동화', kind: 'remote', content: '# 한 줄에 명령 하나\n', useDefault: true, responders: [], targets: [] });
@@ -472,10 +475,12 @@ class ScriptsTab {
     try { chk = await api.call('deploy:check', sc, targets.map((p) => p.id)); } catch (e) { return toast('실행하지 않았습니다. ' + e.message, 'error', 8000); }
     if (chk.deploy || (targets.length > 1 && chk.oneByOne)) return Deploy.start(this, sc, targets, chk);
     if (targets.length > 1 && !(await confirmBox('스크립트 실행', runWhere(targets, '📜 ' + sc.name), { ok: `${targets.length}개 서버에서 실행`, careful: true }))) return;
+    const answers = await Deploy.askAnswers(chk.asks, '📜 ' + sc.name);
+    if (!answers) return;
     for (const p of targets) {
       const tab = App.openTerminal(p);
       tab.scriptName = sc.name;
-      this.runWhenOpen(tab, sc);
+      this.runWhenOpen(tab, { ...sc, answers });
     }
     App.numberTabs(); // 탭 설명에 스크립트 이름
   }

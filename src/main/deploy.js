@@ -13,8 +13,8 @@ const posix = path.posix;
 const enc = require('./encoding');
 const { createRemoteFS, normRemote } = require('./remotefs');
 const { serverKey } = require('./editor');
-const { parseSteps, makeResolver, toRegex, stripAnsi } = require('./scripts');
-const { isDeploy, logMark, scanLocal, prepCount, localCwd, localLimit, firstBuild, checkDirs, SHELL_STEPS } = require('./deploysteps');
+const { parseSteps, makeResolver, asksOf, Responder, toRegex, stripAnsi } = require('./scripts');
+const { isDeploy, logMark, scanLocal, prepCount, localCwd, localLimit, localRules, firstBuild, checkDirs, SHELL_STEPS } = require('./deploysteps');
 const { runLocal, cdTarget } = require('./localstep');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -29,12 +29,24 @@ const sameStat = (a, b) => (!a || !b ? !a && !b : a.size === b.size && a.mtime =
 /** 여러 서버를 한 곳씩 차례로 실행할지. 정하지 않았으면 배포 단계가 있을 때만 */
 const oneByOne = (script, steps) => (script.oneByOne == null ? isDeploy(steps) : !!script.oneByOne);
 
-/** 화면·기록에 남길 글에서 이 서버의 비밀번호를 가린다 */
-function redactor(profile, password) {
-  const all = [password, profile.password, profile.passphrase, profile.pendingPw, ...(profile.candidates || []).map((c) => c.password)];
+/** 화면·기록에 남길 글에서 이 서버의 비밀번호와 실행할 때 입력한 값을 가린다 */
+function redactor(profile, password, answers) {
+  const all = [...Object.values(answers || {}), password, profile.password, profile.passphrase, profile.pendingPw, ...(profile.candidates || []).map((c) => c.password)];
   const list = [...new Set(all.filter((x) => x && x.length >= 3))].sort((a, b) => b.length - a.length);
   return (s) => list.reduce((t, x) => t.split(x).join('****'), String(s == null ? '' : s));
 }
+
+/** @local 이 묻는 것에 답하는 함수. 답할 것이 없으면 null (그러면 화면 없이 실행한다) */
+function answerer(steps, i, answers) {
+  const rules = localRules(steps, i);
+  if (!rules.length) return null;
+  const r = new Responder(rules, false, makeResolver({ answers }));
+  return (tail) => r.check(tail);
+}
+
+/** 내 PC 명령이 실패한 까닭. 비밀번호를 묻다가 끝난 것 같으면 어떻게 하는지도 */
+const localFailed = (cmd, code, last, answered) => new Error(`내 PC 명령이 실패했습니다 (종료 코드 ${code}): ${cmd}${last ? ' — ' + last.slice(0, 200) : ''}`
+  + (!answered && /(password|비밀번호|암호)[^:]*:\s*$/i.test(last || '') ? '\n비밀번호를 묻는 명령이면 앞줄에 @expect (?i)password => {ask:비밀번호} 를 적으세요.' : ''));
 
 /** 내 PC 파일의 크기와 SHA-256 */
 async function hashLocal(file) {
@@ -59,7 +71,7 @@ async function learnNames(f, paths) {
 class DeployTarget {
   constructor(runs, run, srv, { script, profile, session, resolve, ctx }) {
     Object.assign(this, { runs, run, srv, script, profile, session, resolve, ctx });
-    this.redact = redactor(profile, session.password);
+    this.redact = redactor(profile, session.password, script && script.answers);
     this.marks = new Map(); // 로그 파일 → 읽기 시작할 곳
     this.last = new Map();  // 서버 경로 → 우리가 마지막으로 본 크기·수정 시간
     this.recs = new Map();
@@ -172,10 +184,11 @@ class DeployTarget {
     if (i < prepCount(steps) || cdTarget(cmd)) return; // 접속하기 전에 했거나, 폴더만 옮기는 줄
     this.echo(cmd, true);
     let last = '';
-    this.local = runLocal(cmd, { cwd: localCwd(steps, i, this.resolve), timeoutMs: localLimit(steps, i), onLine: (l) => { l = stripAnsi(l); if (l.trim()) last = l.trim(); this.echo(l); } });
+    const answer = answerer(steps, i, this.script.answers);
+    this.local = runLocal(cmd, { answer, cwd: localCwd(steps, i, this.resolve), timeoutMs: localLimit(steps, i), onLine: (l) => { l = stripAnsi(l); if (l.trim()) last = l.trim(); this.echo(l); } });
     const code = await this.io(this.local.done).finally(() => { this.local = null; });
     this.note(`내 PC 명령 ${code === 0 ? '성공' : `실패 (종료 코드 ${code})`}: ${cmd}`, code === 0 ? 36 : 31);
-    if (code !== 0) throw new Error(`내 PC 명령이 실패했습니다 (종료 코드 ${code}): ${cmd}${last ? ' — ' + last.slice(0, 200) : ''}`);
+    if (code !== 0) throw localFailed(cmd, code, last, answer);
   }
 
   /** 끝난 뒤 정리. 실패해도 오류를 내지 않는다 */
@@ -511,7 +524,7 @@ class DeployRuns {
       }
     }
     const locals = steps.map((s, i) => ({ cmd: s.arg, once: i < prep, local: s.t === 'local' })).filter((x) => x.local && !cdTarget(x.cmd)).map(({ cmd, once }) => ({ cmd, once }));
-    return { deploy: isDeploy(steps), oneByOne: oneByOne(script, steps), uploads: [...uploads.values()], locals };
+    return { deploy: isDeploy(steps), oneByOne: oneByOne(script, steps), uploads: [...uploads.values()], locals, asks: asksOf(script) };
   }
 
   /** 서버 여러 곳의 실행을 시작한다고 적어 둔다. 서버마다 target() 으로 실행하고, 다 끝나면 finish() */
@@ -544,10 +557,11 @@ class DeployRuns {
     const job = { stopped: false, now: null };
     const todo = steps.slice(0, n).filter((s) => s.t === 'local' && !cdTarget(s.arg));
     const L = run.local = { status: 'running', step: 0, total: todo.length, message: '', out: '', startedAt: Date.now() };
+    const hide = redactor({}, '', script.answers);
     let shown = 0, timer = null;
     const show = () => { clearTimeout(timer); timer = null; shown = Date.now(); this.emit(run); };
     const add = (l, cmd) => {
-      l = stripAnsi(l);
+      l = hide(stripAnsi(l));
       L.out = (L.out + (cmd ? '> ' : '') + l + '\n').slice(-LOCAL_OUT);
       onLine(l, cmd);
       if (!cmd && l.trim()) L.last = l.trim().slice(0, 200);
@@ -560,9 +574,10 @@ class DeployRuns {
           const i = steps.indexOf(s);
           L.step++; L.message = s.arg; L.last = '';
           add(s.arg, true);
-          job.now = runLocal(s.arg, { cwd: localCwd(steps, i), timeoutMs: localLimit(steps, i), onLine: add });
+          const answer = answerer(steps, i, script.answers);
+          job.now = runLocal(s.arg, { answer, cwd: localCwd(steps, i), timeoutMs: localLimit(steps, i), onLine: add });
           const code = await job.now.done;
-          if (code !== 0) throw new Error(`내 PC 명령이 실패했습니다 (종료 코드 ${code}): ${s.arg}${L.last ? ' — ' + L.last : ''}`);
+          if (code !== 0) throw localFailed(s.arg, code, L.last, answer);
         }
         await this.check(script, profiles, { built: true }); // 올릴 파일이 정말 만들어졌는지
         Object.assign(L, { status: 'ok', message: '' });

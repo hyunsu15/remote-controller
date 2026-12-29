@@ -124,6 +124,15 @@ async function settled(ms = 1500) {
   await new Promise((r) => setTimeout(r, 30)); // 알린 스레드가 마저 끝나게
 }
 
+/** 화면이 있는 것처럼 프로그램을 실행한다 (위의 세 가지를 챙겨서) */
+function spawnPty(file, args, opts) {
+  const p = require('node-pty').spawn(file, args, { name: 'xterm-256color', ...opts });
+  noLateKill(p);
+  quietWorker(p);
+  watchExit(p);
+  return p;
+}
+
 const EXIT_WAIT = 10000; // 입력한 지 이 안에 끝나면 그 입력(exit)으로 끝낸 것으로 본다
 
 class LocalTerminal {
@@ -146,8 +155,7 @@ class LocalTerminal {
   }
 
   open(shellId, cols, rows, cwd) {
-    let pty;
-    try { pty = require('node-pty'); } catch (e) { throw new Error('이 PC 에서 터미널을 열 수 없습니다: ' + e.message.split('\n')[0]); }
+    try { require('node-pty'); } catch (e) { throw new Error('이 PC 에서 터미널을 열 수 없습니다: ' + e.message.split('\n')[0]); }
     const list = shells();
     const sh = list.find((x) => x.id === shellId) || list[0];
     if (!sh) throw new Error('이 PC 에서 쓸 셸(zsh, bash, fish)을 찾지 못했습니다.');
@@ -155,13 +163,8 @@ class LocalTerminal {
     try { if (cwd && fs.statSync(cwd).isDirectory()) dir = cwd; } catch (_) {}
     if (sh.id === 'cmd' && isUnc(dir)) { later = dir; dir = os.homedir(); }
     try {
-      this.pty = pty.spawn(sh.file, sh.args, {
-        name: 'xterm-256color', cols: cols || 120, rows: rows || 30, cwd: dir, env: shellEnv(sh.env),
-      });
+      this.pty = spawnPty(sh.file, sh.args, { cols: cols || 120, rows: rows || 30, cwd: dir, env: shellEnv(sh.env) });
     } catch (e) { throw new Error(`${sh.label} 을(를) 실행하지 못했습니다: ${e.message}`); }
-    noLateKill(this.pty);
-    quietWorker(this.pty);
-    watchExit(this.pty);
     this.shell = sh;
     let tail = '';
     this.pty.onData((s) => {
@@ -227,4 +230,4 @@ class LocalTerminal {
   }
 }
 
-module.exports = { LocalTerminal, settled, shells, cdCommand };
+module.exports = { LocalTerminal, spawnPty, settled, shells, cdCommand };

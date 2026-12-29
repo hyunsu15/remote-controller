@@ -18,7 +18,7 @@ const { LocalTerminal, shells: localShells } = require('./localterm');
 const { TransferManager } = require('./transfer');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
-const { ScriptStore, Automation, LocalRun, makeResolver, INTERP, DEFAULT_INTERP } = require('./scripts');
+const { ScriptStore, Automation, LocalRun, makeResolver, asksOf, needAnswers, INTERP, DEFAULT_INTERP } = require('./scripts');
 const { Scheduler } = require('./scheduler');
 const opener = require('./opener');
 const { withHint } = require('./errors');
@@ -26,7 +26,7 @@ const { RemoteEdits } = require('./editor');
 const { registerTextEditor } = require('./texteditor');
 const { BackupStore } = require('./backups');
 const { DeployRuns } = require('./deploy');
-const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE } = require('./deploysteps');
+const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
 
 let win = null;
 let store, knownHosts, transfers, scriptStore, scheduler, backups, deploys;
@@ -604,9 +604,10 @@ function registerIpc() {
       if (t.automation) throw new Error('이미 스크립트가 실행 중입니다.');
     };
     ready();
+    needAnswers(script);
     await deploys.check(script, [t.profile], { built: !!runId }); // 문법과 올릴 내 PC 파일을 먼저 확인
     ready(); // 확인하는 사이에 끊겼을 수 있음
-    const resolve = makeResolver({ profile: t.profile, password: t.password, store });
+    const resolve = makeResolver({ profile: t.profile, password: t.password, store, answers: script.answers });
     const status = (state, info) => send('script:status', termId, { state, ...info });
     const dep = deploys.target({ script, runId, profile: t.profile, session: t, resolve, trigger: 'terminal', ctx: sshCtx() }); // 배포 단계가 없으면 null
     const auto = new Automation(t, script, resolve, dep ? dep.report(status) : status, dep);
@@ -624,7 +625,8 @@ function registerIpc() {
   handle('deploy:fail', (runId, pid, message) => deploys.fail(runId, pid, message));
   handle('deploy:finish', (runId) => deploys.finish(runId));
   handle('deploy:list', (scriptId) => deploys.list(scriptId));
-  handle('deploy:example', (build) => (build ? BUILD_EXAMPLE : DEPLOY_EXAMPLE));
+  handle('scripts:asks', (script) => asksOf(script));
+  handle('deploy:example', (kind) => ({ build: BUILD_EXAMPLE, sql: SQL_EXAMPLE })[kind] || DEPLOY_EXAMPLE);
   handle('deploy:plan', (runId, pids, overrides) => deploys.plan(runId, pids, overrides));
   handle('deploy:rollback', (planId, picks) => deploys.rollback(planId, picks));
 

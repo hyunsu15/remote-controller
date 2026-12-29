@@ -8,7 +8,7 @@
  */
 const fs = require('fs');
 const { TerminalSession } = require('./ssh');
-const { Automation, LocalRun, makeResolver, stripAnsi } = require('./scripts');
+const { Automation, LocalRun, makeResolver, needAnswers, stripAnsi } = require('./scripts');
 const { redactor } = require('./deploy');
 
 const LATE_MS = 60 * 60 * 1000;
@@ -157,6 +157,7 @@ class Scheduler {
     const profiles = targets.map((id) => { try { return this.store.getFull(id); } catch (_) { return { id, name: id }; } });
     let chk, run = null;
     try {
+      needAnswers(sc, '. 예약과 백그라운드 실행에서는 물어볼 수 없으니, 스크립트 창에서 실행하세요.');
       chk = await this.deploys.check(sc, profiles.filter((p) => p.host));
       if (chk.deploy || (chk.oneByOne && targets.length > 1)) run = this.deploys.begin({ script: sc, profiles, trigger });
     } catch (e) { return [{ target: '-', status: 'error', message: e.message + '\n(서버에는 접속하지 않았습니다)', output: '' }]; }

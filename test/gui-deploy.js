@@ -67,6 +67,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
 
   // 배포 스크립트 새로 만들기 + 단계 넣기
   await js(`${S}.newScript('build').then(() => true)`); check('+ 새로 → 빌드 → 접속 → 배포 예시', await js(`/^@local cd /m.test(${area}.value) && /^@upload /m.test(${area}.value) && ${S}.cur.name === '새 빌드·배포'`)); await shot('21-build-template');
+  await js(`${S}.newScript('sql').then(() => true)`); check('+ 새로 → SQL*Plus 예시', await js(`/^@local sqlplus /m.test(${area}.value) && /^@upload /m.test(${area}.value)`)); await shot('23-sql-template');
   await js(`${S}.newScript('deploy').then(() => true)`); check('+ 새로 → 배포', await js(`${area}.value.includes('@upload') && ${S}.cur.name === '새 배포'`)); await shot('01-template');
   await type('# 화면 배포\n\necho restart'); await js(`${area}.setSelectionRange(8, 8); true`);
   await click('.sc-under .btn', '배포 단계 추가'); await opened('배포 단계 추가'); await click('.modal .btn', '폴더…'); await until(`${top}.querySelector('.dep-line').textContent.includes('내 화면')`);
@@ -174,6 +175,17 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('빌드 실패: 서버는 시작 안 함, 출력이 보임', (await rows())[0] === '내 PC:✘ 실패' && (await rows()).slice(1).every((x) => /시작 안 함/.test(x)) && await terms() === 0 && await js(`${S}.deployEl.querySelector('.dep-out').offsetHeight`) > 20, await rows()); await shot('19-build-failed'); await tidy('빌드 진행 상황', `${S}.deployEl`, '.dep-head > *, .dep-st, .dep-name, .dep-msg, button, .dep-out');
   await type(build('src.txt')); await run(); await opened('배포'); await btn('배포 시작'); await until(`${S}.deployEl.querySelector('.dep-head b.ok')`, 25000);
   check('빌드 → 올리기 → 명령까지 완료', (await rows()).every((x) => /완료/.test(x)) && get(0, 'www/app.txt') === '빌드한 것', await rows()); await shot('20-build-ok'); await closeTerms(); await clear();
+  // 명령이 비밀번호를 물을 때: 시작 창에서 입력받아 답한다
+  const win32 = process.platform === 'win32';
+  fs.writeFileSync(path.join(local, win32 ? 'ask.cmd' : 'ask.sh'), win32 ? '@echo off\r\nset /p PW=Enter password: \r\nif not "%PW%"=="tiger" exit /b 1\r\necho a,b> result.csv\r\n' : 'printf "Enter password: "; read -r PW; [ "$PW" = tiger ] || exit 1; echo a,b > result.csv\n');
+  await type(`@expect (?i)password.*: => {ask:DB 비밀번호}\n@local cd ${local}\n@local ${win32 ? '.\\ask.cmd' : 'sh ask.sh'}\n@upload ${path.join(local, 'result.csv')} => /www/`);
+  await run(); await opened('배포'); await btn('배포 시작'); check('비밀번호를 비우면 시작하지 않음', await until(`${top}.querySelector('.field-err')`));
+  await field('DB 비밀번호', 'tiger'); await shot('22-ask'); await tidy('물어보는 값이 있는 시작 창', DLG, 'button, input, .dep-ups > div, .hint, li, .form-label'); await btn('배포 시작'); await until(`${S}.deployEl.querySelector('.dep-head b.ok')`, 25000);
+  check('입력한 비밀번호로 답하고 결과를 올림', /a,b/.test(get(0, 'www/result.csv') || '') && !(await js(`${S}.deployEl.textContent`)).includes('tiger'), await js(`${S}.deployEl.textContent`)); await closeTerms(); await clear();
+  await js(`App.openTerminal(Profiles.byId('a')); true`); await until(`App.active.kind === 'term' && App.active.ready`); fs.unlinkSync(path.join(roots[0], 'www/result.csv'));
+  await js(`(async () => { App.active.runScript((await api.call('scripts:list')).find(x => x.name === '새 배포')); return true; })()`); await until(`${top}.querySelector('input[type=password]')`); await field('DB 비밀번호', 'tiger'); await btn('▶ 실행'); await gone();
+  for (let i = 0; i < 100 && !get(0, 'www/result.csv'); i++) await new Promise((r) => setTimeout(r, 100)); check('터미널에서 실행할 때도 물어봄', /a,b/.test(get(0, 'www/result.csv') || '')); await closeTerms(); await clear(); await js(`App.activate(${S}); true`);
+  check('비밀번호를 저장하지 않음', !fs.readFileSync(path.join(ud, 'scripts.json'), 'utf8').includes('tiger'));
   await type(deployText); await js(`${S}.save(true).then(() => true)`);
 
   // 접속 취소는 실패로

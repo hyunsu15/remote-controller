@@ -1,7 +1,9 @@
 'use strict';
 /**
  * 배포 스크립트의 @local: 내 PC 에서 명령 한 줄을 실행한다 (빌드 등).
- * 윈도우는 cmd, 맥·리눅스는 로그인 셸로 실행한다. 입력은 받지 않는다 (묻는 명령이 멈춰 있지 않게).
+ * 윈도우는 cmd, 맥·리눅스는 로그인 셸로 실행한다. 보통은 입력을 받지 않는다 (묻는 명령이 멈춰 있지 않게).
+ * 물음에 답할 것(@expect)이 있으면 진짜 터미널처럼 실행한다: sqlplus 같은 프로그램은 화면이 없으면
+ * 비밀번호를 묻지 않거나, 로그인에 실패해도 성공으로 끝난다.
  */
 const fs = require('fs');
 const os = require('os');
@@ -33,12 +35,13 @@ function resolveDir(cwd, to) {
 
 /**
  * 실행. { done: Promise<종료 코드>, stop() }. onLine(글) 은 줄마다.
- * 시간이 지나거나 stop() 하면 딸린 프로그램까지 끝낸다
+ * 시간이 지나거나 stop() 하면 딸린 프로그램까지 끝낸다. answer(지금까지의 글) → 입력할 글 또는 null
  */
-function runLocal(cmd, { cwd, timeoutMs, onLine }) {
+function runLocal(cmd, { cwd, timeoutMs, onLine, answer }) {
   if (!fs.existsSync(cwd)) return { done: Promise.reject(new Error(`내 PC 에 이 폴더가 없습니다: ${cwd}`)), stop() {} };
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  if (answer) return runTty(cmd, { cwd, env, timeoutMs, onLine, answer });
   const child = WIN
     ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${cmd}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'pipe'] })
     : spawn(process.env.SHELL || '/bin/sh', ['-lc', cmd], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -71,6 +74,45 @@ function runLocal(cmd, { cwd, timeoutMs, onLine }) {
     child.on('close', (code, sig) => end(code == null ? `신호 ${sig}` : code));
     // 빌드 도구가 뒤에 남긴 프로그램(데몬)이 출력을 잡고 있어도 끝난 것으로 본다
     child.on('exit', (code, sig) => setTimeout(() => end(code == null ? `신호 ${sig}` : code), 1000));
+  });
+  return { done, stop() { stopped = true; kill(); } };
+}
+
+/** 터미널이 보낸 한 줄 → 글자만. 윈도우는 줄바꿈 대신 커서를 옮기기도 한다 */
+function plain(s) {
+  return s.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[(\d*)C/g, (_, n) => ' '.repeat(Math.min(500, +n || 1)))
+    .replace(/\x1b\[\d*(;\d*)?H/g, '\n').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b[()][A-Z0-9]/g, '');
+}
+
+function runTty(cmd, { cwd, env, timeoutMs, onLine, answer }) {
+  const { spawnPty } = require('./localterm');
+  const opt = { cwd, env, cols: 500, rows: 50 }; // 긴 줄이 꺾이지 않게 넓게
+  let p, stopped = false;
+  try {
+    p = WIN ? spawnPty(process.env.ComSpec || 'cmd.exe', `/d /s /c "${cmd}"`, opt) : spawnPty(process.env.SHELL || '/bin/sh', ['-lc', cmd], opt);
+  } catch (e) { return { done: Promise.reject(new Error(`내 PC 에서 명령을 시작하지 못했습니다: ${e.message.split('\n')[0]}`)), stop() {} }; }
+  const kill = () => { try { p.kill(); } catch (_) {} };
+  const done = new Promise((resolve, reject) => {
+    let rest = '', tail = '', over = false;
+    const show = (s) => { for (const l of plain(s).split(/[\r\n]+/)) if (l.trim()) onLine(l.trimEnd()); };
+    const timer = setTimeout(() => { end(null, new Error(`내 PC 명령이 ${Math.round(timeoutMs / 1000)}초 안에 끝나지 않아 멈췄습니다: ${cmd}`)); kill(); }, timeoutMs);
+    const end = (code, err) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      show(rest);
+      if (stopped) reject(new Error('stopped')); else if (err) reject(err); else resolve(code);
+    };
+    p.onData((d) => {
+      if (over) return;
+      rest += d;
+      const nl = rest.lastIndexOf('\n');
+      if (nl >= 0) { show(rest.slice(0, nl)); rest = rest.slice(nl + 1); }
+      tail = (tail + d).slice(-4000);
+      const a = answer(plain(tail));
+      if (a != null) { tail = ''; setTimeout(() => { try { if (!over) p.write(a); } catch (_) {} }, 80); }
+    });
+    p.onExit(({ exitCode, signal }) => end(signal ? `신호 ${signal}` : exitCode));
   });
   return { done, stop() { stopped = true; kill(); } };
 }
