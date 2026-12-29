@@ -106,7 +106,7 @@ class TailTab {
       if (again) this.mark('다시 연결됨 — 끊긴 동안의 줄은 빠졌을 수 있습니다');
     } catch (e) {
       this.setStatus('closed', '연결 실패');
-      this.mark('연결 실패: ' + e.message);
+      this.mark('연결 실패: ' + plainAuth(e.message));
       if (!isAuthError(e.message)) this.retry.start();
     }
   }

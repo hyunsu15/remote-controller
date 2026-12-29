@@ -1496,16 +1496,19 @@ class FilesTab {
   /** 서버 칸에 연결하지 못한 이유와 다음에 할 일을 보여 준다. msg 가 없으면 사용자가 취소한 것 */
   showFail(msg, note) {
     const p = this.profile;
-    const [first, ...hint] = Profiles.failText(p, String(msg || '')).split('\n');
-    const [head, raw] = splitErr(first);
+    const { title, why, steps, hint = [], raw } = msg ? Profiles.failInfo(p, String(msg)) : { title: '연결을 취소했습니다' };
+    // 처음 연결하는 서버가 안 되면 적은 정보가 틀렸을 때가 많고, 되던 서버면 잠깐 안 되는 것일 때가 많다
+    const fixFirst = !!msg && !p.temp && !Profiles.everConnected(p);
+    const again = el('button.btn' + (fixFirst ? '' : '.primary'), { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결');
+    // 바로 연결(저장 안 한 주소)은 고칠 정보가 없다
+    const fix = p.temp ? null : el('button.btn' + (fixFirst ? '.primary' : ''), { type: 'button', title: '주소·포트·사용자·비밀번호를 고칩니다. 저장하면 바로 다시 연결합니다', onclick: () => this.fixServer() }, '✎ 서버 정보 고치기');
     this.remote.overlay.replaceChildren(el('div.conn-fail', { role: 'alert' },
-      el('div.conn-fail-title', msg ? '서버에 연결하지 못했습니다' : '연결을 취소했습니다'),
-      head ? el('div.conn-fail-msg', head) : null,
+      el('div.conn-fail-title', title),
+      why ? el('div.conn-fail-msg', why) : null,
+      steps ? el('ol.conn-fail-steps', steps.map((s) => el('li', s))) : null,
       hint.length ? el('div.conn-fail-hint', hint.join('\n')) : null,
-      el('div.conn-fail-btns',
-        el('button.btn.primary', { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결'),
-        // 바로 연결(저장 안 한 주소)은 고칠 정보가 없다
-        p.temp ? null : el('button.btn', { type: 'button', title: '주소·포트·사용자·비밀번호를 고칩니다. 저장하면 바로 다시 연결합니다', onclick: () => this.fixServer() }, '✎ 서버 정보 고치기')),
+      el('div.conn-fail-btns', fixFirst ? [fix, again] : [again, fix],
+        steps ? el('button.btn', { type: 'button', title: '주소와 오류를 복사합니다. 비밀번호와 사용자 이름은 들어가지 않습니다', onclick: () => api.call('clip:write', Profiles.failReport(p, msg)).then(() => toast('오류 내용을 복사했습니다.', 'info', 1500)) }, '⧉ 오류 내용 복사') : null),
       note ? el('div.muted.small', note) : null,
       raw ? el('details.conn-fail-raw', el('summary', '자세히'), el('code', raw)) : null));
     this.remote.overlay.classList.remove('hidden');
@@ -1582,7 +1585,7 @@ class FilesTab {
       // 인증 실패는 다시 시도하지 않는다
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
       this.showFail(e.message, wait > 0 ? `${wait}초 후 자동으로 다시 연결합니다.` : '');
-      if (!wait && !this.remote.el.offsetParent) toast('연결 실패: ' + e.message, 'error', 6000); // 다른 탭을 보고 있을 때만
+      if (!wait && !this.remote.el.offsetParent) toast('연결 실패: ' + plainAuth(e.message), 'error', 6000); // 다른 탭을 보고 있을 때만
     }
   }
 

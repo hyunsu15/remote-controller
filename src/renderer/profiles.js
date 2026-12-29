@@ -387,6 +387,7 @@ const Profiles = {
     return override;
   },
   async keepPassword(p, override) {
+    if (!p.temp) localStorage.setItem('connected_' + p.id, '1');
     const w = this.toSave.get(p.id);
     if (!w || w.override !== override) return;
     this.toSave.delete(p.id);
@@ -458,6 +459,29 @@ const Profiles = {
 
   /** 오류 안내글. 바로 연결은 고칠 서버 정보가 없으므로 먼저 저장하라고 안내한다 */
   failText(p, m) { const msg = plainAuth(m); return p.temp ? msg.replace('서버 편집 → 고급 설정에서', '탭 우클릭 → "서버 목록에 저장" 한 뒤 고급 설정에서').replace('서버 편집의 "로그인 방법"에서 키 파일을 고르세요', '다시 연결한 뒤 [🔑 키 파일로 로그인…]을 누르세요') : msg; },
+
+  /** 접속에 성공한 적이 있는 서버인지 (처음이면 적은 주소가 틀렸을 때가 많다) */
+  everConnected(p) { return !!(localStorage.getItem('connected_' + p.id) || localStorage.getItem('lastDir_' + p.id)); },
+
+  /** 연결하지 못했을 때 보일 것. 반환 { title: 무엇이 안 됐는지, why, steps: 확인할 순서(주소·포트 문제일 때), hint, raw: 영어 원문 } */
+  failInfo(p, msg) {
+    const [first, ...hint] = this.failText(p, msg).split('\n');
+    const [head, raw] = splitErr(first);
+    const cloud = isCloud(p), port = p.port || defaultPortOf(p.protocol || 'ssh', p.secure);
+    if (isAuthError(msg)) return { title: '로그인하지 못했습니다', why: head.replace(/^로그인하지 못했습니다(: )?/, ''), hint, raw };
+    if (!/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|연결 거부|연결 시간 초과|주소를 찾을 수 없|서버에 닿지/.test(msg)) return { title: '서버에 연결하지 못했습니다', why: head, hint, raw };
+    const noName = /ENOTFOUND|EAI_AGAIN|주소를 찾을 수 없/.test(msg), usual = { ssh: 'SSH는 보통 22번', ftp: 'FTP는 보통 21번', ftps: 'FTPS는 보통 21번' }[p.protocol || 'ssh'];
+    return {
+      title: noName ? `"${p.host}" 주소를 찾지 못했습니다` : `${p.host}의 ${port}번 포트에 연결하지 못했습니다`, why: head, hint: [], raw,
+      steps: [
+        noName ? '주소의 철자가 맞는지 보세요.' : cloud ? `주소와 포트가 맞는지 보세요. 지금은 ${port}번입니다.` : `주소와 포트가 맞는지 보세요. ${usual}이고, 지금은 ${port}번입니다.`,
+        '회사 안에서만 쓰는 서버라면 VPN이 켜져 있는지 보세요.',
+        '그래도 안 되면 서버 담당자에게 오류 내용을 보내 물어보세요.',
+      ],
+    };
+  },
+  /** 담당자에게 보낼 글 */
+  failReport(p, msg) { return `서버: ${isCloud(p) ? this.fullAddr(p) : `${p.host}:${p.port}`} (${this.protoLabel(p)})\n시각: ${new Date().toLocaleString('ko-KR')}\n오류: ${String(msg).split('\n')[0]}`; },
 
   async askRetryPassword(p, message, used) {
     const user = this.userInput((used && used.username) || p.username || '');

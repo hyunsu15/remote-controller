@@ -512,7 +512,7 @@ class TerminalTab {
         r = await api.call('term:open', p.id, this.term.cols, this.term.rows, override, opts);
       } catch (e) {
         if (!/인증 실패|로그인 실패/.test(e.message)) throw e;
-        this.term.write(`\r\n\x1b[31m[${e.message.split('\n')[0]}]\x1b[0m\r\n`);
+        this.term.write(`\r\n\x1b[31m[${plainAuth(e.message.split('\n')[0])}]\x1b[0m\r\n`);
         const ov = await Profiles.askAfterAuthFail(p, e.message, used);
         if (!ov) throw e;
         this.term.write('\x1b[90m다시 연결 중…\x1b[0m\r\n');
@@ -535,8 +535,8 @@ class TerminalTab {
       this.term.focus();
       if (this.opts.onOpen) this.opts.onOpen(this);
     } catch (e) {
-      const [first, ...hint] = Profiles.failText(p, e.message).split('\n');
-      const [msg, raw] = splitErr(first);
+      const { title, why, steps, hint, raw } = Profiles.failInfo(p, e.message), msg = title + (why ? ` — ${why}` : '');
+      if (steps) hint.push(...steps.map((s, i) => `${i + 1}. ${s}`));
       this.setStatus('closed', '연결 실패');
       // 인증 실패는 다시 시도하지 않는다 (계속 틀리면 서버가 IP 를 막을 수 있음)
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
