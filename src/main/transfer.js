@@ -21,15 +21,17 @@ const path = require('path');
 const posix = path.posix;
 const os = require('os');
 const { safeLocalName, isNetworkFresh } = require('./localfs');
+const { Lanes } = require('./lanes');
+const { AHEAD, CHUNK } = require('./sftpflow');
 const conv = require('./convert');
 const { serverKey } = require('./editor');
 const { Transform, pipeline } = require('stream');
 
 let seq = 0;
 
-// 이어받기 전에 견주는 양: 맨 앞, 그리고 끊긴 곳 바로 앞 (빠른 전송은 1MB 안에서 순서 없이 쓰므로 그만큼은 본다)
+// 이어받기 전에 견주는 양: 맨 앞, 그리고 끊긴 곳 바로 앞 (빠른 전송은 2MB 안에서 순서 없이 쓰므로 그만큼은 본다)
 const HEAD = 64 * 1024;
-const TAIL = 1024 * 1024;
+const TAIL = AHEAD * CHUNK;
 // 함께 보내는 파일들의 크기 합. 큰 파일은 하나로도 회선을 다 쓰므로 혼자 보낸다
 const TOGETHER = 4 * 1024 * 1024;
 const LIST_MS = 5000; // 함께 고른 파일들이 받는 폴더의 목록을 같이 쓰는 시간
@@ -427,6 +429,39 @@ class TransferManager {
     return failed.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   }
 
+  /**
+   * 폴더 안을 모두 읽는다. 여러 폴더를 함께 읽지만 순서는 하나씩 내려가며 읽은 것과 같다.
+   * read(폴더) → [{ dir: 하위 폴더 } | { file: 보낼 것 }], 반환 { dirs, plan }
+   */
+  async walkTree(job, max, root, read) {
+    const lanes = new Lanes(max);
+    const go = async (dir) => {
+      const kids = await lanes.run(() => { if (job.cancelled) throw new Error('cancelled'); return read(dir); });
+      for (const k of kids) if (k.file) { job.totalBytes += k.file.size || 0; job.files++; }
+      this.emit(job);
+      return { dir, kids: await lanes.all(kids.map((k) => (k.file ? k.file : go(k.dir)))) };
+    };
+    const dirs = [], plan = [], lay = (x) => { if (!x.kids) return plan.push(x); dirs.push(x.dir); x.kids.forEach(lay); };
+    lay(await go(root));
+    return { dirs, plan };
+  }
+
+  /** 서버에 폴더 만들기: 위 단계부터, 같은 단계는 함께. 반환: 새로 만든 폴더들 (안이 빈 것이 확실해 목록을 읽지 않아도 된다) */
+  async makeDirs(job, f, dirs) {
+    const made = new Set(), levels = new Map();
+    for (const d of new Set(dirs)) { const n = d.split('/').length; if (!levels.has(n)) levels.set(n, []); levels.get(n).push(d); }
+    for (const n of [...levels.keys()].sort((a, b) => a - b)) {
+      const lanes = new Lanes(f.parallel);
+      await lanes.all(levels.get(n).map((d) => lanes.run(async () => {
+        if (job.cancelled) throw new Error('cancelled');
+        job.current = '폴더 생성: ' + d;
+        this.emit(job);
+        if (await f.xmkdir(d) === true) made.add(d);
+      })));
+    }
+    return made;
+  }
+
   /** 받는 쪽 파일을 가리키는 열쇠. 대소문자를 가리지 않는 곳과, 서버 인코딩으로 옮기면 같아지는 이름을 같은 파일로 본다 */
   writeKey(job, p) {
     let raw = p;
@@ -436,18 +471,25 @@ class TransferManager {
 
   /**
    * 받는 서버 폴더에 이미 있는 것 (폴더마다 한 번만 읽는다). 함께 고른 파일들은 잠깐 같은 목록을 쓰고,
-   * 그 사이에 우리가 쓴 것(taken)은 따로 더한다
+   * 그 사이에 우리가 쓴 것(taken)은 따로 더한다. made: 방금 새로 만든 빈 폴더.
+   * 폴더를 보낼 때는 곧 보낼 폴더들의 목록도 미리 함께 읽는다
    */
-  remoteNames(job, f) {
+  remoteNames(job, f, plan, made = new Set()) {
+    const soon = [...new Set(plan.map((x) => posix.dirname(x.dst)))].filter((d) => !made.has(d)), place = new Map(soon.map((d, i) => [d, i])), reading = new Map();
+    const read = (dir) => {
+      if (!reading.has(dir)) reading.set(dir, f.xlist(dir).then((es) => new Map(es.map((e) => [e.name, e])), () => Object.assign(new Map(), { unread: true })));
+      return reading.get(dir);
+    };
     const listings = new Map(), { lists, taken } = job.group;
+    for (const d of made) listings.set(d, Object.assign(new Map(), { made: true }));
     const existingOf = async (rp) => {
       const dir = posix.dirname(rp);
       if (!listings.has(dir)) {
         let l = lists.get(dir);
         if (!l || Date.now() - l.at > LIST_MS) {
-          const m = new Map();
-          try { for (const e of await f.xlist(dir)) m.set(e.name, e); } catch (_) { m.unread = true; }
-          l = { at: Date.now(), m };
+          if (place.has(dir)) for (const d of soon.slice(place.get(dir), place.get(dir) + (f.parallel || 1))) read(d);
+          const at = Date.now(), m = await read(dir);
+          l = { at, m };
           if (!job.isDir && !m.unread) lists.set(dir, l);
         }
         listings.set(dir, l.m);
@@ -525,36 +567,21 @@ class TransferManager {
     const dst = job.fsys;
     if (!src) throw new Error('보내는 서버 연결이 없습니다.');
     const plan = [];
-    const dirs = [];
+    let made;
     const rootDst = posix.join(job.destDir, job.name);
     if (job.isDir) {
       job.current = '목록 수집 중…';
       this.emit(job, true);
-      const walk = async (sdir, ddir) => {
-        if (job.cancelled) throw new Error('cancelled');
-        dirs.push(ddir);
-        for (const k of await src.xlist(sdir)) {
-          const dp = posix.join(ddir, k.name);
-          if (k.isDir) { if (!k.isLink) await walk(k.path, dp); continue; } // 링크된 폴더는 순환 위험 → 건너뜀
-          plan.push({ src: k.path, dst: dp, size: k.size || 0, mtime: k.mtime || 0 });
-          job.totalBytes += k.size || 0;
-          job.files++;
-        }
-        this.emit(job);
-      };
-      await walk(job.src, rootDst);
-      for (const d of dirs) {
-        if (job.cancelled) throw new Error('cancelled');
-        job.current = '폴더 생성: ' + d;
-        this.emit(job);
-        await dst.xmkdir(d);
-      }
+      const w = await this.walkTree(job, src.parallel, { from: job.src, to: rootDst }, async ({ from, to }) => (await src.xlist(from)).filter((k) => !(k.isDir && k.isLink)) // 링크된 폴더는 순환 위험 → 건너뜀
+        .map((k) => { const d = posix.join(to, k.name); return k.isDir ? { dir: { from: k.path, to: d } } : { file: { src: k.path, dst: d, size: k.size || 0, mtime: k.mtime || 0 } }; }));
+      for (const x of w.plan) plan.push(x);
+      made = await this.makeDirs(job, dst, w.dirs.map((d) => d.to));
     } else {
       plan.push({ src: job.src, dst: rootDst, size: job.item.size || 0, mtime: job.item.mtime || 0 });
       job.totalBytes = job.item.size || 0;
     }
 
-    const { listings, existingOf, fresh, take } = this.remoteNames(job, dst);
+    const { listings, existingOf, fresh, take } = this.remoteNames(job, dst, plan, made);
     const streams = new Set();
     job.relayAbort = () => { for (const rs of streams) { try { rs.destroy(new Error('cancelled')); } catch (_) {} } };
 
@@ -575,7 +602,7 @@ class TransferManager {
       if (dstPath === item.dst && !offset && mayExist(dst, ex, listings, dstPath)) await this.keepOld(job, dstPath, item);
       job.current = item.src + ' → ' + dstPath + (offset ? `  (이어 보내기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       this.emit(job, true);
-      const rs = await src.readStream(item.src, offset);
+      const rs = await src.readStream(item.src, offset, item.size);
       streams.add(rs);
       if (job.cancelled) rs.destroy(new Error('cancelled'));
       let n = offset;
@@ -749,7 +776,6 @@ class TransferManager {
   async runDownload(job) {
     const f = job.fsys;
     const plan = []; // {src, dst, size, mtime}
-    const dirs = [];
     const rootDst = path.join(job.destDir, safeLocalName(job.name));
     if (job.item.plan) {
       plan.push(...job.item.plan);
@@ -757,20 +783,10 @@ class TransferManager {
     } else if (job.isDir) {
       job.current = '목록 수집 중…';
       this.emit(job, true);
-      const walk = async (rdir, ldir) => {
-        if (job.cancelled) throw new Error('cancelled');
-        dirs.push(ldir);
-        const kids = await f.xlist(rdir);
-        for (const k of kids) {
-          const ld = path.join(ldir, safeLocalName(k.name));
-          if (k.isDir && !k.isLink) await walk(k.path, ld);
-          else if (k.isDir && k.isLink) continue; // 링크된 폴더는 순환 위험 → 건너뜀
-          else { plan.push({ src: k.path, dst: ld, size: k.size, mtime: k.mtime }); job.totalBytes += k.size; job.files++; }
-        }
-        this.emit(job);
-      };
-      await walk(job.src, rootDst);
-      for (const d of dirs) fs.mkdirSync(d, { recursive: true });
+      const w = await this.walkTree(job, f.parallel, { from: job.src, to: rootDst }, async ({ from, to }) => (await f.xlist(from)).filter((k) => !(k.isDir && k.isLink)) // 링크된 폴더는 순환 위험 → 건너뜀
+        .map((k) => { const d = path.join(to, safeLocalName(k.name)); return k.isDir ? { dir: { from: k.path, to: d } } : { file: { src: k.path, dst: d, size: k.size, mtime: k.mtime } }; }));
+      for (const x of w.plan) plan.push(x);
+      for (const d of w.dirs) fs.mkdirSync(d.to, { recursive: true });
     } else {
       plan.push({ src: job.src, dst: rootDst, size: job.totalBytes, mtime: job.srcMtime });
     }
@@ -794,7 +810,7 @@ class TransferManager {
       job.current = item.src + (offset ? `  (이어받기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       this.emit(job, true);
       if (job.item.plan) { item.started = true; fs.mkdirSync(path.dirname(dst), { recursive: true }); }
-      await f.download(item.src, dst, x.at, item.mtime, offset);
+      await f.download(item.src, dst, x.at, item.mtime, offset, item.size);
       if (offset) job.resumed++;
       if (convertThis) {
         try {
@@ -813,40 +829,27 @@ class TransferManager {
   async runUpload(job) {
     const f = job.fsys;
     const plan = [];
-    const dirs = [];
+    let made;
     const rootDst = posix.join(job.destDir, job.name);
     if (job.item.plan) {
       plan.push(...job.item.plan);
-      for (const d of job.item.dirs || []) {
-        if (job.cancelled) throw new Error('cancelled');
-        job.current = '폴더 생성: ' + d;
-        this.emit(job);
-        await f.xmkdir(d);
-      }
+      made = await this.makeDirs(job, f, job.item.dirs || []);
     } else if (job.isDir) {
       job.current = '목록 수집 중…';
       this.emit(job, true);
-      const walk = async (ldir, rdir) => {
-        if (job.cancelled) throw new Error('cancelled');
-        dirs.push(rdir);
-        const ents = await fs.promises.readdir(ldir, { withFileTypes: true });
-        for (const e of ents) {
-          const lp = path.join(ldir, e.name);
-          const rp = posix.join(rdir, e.name);
+      const w = await this.walkTree(job, 4, { from: job.src, to: rootDst }, async ({ from, to }) => {
+        const out = [];
+        for (const e of await fs.promises.readdir(from, { withFileTypes: true })) {
+          const lp = path.join(from, e.name), rp = posix.join(to, e.name);
           let st;
           try { st = await fs.promises.stat(lp); } catch (_) { continue; }
-          if (st.isDirectory()) { if (!e.isSymbolicLink()) await walk(lp, rp); }
-          else { plan.push({ src: lp, dst: rp, size: st.size, mtime: st.mtimeMs }); job.totalBytes += st.size; job.files++; }
+          if (!st.isDirectory()) out.push({ file: { src: lp, dst: rp, size: st.size, mtime: st.mtimeMs } });
+          else if (!e.isSymbolicLink()) out.push({ dir: { from: lp, to: rp } });
         }
-        this.emit(job);
-      };
-      await walk(job.src, rootDst);
-      for (const d of dirs) {
-        if (job.cancelled) throw new Error('cancelled');
-        job.current = '폴더 생성: ' + d;
-        this.emit(job);
-        await f.xmkdir(d);
-      }
+        return out;
+      });
+      for (const x of w.plan) plan.push(x);
+      made = await this.makeDirs(job, f, w.dirs.map((d) => d.to));
     } else {
       let st = null;
       try { st = fs.statSync(job.src); } catch (e) { throw new Error('내 PC 파일을 읽을 수 없습니다: ' + job.src); }
@@ -854,7 +857,7 @@ class TransferManager {
       plan.push({ src: job.src, dst: rootDst, size: st.size, mtime: st.mtimeMs });
     }
 
-    const { listings, existingOf, fresh, take } = this.remoteNames(job, f);
+    const { listings, existingOf, fresh, take } = this.remoteNames(job, f, plan, made);
 
     const failed = await this.eachFile(job, plan, async (item, x) => {
       let dst = item.dst;
@@ -915,8 +918,9 @@ class TransferManager {
  * EUC-KR 서버의 한글 이름 (짧은 이름은 자동 감지가 다른 글자로 읽어 목록에서 못 찾는 일이 있다)
  */
 function mayExist(f, ex, listings, p) {
-  const name = posix.basename(p);
-  return !!ex || !!listings.get(posix.dirname(p)).unread || name.startsWith('.') || (f.encoding !== 'utf8' && /[^\x00-\x7f]/.test(name));
+  const name = posix.basename(p), names = listings.get(posix.dirname(p));
+  if (names.made) return !!ex; // 우리가 방금 만든 폴더
+  return !!ex || !!names.unread || name.startsWith('.') || (f.encoding !== 'utf8' && /[^\x00-\x7f]/.test(name));
 }
 
 /** 받은 파일의 원래 내용 인코딩을 기억 (다시 올릴 때 원래대로 올리려고) */

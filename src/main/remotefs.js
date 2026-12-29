@@ -13,6 +13,8 @@ const { Writable, Readable } = require('stream');
 const ftp = require('basic-ftp');
 const enc = require('./encoding');
 const { connectSSH } = require('./ssh');
+const { Lanes } = require('./lanes');
+const flow = require('./sftpflow');
 const search = require('./search');
 const { nameTaken } = require('./localfs');
 
@@ -144,6 +146,9 @@ class BaseFS {
 
   index(dir, opts) { return this.bfsIndex(dir, opts); }
 
+  /** 하나뿐인지만 알면 될 때의 목록. 둘이 넘으면 다 읽지 않아도 된다 */
+  few(dir) { return this.list(dir); }
+
   /**
    * IDE 방식 "폴더 압축 표시": 하위 항목이 폴더 하나뿐인 폴더를 따라 내려가 마지막 폴더를 알려준다.
    * return { [dirPath]: { path: 가장깊은폴더, label: 'a/b/c' } }
@@ -158,7 +163,7 @@ class BaseFS {
         const names = [posix.basename(d)];
         for (let i = 0; i < maxDepth; i++) {
           let kids;
-          try { kids = await this.list(cur); } catch (_) { break; }
+          try { kids = await this.few(cur); } catch (_) { break; }
           if (kids.length !== 1 || !kids[0].isDir || kids[0].isLink) break;
           cur = kids[0].path;
           names.push(kids[0].name);
@@ -273,11 +278,22 @@ class SftpFS extends BaseFS {
     return this.xopen;
   }
 
-  async _list(sftp, dir) {
+  /** 폴더 안 이름들. 여러 묶음을 함께 요청하는 것을 받아 주지 않는 서버에서는 하나씩 */
+  async _names(sftp, rawDir, few) {
+    if (!this.oneByOne) {
+      try { return await flow.readNames(sftpCall, sftp, rawDir, few); } catch (e) { if (sftp.gone || e.code === 2 || e.code === 3) throw e; }
+      const items = await sftpCall(sftp, 'readdir', rawDir); // 이것도 안 되면 폴더의 문제
+      this.oneByOne = true;
+      return items;
+    }
+    return sftpCall(sftp, 'readdir', rawDir);
+  }
+
+  async _list(sftp, dir, few) {
     dir = normRemote(dir);
     await this.ensureRaw(dir, (d) => this._list(sftp, d));
     const rawDir = this.toRaw(dir);
-    const items = await sftpCall(sftp, 'readdir', rawDir);
+    const items = await this._names(sftp, rawDir, few);
     this.autoDetect(items.map((it) => it.filename).filter((n) => n !== '.' && n !== '..'), rawDir);
     const out = [];
     const links = [];
@@ -314,6 +330,7 @@ class SftpFS extends BaseFS {
   }
 
   list(dir) { return this._list(this.sftp, dir); }
+  few(dir) { return this._list(this.sftp, dir, true); }
   async xlist(dir) { return this._list(await this._xchan(), dir); }
 
   /** SSH 로 find 를 실행해 빠르게 전체 목록 수집. 실패하면 SFTP 목록 조회(BFS)로 대체 */
@@ -471,15 +488,17 @@ class SftpFS extends BaseFS {
     try { await sftpCall(this.sftp, 'close', h); } catch (_) {}
     this.remember(p, raw);
   }
+  /** 새로 만들었으면 true, 이미 있던 폴더면 false */
   async xmkdir(p) {
     const s = await this._xchan();
     const raw = this.toRaw(p);
     try { await sftpCall(s, 'mkdir', raw); } catch (e) {
       // 이미 존재하면 무시
-      try { const st = await sftpCall(s, 'stat', raw); if (st.isDirectory()) return; } catch (_) {}
+      try { const st = await sftpCall(s, 'stat', raw); if (st.isDirectory()) return false; } catch (_) {}
       throw e;
     }
     this.remember(p, raw);
+    return true;
   }
 
   rename(from, to, over) {
@@ -502,11 +521,15 @@ class SftpFS extends BaseFS {
   }
 
   async remove(p, isDir, onItem) {
-    if (!isDir) { await sftpCall(this.sftp, 'unlink', this.toRaw(p)); onItem && onItem(p); return; }
-    const kids = await this._list(this.sftp, p);
-    for (const k of kids) await this.remove(k.path, k.isDir && !k.isLink, onItem);
-    await sftpCall(this.sftp, 'rmdir', this.toRaw(p));
-    onItem && onItem(p);
+    // 여러 개를 함께 지우되, 폴더는 안의 것이 모두 지워진 다음에. 하나가 안 지워지면 새로 지우지 않고 멈춘다
+    const lanes = new Lanes(this.parallel);
+    const drop = (how, x) => lanes.run(async () => { await sftpCall(this.sftp, how, this.toRaw(x)); onItem && onItem(x); });
+    const dir = async (d) => {
+      const kids = await lanes.run(() => this._list(this.sftp, d));
+      await lanes.all(kids.map((k) => (k.isDir && !k.isLink ? dir(k.path) : drop('unlink', k.path))));
+      await drop('rmdir', d);
+    };
+    await (isDir ? dir(p) : drop('unlink', p));
   }
 
   /** 미리보기용: 앞부분 max 바이트만 읽기 */
@@ -519,43 +542,25 @@ class SftpFS extends BaseFS {
     const raw = this.toRaw(p);
     const st = await sftpCall(this.sftp, 'stat', raw);
     const want = Math.min(st.size, max);
-    const chunks = [];
-    if (want > 0) {
-      await new Promise((resolve, reject) => {
-        const rs = this.sftp.createReadStream(raw, { start: 0, end: want - 1 });
-        rs.on('data', (d) => chunks.push(d));
-        rs.on('error', (e) => reject(sftpErr(e)));
-        rs.on('close', resolve);
-        rs.on('end', resolve);
-      });
-    }
-    return { buf: Buffer.concat(chunks).subarray(0, want), size: st.size };
+    return { buf: want > 0 ? await flow.readBytes(sftpCall, this.sftp, raw, 0, want) : Buffer.alloc(0), size: st.size };
   }
 
   /** start 부터 len 바이트만 읽기 (이어받기 전에 앞부분이 같은 파일인지 볼 때) */
   async readRange(p, start, len) {
     const s = await this._xchan();
-    const chunks = [];
-    await this.cancellable(new Promise((resolve, reject) => {
-      const rs = s.createReadStream(this.toRaw(p), { start, end: start + len - 1 });
-      rs.on('data', (d) => chunks.push(d));
-      rs.on('error', (e) => reject(sftpErr(e)));
-      rs.on('close', resolve);
-      rs.on('end', resolve);
-    }));
-    return Buffer.concat(chunks).subarray(0, len);
+    return this.cancellable(flow.readBytes(sftpCall, s, this.toRaw(p), start, len));
   }
 
   /** offset > 0 이면 이어받기 (로컬 파일의 offset 위치부터 이어 씀) */
-  async download(remote, local, onProgress, mtime, offset = 0) {
+  async download(remote, local, onProgress, mtime, offset = 0, size) {
     const s = await this._xchan();
     if (offset > 0) {
       await this.cancellable(new Promise((resolve, reject) => {
-        const rs = s.createReadStream(this.toRaw(remote), { start: offset });
+        const rs = flow.readStream(sftpCall, s, this.toRaw(remote), { start: offset, size });
         const ws = fs.createWriteStream(local, { flags: 'r+', start: offset });
         let n = offset;
         rs.on('data', (d) => { n += d.length; onProgress && onProgress(n); });
-        rs.on('error', (e) => { ws.destroy(); reject(sftpErr(e)); });
+        rs.on('error', (e) => { ws.destroy(); reject(e); });
         ws.on('error', (e) => { rs.destroy(); reject(e); });
         ws.on('finish', resolve);
         rs.pipe(ws);
@@ -565,7 +570,7 @@ class SftpFS extends BaseFS {
     }
     await this.cancellable(new Promise((resolve, reject) => {
       s.fastGet(this.toRaw(remote), local, {
-        concurrency: 32, chunkSize: 32768,
+        concurrency: flow.AHEAD, chunkSize: flow.CHUNK,
         step: (total) => onProgress && onProgress(total),
       }, (err) => (err ? reject(sftpErr(err)) : resolve()));
     }));
@@ -579,17 +584,17 @@ class SftpFS extends BaseFS {
     if (offset > 0) {
       await this.cancellable(new Promise((resolve, reject) => {
         const rs = fs.createReadStream(local, { start: offset });
-        const ws = s.createWriteStream(raw, { flags: 'r+', start: offset });
+        const ws = new flow.WriteAhead(sftpCall, s, raw, { flags: 'r+', start: offset });
         let n = offset;
         rs.on('data', (d) => { n += d.length; onProgress && onProgress(n); });
         rs.on('error', (e) => { ws.destroy(); reject(e); });
-        ws.on('error', (e) => { rs.destroy(); reject(sftpErr(e)); });
-        ws.on('close', resolve);
+        ws.on('error', (e) => { rs.destroy(); reject(e); });
+        ws.on('finish', resolve);
         rs.pipe(ws);
       }));
     } else await this.cancellable(new Promise((resolve, reject) => {
       s.fastPut(local, raw, {
-        concurrency: 32, chunkSize: 32768,
+        concurrency: flow.AHEAD, chunkSize: flow.CHUNK,
         step: (total) => onProgress && onProgress(total),
       }, (err) => (err ? reject(sftpErr(err)) : resolve()));
     }));
@@ -600,22 +605,18 @@ class SftpFS extends BaseFS {
   }
 
   /* ---- 서버 간 전송(relay): 한 서버에서 읽는 스트림을 다른 서버에 바로 쓴다 ---- */
-  /** offset 부터 읽는 스트림 */
-  async readStream(remote, offset = 0) {
-    const s = await this._xchan();
-    const rs = s.createReadStream(this.toRaw(remote), offset > 0 ? { start: offset } : {});
-    return rs;
-  }
+  /** offset 부터 읽는 스트림. size: 목록에서 본 파일 크기 */
+  async readStream(remote, offset = 0, size) { return flow.readStream(sftpCall, await this._xchan(), this.toRaw(remote), { start: offset, size }); }
 
   /** readable 을 원격 파일에 씀. offset > 0 이면 그 위치부터 이어 씀 */
   async writeFrom(readable, remote, mtime, offset = 0) {
     const s = await this._xchan();
     const raw = this.toRaw(remote);
     await this.cancellable(new Promise((resolve, reject) => {
-      const ws = s.createWriteStream(raw, offset > 0 ? { flags: 'r+', start: offset } : {});
+      const ws = new flow.WriteAhead(sftpCall, s, raw, offset > 0 ? { flags: 'r+', start: offset } : {});
       readable.on('error', (e) => { ws.destroy(); reject(e); });
-      ws.on('error', (e) => { readable.destroy(); reject(sftpErr(e)); });
-      ws.on('close', resolve);
+      ws.on('error', (e) => { readable.destroy(); reject(e); });
+      ws.on('finish', resolve);
       readable.pipe(ws);
     }));
     this.remember(remote, raw);

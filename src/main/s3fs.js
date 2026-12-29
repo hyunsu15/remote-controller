@@ -276,9 +276,10 @@ class S3FS extends CloudFS {
     if (!this.loc(raw).key) return void await this.page({ bucket: this.loc(raw).bucket, prefix: '', max: 1, signal }); // 버킷은 있는지만 본다
     const l = this.target(p);
     const [f, d] = await this.look(l, signal);
-    if (d) return;
+    if (d) return false;
     if (f) throw nameTaken(false);
     await this.mark(l, signal);
+    return true; // 새로 만듦
   }
   /** 빈 폴더 표시 */
   async mark({ bucket, key }, signal) { (await this.req('PUT', { bucket, key: key + '/', headers: { 'content-type': 'application/x-directory' }, signal })).res.resume(); }

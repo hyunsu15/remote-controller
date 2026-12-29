@@ -262,9 +262,10 @@ class WebDavFS extends CloudFS {
     const { signal } = this.stop;
     if (normRemote(p) === '/') return;
     const x = await this.one(p, signal);
-    if (x && x.isDir) return;
+    if (x && x.isDir) return false;
     if (x) throw nameTaken(false);
     (await this.req('MKCOL', this.url(this.toRaw(p), true), { signal, what: p })).res.resume();
+    return true; // 새로 만듦
   }
 
   async createFile(p) {

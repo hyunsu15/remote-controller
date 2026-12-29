@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const iconv = require('iconv-lite');
 const conv = require('./convert');
+const { Lanes } = require('./lanes');
 const { serverKey } = require('./editor');
 const { MAX_SIZE } = require('./backups');
 const posix = path.posix;
@@ -16,6 +17,7 @@ const DIR_FILES = 1000;               // 폴더를 지울 때 안의 파일을 �
 const DIR_BYTES = 300 * 1024 * 1024;  // 합친 크기,
 const DIR_MS = 15000;                 // 세어 보는 시간
 const TEXT_MAX = 2 * 1024 * 1024;     // 나란히 비교해 보여 주는 크기
+const TOGETHER = 8 * 1024 * 1024;     // 함께 보관하는 작은 파일들의 합친 크기
 const HASH_MAX = 20 * 1024 * 1024;    // 내용이 같은지까지 확인하는 크기
 const GONE = Symbol('gone');
 
@@ -28,14 +30,13 @@ async function walk(f, dirs, big, limits = {}) {
   const queue = [...dirs], t0 = Date.now();
   let seen = 0;
   while (queue.length) {
-    let kids;
-    const d = queue.shift();
-    try { kids = await f.list(d); } catch (e) { if (f.closed) throw e; out.over = 'read'; return out; }
-    for (const k of kids) {
+    let lists;
+    try { lists = await Promise.all(queue.splice(0, f.parallel || 1).map((d) => f.list(d))); } catch (e) { if (f.closed) throw e; out.over = 'read'; return out; }
+    for (const k of lists.flat()) {
       if (k.isLink) continue; // 링크만 지워지고 가리키는 파일은 그대로
       if (k.isDir) { queue.push(k.path); seen++; continue; }
       if (k.size > big) { out.big++; continue; }
-      out.files.push({ path: k.path, mode: k.mode });
+      out.files.push({ path: k.path, mode: k.mode, size: k.size });
       out.bytes += k.size || 0;
     }
     if (out.files.length > max.files || seen > max.files || out.bytes > max.bytes || Date.now() - t0 > max.ms) { out.over = 'many'; return out; }
@@ -76,11 +77,13 @@ async function removeItems(b, f, items, opts = {}, onProgress = () => {}, limits
         if (w.over) throw new Error('폴더 안의 파일이 확인한 뒤에 바뀌어 모두 보관할 수 없습니다');
         files = w.files;
       }
-      for (const [i, x] of files.entries()) {
-        onProgress({ path: x.path, n: i + 1, of: files.length });
+      const lanes = new Lanes(f.parallel, TOGETHER);
+      let n = 0;
+      await lanes.all(files.map((x) => lanes.run(async () => {
+        onProgress({ path: x.path, n: ++n, of: files.length });
         try { await b.capture(f, x.path, { reason: 'delete', mode: x.mode }); }
         catch (e) { throw dir ? new Error(`${x.path}: ${e.message}`) : e; }
-      }
+      }, x.size || 0)));
       go.push(it);
     } catch (e) {
       if (f.closed) throw e;
@@ -88,7 +91,12 @@ async function removeItems(b, f, items, opts = {}, onProgress = () => {}, limits
     }
   }
   onProgress(null);
-  try { for (const it of go) await f.remove(it.path, it.isDir && !it.isLink); } catch (e) {
+  // 낱개 파일은 여러 개를 함께, 폴더는 하나씩 (폴더 안에서 함께 지운다)
+  const one = (it) => f.remove(it.path, it.isDir && !it.isLink), lanes = new Lanes(f.parallel);
+  try {
+    await lanes.all(go.filter((x) => !x.isDir || x.isLink).map((it) => lanes.run(() => one(it))));
+    for (const it of folders(go)) await one(it);
+  } catch (e) {
     throw unkept.length ? new Error(`${e.message}\n(이전 내용을 보관하지 못해 지우지 않은 것 ${unkept.length}개)`) : e;
   }
   return { unkept };
