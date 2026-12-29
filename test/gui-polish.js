@@ -61,15 +61,15 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
 
   // 인증 실패: 저장된 사용자 이름도 그 자리에서 고친다 (서버는 test 만 받음)
   const userSel = 'input:not([type=password]):not([type=checkbox])';
-  await js(`App.goServer(Profiles.byId('a')); true`); await opened('인증 실패'); await quiet();
+  await js(`App.goServer(Profiles.byId('a')); true`); await opened('로그인하지 못했습니다'); await quiet();
   check('인증 실패 창에 저장된 사용자 이름', await js(`${top}.querySelector('${userSel}').value`) === 'tset' && await js(`document.activeElement.type`) === 'password'); await shot('01-authfail');
   await typeIn(userSel, ''); await typeIn('input[type=password]', PW); await btn('다시 연결'); check('사용자를 비우면 알려 줌', /사용자 이름/.test(await err()), await err());
   await typeIn(userSel, 'test'); await btn('다시 연결'); check('고친 이름으로 터미널·파일 모두 연결', await until(both), await modal()); await quiet();
   check('접속되면 저장하고 목록·탭 이름도 바뀜', await js(`Profiles.byId('a').username`) === 'test' && await nameOf('a') === 'test@127.0.0.1' && await js(`App.active.titleEl.textContent`) === 'test@127.0.0.1' && await js(`App.tabsOf(Profiles.byId('a')).length`) === 1, [await nameOf('a'), await js(`App.active.titleEl.textContent`), await js(`App.tabsOf(Profiles.byId('a')).length`)]);
 
   // 바로 연결도 같은 창에서
-  await js(`quickConnect(undefined, 'tset@127.0.0.1:2311'); true`); await opened('비밀번호'); await typeIn('input[type=password]', PW); await btn('연결'); await opened('인증 실패');
-  check('바로 연결: 할 수 있는 일로 안내', /서버 목록에 저장/.test(await js(`${top}.querySelector('.auth-msg').textContent`)) && !/서버 편집 →/.test(await js(`${top}.textContent`)), await js(`${top}.querySelector('.auth-msg').textContent`));
+  await js(`quickConnect(undefined, 'tset@127.0.0.1:2311'); true`); await opened('비밀번호'); await typeIn('input[type=password]', PW); await btn('연결'); await opened('로그인하지 못했습니다');
+  check('바로 연결: 할 수 있는 일로 안내', /아래 \[🔑 키 파일로 로그인…\]/.test(await js(`${top}.querySelector('.auth-msg').textContent`)) && !/서버 편집 →/.test(await js(`${top}.textContent`)), await js(`${top}.querySelector('.auth-msg').textContent`));
   await typeIn(userSel, 'test'); await typeIn('input[type=password]', PW); await btn('다시 연결'); await until(both); await quiet();
   check('바로 연결: 탭 이름이 바뀌고 서버 목록에는 안 생김', await js(`App.active.titleEl.textContent`) === 'test@127.0.0.1:2311' && await js(`State.profiles.length`) === 4, [await js(`App.active.titleEl.textContent`), await js(`State.profiles.length`)]);
   await js(`quickConnect(undefined, 'test@127.0.0.1:2311'); true`); await quiet(); check('고친 주소로 다시 치면 그 탭으로', await js(`App.tabs.length`) === 2, await js(`App.tabs.length`));

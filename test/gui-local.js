@@ -176,7 +176,7 @@ T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, ch
     check(`${name}: 폴더 이름이 명령으로 실행되지 않음`, !(await js(`${text}.split('\\n').some(l => l.trim() === '뚫림')`)));
   };
   await oddTrip('PowerShell');
-  // 📂 터미널을 이 폴더로: 활성 패널 기준
+  // 📂 터미널도 이 폴더로 이동: 활성 패널 기준
   await js(`T.activePane = T.b; T.dock.cdBtn.click(); true`);
   check('📂 는 고른 패널의 폴더로', await cwdIs(right), await js(`T.dock.panel.cwd`));
   // 따라가기

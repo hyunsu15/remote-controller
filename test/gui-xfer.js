@@ -93,7 +93,7 @@ T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {
   check('끊기면 단추가 "연결 후 다시 시도"', await see('#btnXferRetry') === '⟳ 연결 후 다시 시도', await see('#btnXferRetry')); await shot('03-disconnected');
   await click('#btnXferRetry');
   check('누르면 연결하고 보냄', await until(`Transfers.failed.length === 0 && ${idle}`, 15000) && fs.existsSync(path.join(root, 'b.log')), [await sum(), await js(`document.querySelector('#toasts').textContent`)]);
-  check('성공하면 빨간 줄이 사라짐', !(await js(`document.querySelector('#xferPanel').classList.contains('failed')`)) && !(await see('#btnXferRetry')) && /^✔/.test(await sum()), await sum());
+  await js(`Transfers.draw(); true`); check('성공하면 빨간 줄이 사라짐', !(await js(`document.querySelector('#xferPanel').classList.contains('failed')`)) && !(await see('#btnXferRetry')) && /^✔/.test(await sum()), await sum());
 
   // 탭이 닫힌 경우 / 실패가 다른 완료에 묻히지 않음 / ✕
   await js(`document.querySelector('#btnXferClear').click(); true`); await until(`Transfers.jobs.size === 0`);

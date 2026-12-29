@@ -43,7 +43,7 @@ T.run(async ({ win, js, until, quiet, sleep, menu, shot, check }) => {
   const flip = (k) => js(`document.querySelector('.tabview.active.split-focus .view-btn[data-view=${k}], .tabview.active .view-btn[data-view=${k}]').click(); true`);
   const btn = (t) => js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='${t}').click(); true`);
   const closeAll = () => js(`(async () => { for (const t of [...App.tabs]) await App.closeTab(t, { noConfirm: true }); return true; })()`);
-  const typePw = (v) => js(`[...document.querySelectorAll('.modal .pw-field input')].pop().value = ${JSON.stringify(v)}; true`);
+  const typePw = (v) => js(`[...document.querySelectorAll('.modal .pw-field input')].filter((x) => x.offsetParent).pop().value = ${JSON.stringify(v)}; true`);
   win.setSize(1280, 800); win.show(); win.focus();
   await until(`document.querySelectorAll('.profile').length === 7`);
   await shot('01-welcome');

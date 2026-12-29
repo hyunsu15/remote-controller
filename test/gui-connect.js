@@ -49,17 +49,17 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
 
   await open('또틀림'); await until(asks); await typePw('또 틀림'); await btn('다시 연결'); await until(`App.active.dock.term.state==='closed'`); await quiet();
   s = await saved('또틀림'); check('다시 친 것도 틀리면 저장하지 않음', s.pw === '틀림', s);
-  check('인증 실패도 서버 칸에 이유가 나옴', /인증 실패/.test(await fail()) && /비밀번호를 확인/.test(await fail()), await fail()); await closeAll();
+  check('인증 실패도 서버 칸에 이유가 나옴', /로그인하지 못했습니다/.test(await fail()) && /비밀번호를 확인/.test(await fail()), await fail()); await closeAll();
 
   await open('남김'); await until(asks); await tick('/예전/'); await typePw(PW); await btn('다시 연결'); await until(both); await quiet();
   s = await saved('남김'); check('예전 것도 남기기: 목록 방식, 새 것이 맨 앞', s.mode === 'multi' && s.list.join() === [PW, '틀림'].join(), s); await closeAll();
 
   await open('물음'); await until(asks); b = await boxes(); check('처음 물을 때 저장은 꺼져 있음', b.length === 1 && b[0][0] === '☐', b);
-  await tick('/저장/'); await typePw('틀림'); await btn('연결'); await until(`/인증 실패/.test(${top}?.querySelector('.modal-title').textContent)`);
+  await tick('/저장/'); await typePw('틀림'); await btn('연결'); await until(`/로그인하지 못했습니다/.test(${top}?.querySelector('.modal-title').textContent)`);
   s = await saved('물음'); check('접속 전에는 저장하지 않음', !s.has && !s.list.length, s);
   await typePw(PW); await btn('다시 연결'); await until(both); await quiet(); s = await saved('물음'); check('접속된 뒤 저장', s.pw === PW, s); await closeAll();
 
-  await open('저장안함'); await until(asks); await typePw('틀림'); await btn('연결'); await until(`/인증 실패/.test(${top}?.querySelector('.modal-title').textContent)`);
+  await open('저장안함'); await until(asks); await typePw('틀림'); await btn('연결'); await until(`/로그인하지 못했습니다/.test(${top}?.querySelector('.modal-title').textContent)`);
   b = await boxes(); check('저장을 고르지 않았으면 다시 물을 때도 꺼져 있음', b.length === 1 && b[0][0] === '☐', b);
   await typePw(PW); await btn('다시 연결'); await until(both); await quiet(); s = await saved('저장안함'); check('저장하지 않음', !s.has && !s.list.length, s); await closeAll();
 
@@ -73,14 +73,14 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   // 2. 접속 실패
   await open('꺼짐'); await until(`App.active.dock.term.state==='closed'`); await quiet();
   check('꺼진 서버는 비밀번호를 묻지 않음', !(await title()), await title());
-  let f = await fail(); check('서버 칸에 이유 · 해결 방법 · 버튼 둘', /연결하지 못했습니다/.test(f) && /연결 거부됨/.test(f) && /→/.test(f) && /다시 연결/.test(f) && /서버 정보 고치기/.test(f), f);
+  let f = await fail(); check('서버 칸에 이유 · 확인할 순서 · 버튼 셋', /번 포트에 연결하지 못했습니다/.test(f) && /연결 거부됨/.test(f) && /보통 22번이고, 지금은/.test(f) && /VPN/.test(f) && /오류 내용 복사/.test(f) && /다시 연결/.test(f) && /서버 정보 고치기/.test(f), f);
   check('실패한 화면에는 첫 안내가 없음', !(await js(`[...document.querySelectorAll('.srv-tip')].some(x => x.offsetParent)`))); await shot('02-fail');
   check('영어 오류 원문은 자세히 안에', await js(`(() => { const o = App.active.dock.files.remote.overlay, d = o.querySelector('details'); return /ECONNREFUSED/.test(d.textContent) && !d.open && !/ECONNREFUSED/.test(o.querySelector('.conn-fail-msg').textContent); })()`));
   check('실패 안내가 위의 버튼 줄과 겹치지 않음', await js(`(() => { const r = App.active.dock.files.remote; return r.overlay.getBoundingClientRect().top >= r.tools.getBoundingClientRect().bottom - 1 && getComputedStyle(r.overlay).backgroundColor.startsWith('rgb('); })()`));
   win.setSize(900, 600); await quiet();
   check('작은 창에서도 버튼에 닿을 수 있음', await js(`(() => { const o = App.active.dock.files.remote.overlay, b = o.querySelector('.conn-fail-btns'); b.scrollIntoView({ block: 'end' }); const r = b.getBoundingClientRect(), q = o.getBoundingClientRect(); return r.top >= q.top - 1 && r.bottom <= q.bottom + 1 && o.scrollWidth <= o.clientWidth; })()`)); await shot('03-fail-small'); win.setSize(1280, 800); await quiet();
-  await js(`App.active.dock.files.remote.overlay.querySelectorAll('button')[1].click(); true`); await until(`document.querySelector('.modal-back')`); check('서버 정보 고치기 창', await title() === '서버 편집', await title());
-  await js(`(() => { const i = ${top}.querySelector('input.port'); i.value = '2461'; const p = ${top}.querySelector('.pw-field input'); p.value = '${PW}'; return true; })()`); await btn('저장');
+  await js(`App.active.dock.files.remote.overlay.querySelector('.conn-fail-btns .primary').click(); true`); await until(`document.querySelector('.modal-back')`); check('서버 정보 고치기 창', await title() === '서버 편집', await title());
+  await js(`(() => { const i = ${top}.querySelector('input.port'); i.value = '2461'; const p = [...${top}.querySelectorAll('.pw-field input')].find((x) => x.offsetParent); p.value = '${PW}'; return true; })()`); await btn('저장');
   check('고쳐서 저장하면 바로 연결', await until(both), await fail());
 
   // 5·6. 첫 안내와 전송 버튼
@@ -95,7 +95,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   // 7. 같은 이름 창
   const names = () => js(`[...${top}.querySelectorAll('.modal-btns button')].map(b => b.textContent).join()`);
   await js(`App.active.dock.files.local.xferBtn.click(); true`); await until(`document.querySelector('.modal-back')`); let n = await names();
-  check('파일 하나: 헷갈리는 선택이 없음', n === '작업 취소,새 이름으로 (같은 (1).txt),덮어쓰기,건너뛰기' && !(await boxes()).length, n); await btn('작업 취소'); await quiet();
+  check('파일 하나: 헷갈리는 선택이 없음', n === '작업 취소,둘 다 두기 — 같은 (1).txt,서버 파일 바꾸기,올리지 않기' && !(await boxes()).length, n); await btn('작업 취소'); await quiet();
   await pick('local', '폴더'); await js(`App.active.dock.files.local.xferBtn.click(); true`); await until(`document.querySelector('.modal-back')`); n = await names();
   check('폴더: 바뀐 파일만 덮어쓰기와 설명', /바뀐 파일만 덮어쓰기/.test(n) && (await boxes()).length === 1 && /더 최신/.test(await js(`${top}.textContent`)), n); await shot('05-conflict'); await btn('전체 취소'); await quiet();
 
@@ -114,7 +114,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   await clear(); await pickAll('local', ['둘.txt', '셋.txt']); await until(`__seen.length`); await quiet(); ts = await toasts();
   check('여러 개는 토스트 하나로', ts.length === 1 && /^ok:✔ 2개 업로드 완료/.test(ts[0]), ts); check('아래 줄: 끝난 개수만', /3개 완료$/.test(await sum()) && !/진행|대기/.test(await sum()), await sum());
   await clear(); await until(`App.active.dock.files.remote.view.some(e => e.name === '설정.conf')`); await pickAll('remote', ['설정.conf']); await until(`__seen.length`); ts = await toasts();
-  check('다운로드: 받은 폴더', ts.length === 1 && /^ok:✔ 설정\.conf 다운로드 완료\n→ /.test(ts[0]) && ts[0].endsWith(path.basename(local)), ts);
+  check('다운로드: 받은 폴더', ts.length === 1 && /^ok:✔ 설정\.conf 다운로드 완료\n→ /.test(ts[0]) && ts[0].endsWith(path.basename(local) + '폴더 열기파일 열기'), ts);
   await clear(); await js(`(() => { const F = App.active.dock.files, it = (n) => ({ path: F.local.cwd + '\\\\' + n, name: n, isDir: false, size: 1, mtime: 0 }); F.transfer('up', [it('없는파일.txt'), it('하나2.txt'), { ...F.local.view.find(e => e.name === '하나.txt'), name: '하나3.txt' }], '/'); return true; })()`);
   await until(`document.querySelector('.toast.error')`); await quiet(); ts = await toasts(); check('일부 실패: 몇 개 중 몇 개인지 하나로', ts.length === 1 && /^error:✘ 3개 중 2개 업로드 실패/.test(ts[0]), ts); await shot('05c-fail');
   check('실패 토스트가 전송 목록을 가리지 않음', await js(`document.querySelector('#toasts').getBoundingClientRect().bottom <= document.querySelector('#xferPanel').getBoundingClientRect().top`));
@@ -150,12 +150,12 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('서버 추가 창 용어, 빠른 입력 칸 없음', labels.includes('연결 방식') && labels.includes('서버 주소') && !labels.some((x) => /빠른 입력|호스트|프로토콜/.test(x)), labels);
   await js(`(() => { const i = document.activeElement; i.value = 'ftp://kim@files.example.com:2121/pub'; i.dispatchEvent(new Event('change')); return true; })()`);
   check('서버 주소 칸에 ftp:// 주소', await js(`[${top}.querySelector('select').value, ...[...${top}.querySelectorAll('.form-row input')].filter(i => i.offsetParent).slice(0, 3).map(i => i.value)].join('|')`) === 'ftp|files.example.com|2121|kim', await js(`[...${top}.querySelectorAll('.form-row input')].filter(i => i.offsetParent).slice(0, 4).map(i => i.value)`));
-  await js(`(() => { const s = ${top}.querySelector('select'); s.value = 'ssh'; s.dispatchEvent(new Event('change')); const i = ${top}.querySelectorAll('.form-row input')[0]; i.value = 'test@127.0.0.1:2461'; i.dispatchEvent(new Event('change')); ${top}.querySelector('.pw-field input').value = '틀림'; ${top}.querySelector('details.adv').open = true; [...${top}.querySelectorAll('button')].find(b => /연결 테스트/.test(b.textContent)).click(); return true; })()`);
+  await js(`(() => { const s = ${top}.querySelector('select'); s.value = 'ssh'; s.dispatchEvent(new Event('change')); const i = ${top}.querySelectorAll('.form-row input')[0]; i.value = 'test@127.0.0.1:2461'; i.dispatchEvent(new Event('change')); [...${top}.querySelectorAll('.pw-field input')].find((x) => x.offsetParent).value = '틀림'; ${top}.querySelector('details.adv').open = true; [...${top}.querySelectorAll('button')].find(b => /연결 테스트/.test(b.textContent)).click(); return true; })()`);
   await until(`document.querySelector('.conn-test-out.err') && document.querySelector('.toast')`); await shot('06-toast');
   const t = await js(`document.querySelector('#toasts').textContent`);
   check('처음 접속 알림이 쉬운 말로', /처음 접속한 서버를 기억했습니다: 127\.0\.0\.1:2461/.test(t) && !/SHA256|호스트 키/.test(t), t);
   check('알림이 창의 버튼을 가리지 않음', await js(`(() => { const a = document.querySelector('#toasts').getBoundingClientRect(), b = ${top}.querySelector('.modal-btns').getBoundingClientRect(); return a.bottom <= b.top; })()`));
-  check('테스트 실패 안내는 그 창 기준으로', /아래 고급 설정/.test(await js(`document.querySelector('.conn-test-out').textContent`)), await js(`document.querySelector('.conn-test-out').textContent`));
+  check('테스트 실패 안내는 그 창 기준으로', /위의 "로그인 방법"/.test(await js(`document.querySelector('.conn-test-out').textContent`)), await js(`document.querySelector('.conn-test-out').textContent`));
   await btn('취소'); await quiet();
 
   // 8. 스크립트

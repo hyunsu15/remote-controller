@@ -98,7 +98,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   await js(`(async () => { const items = __f1.local.entries.filter(e=>!e.isDir); await __f1.transfer('up', items, __f1.remote.cwd); })(); true`);
   await wait(1500);
   await shot('06-conflict-dialog');
-  await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='덮어쓰기').click(); true`);
+  await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='서버 파일 바꾸기').click(); true`);
   await wait(1200);
 
   // 컨텍스트 메뉴
@@ -159,9 +159,9 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   // 단일 비밀번호 보기
   await js(`Profiles.edit(Profiles.byId('p1')); true`);
   await wait(600);
-  await js(`document.querySelector('.modal .pw-field .icon-btn').click(); true`);
+  await js(`[...document.querySelectorAll('.modal .pw-field .icon-btn')].find((x) => x.offsetParent).click(); true`);
   await wait(500);
-  fact('single reveal: ' + await js(`(() => { const i = document.querySelector('.modal .pw-field input'); return i.type + ':' + i.value; })()`));
+  fact('single reveal: ' + await js(`(() => { const i = [...document.querySelectorAll('.modal .pw-field input')].find((x) => x.offsetParent); return i.type + ':' + i.value; })()`));
   await shot('12c-profile-single-revealed');
   await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='취소').click(); true`);
   await wait(300);

@@ -86,7 +86,7 @@ T.run(async ({ win, js, until, key, btn, shot, check }) => {
   check('같은 이름에서 취소하면 덮어쓰지 않음', get('backup/b.log') === '예전 b\n' && get('app/logs/b.log') === 'b.log\n' && get('backup/a.log') !== null, [get('backup/b.log'), get('app/logs/b.log'), get('backup/a.log')]);
   check('보던 폴더는 그대로', await js(`${R}.cwd`) === '/app/logs'); check('그 폴더 열기', await toastBtn('그 폴더 열기') && await until(`${R}.cwd === '/backup'`)); await clearToasts();
   // 덮어쓰면 되돌리기가 없다
-  await go('/app/logs'); await js(`${R}.place(${R}.view.filter(e => e.name === 'b.log').map(dropItem), '/backup'); true`); await opened('같은 이름'); await btn('덮어쓰기'); await toastHas('b.log 옮김'); await idle();
+  await go('/app/logs'); await js(`${R}.place(${R}.view.filter(e => e.name === 'b.log').map(dropItem), '/backup'); true`); await opened('같은 이름'); await btn('이미 있는 파일 바꾸기'); await toastHas('b.log 옮김'); await idle();
   check('덮어쓴 뒤에는 되돌리기를 내놓지 않음', get('backup/b.log') === 'b.log\n' && await js(`!${R}.lastMove && ![...document.querySelectorAll('.toast-btns button')].some(b => b.textContent.includes('되돌리기'))`)); await clearToasts();
   // 창에서 폴더 복사
   await pick(['옛날']); await js(`SendTo.open(${R}, ${R}.selected()); true`); await opened('보낼 폴더'); await typeIn('/app/logs/옛날'); await btn('여기에 복사'); check('자기 자신 안으로는 못 보냄', /자기 자신/.test(await err()), await err());

@@ -67,10 +67,10 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
   // 같은 패널에서 폴더로 옮기기
   const move = (a) => js(`(() => { const p = ${F}.remote; p.moveInto(p.view.filter(e => ${JSON.stringify(a)}.includes(e.name)), p.join(p.cwd, '폴더')); return true; })()`).then(() => opened('이동')).then(() => btn('이동'));
   await move(['가.txt', '나.txt']); await opened('같은 이름'); let n = await names();
-  check('옮길 때 같은 이름이면 묻는다', n[0] === '전체 취소' && n.includes('새 이름으로 (가 (1).txt)') && n.includes('덮어쓰기'), n); await shot('03-move');
+  check('옮길 때 같은 이름이면 묻는다', n[0] === '전체 취소' && n.includes('둘 다 두기 — 가 (1).txt') && n.includes('이미 있는 파일 바꾸기'), n); await shot('03-move');
   await btn('전체 취소'); await gone(); await quiet();
   check('전체 취소: 아무것도 옮기지 않음', get(root, '폴더/가.txt') === '폴더 안 가\n' && get(root, '가.txt') === '가\n' && get(root, '나.txt') === '나나\n');
-  await move(['가.txt', '나.txt']); await opened('같은 이름'); await btn('새 이름으로 (가 (1).txt)'); await until(`${top}?.textContent.includes('나 (1).txt')`); await btn('덮어쓰기'); await gone(); await until(`!${F}.remote.view.some(e => e.name === '나.txt')`);
+  await move(['가.txt', '나.txt']); await opened('같은 이름'); await btn('둘 다 두기 — 가 (1).txt'); await until(`${top}?.textContent.includes('나 (1).txt')`); await btn('이미 있는 파일 바꾸기'); await gone(); await until(`!${F}.remote.view.some(e => e.name === '나.txt')`);
   check('새 이름으로 / 덮어쓰기', get(root, '폴더/가 (1).txt') === '가\n' && get(root, '폴더/가.txt') === '폴더 안 가\n' && get(root, '폴더/나.txt') === '나나\n' && fs.readdirSync(path.join(root, '폴더')).length === 3, fs.readdirSync(path.join(root, '폴더')));
   put(root, '가.txt', '가\n'); put(root, '나.txt', '나나\n'); await js(`${F}.remote.refresh().then(() => true)`);
 
@@ -84,8 +84,8 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
   await down(['가.txt', '나.txt']); await opened('같은 이름'); await js(`document.querySelector('#toasts').innerHTML = ''; api.call('xfer:cancel', [...Transfers.jobs.values()].find(j => j.name === '가.txt').id).then(() => true)`); await until(`[...Transfers.jobs.values()].some(j => j.status === 'done')`); await settled();
   check('목록의 ✕ 는 그것 하나만', (await jobs()).sort().join() === ['가.txt:cancelled', '나.txt:done'].join(), await jobs());
   while (await modal()) await key('Escape');
-  await js(`document.querySelector('#toasts').innerHTML = ''; true`); await down(['가.txt']); await opened('같은 이름'); n = await names(); check('하나면 [작업 취소]', n[0] === '작업 취소' && n[1] === '새 이름으로 (가 (1).txt)', n);
-  await btn('새 이름으로 (가 (1).txt)'); await until(`document.querySelector('.toast.ok')`);
+  await js(`document.querySelector('#toasts').innerHTML = ''; true`); await down(['가.txt']); await opened('같은 이름'); n = await names(); check('하나면 [작업 취소]', n[0] === '작업 취소' && n[1] === '둘 다 두기 — 가 (1).txt', n);
+  await btn('둘 다 두기 — 가 (1).txt'); await until(`document.querySelector('.toast.ok')`);
   check('바뀐 이름을 알림과 전송 줄에 보임', get(local, '가 (1).txt') === '가\n' && /가\.txt → 가 \(1\)\.txt/.test(await js(`document.querySelector('#toasts').textContent`)) && /가 \(1\)\.txt/.test(await js(`document.querySelector('#xferSummary').textContent`)), await js(`document.querySelector('#toasts').textContent + document.querySelector('#xferSummary').textContent`)); await shot('05-newname');
 
   // 고른 패널만 파랗게
@@ -125,7 +125,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
 
   // 사용자 이름이 비어 있으면 함께 묻는다
   await js(`App.goServer(Profiles.byId('b')); true`); await opened('로그인'); await shot('08-login'); await btn('연결'); check('비우면 알려 줌', /사용자 이름/.test(await err()), await err());
-  await typeIn('input:not([type=password])', 'test'); await typeIn('input[type=password]', '틀린것'); await btn('연결'); await opened('인증 실패');
+  await typeIn('input:not([type=password])', 'test'); await typeIn('input[type=password]', '틀린것'); await btn('연결'); await opened('로그인하지 못했습니다');
   check('실패 창에도 사용자 이름', await js(`${top}.querySelector('input:not([type=password]):not([type=checkbox])').value`) === 'test'); await shot('09-retry');
   await typeIn('input[type=password]', PW); await btn('다시 연결'); check('이어서 터미널·파일 모두 연결', await until(both), await modal()); await quiet();
   check('접속되면 사용자 이름을 저장', await js(`Profiles.byId('b').username`) === 'test' && await js(`App.tabsOf(Profiles.byId('b')).length`) === 1 && (await js(`${F}.statusEl.textContent`)).includes('test@'), await js(`${F}.statusEl.textContent`));

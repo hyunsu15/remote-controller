@@ -213,14 +213,14 @@ T.run(async ({ win, js, until, quiet, sleep, title, shot, check }) => {
   const has = (t) => js(`${top}.innerText.includes(${J(t)})`);
   await up('설정.txt'); await until(top);
   check('다른 파일이면 이어서 올리기가 없음', !(await has('이어서 올리기')) && !(await has('나머지')), await js(`${top}.innerText`));
-  check('어느 쪽 파일인지 이름으로', await has('내 PC 파일') && await has('서버 파일')); await shot('07a-conflict'); await btn('건너뛰기'); await until(`!${top}`);
+  check('어느 쪽 파일인지 이름으로', await has('내 PC 파일') && await has('서버 파일')); await shot('07a-conflict'); await btn('올리지 않기'); await until(`!${top}`);
   check('건너뛰면 서버 파일 그대로', fs.readFileSync(path.join(root, '설정.txt'), 'utf8') === 'old\n');
   await up('끊김.txt'); await until(top); check('끊긴 파일이면 이어서 올리기', await has('이어서 올리기') && await has('4 B 뒤부터 올립니다'), await js(`${top}.innerText`)); await shot('07b-resume');
   await btn('⏩ 이어서 올리기'); await until(`!${top}`);
   for (let i = 0; i < 40 && fs.readFileSync(path.join(root, '끊김.txt'), 'utf8') !== '0123456789'; i++) await sleep(50);
   check('이어서 올린 결과', fs.readFileSync(path.join(root, '끊김.txt'), 'utf8') === '0123456789');
   await up('겹침1.txt', '겹침2.txt', '겹침3.txt'); await until(top); check('여러 개: 나머지에도 적용', await has('함께 고른 나머지(2개)에도'), await js(`${top}.innerText`)); await shot('07c-many');
-  await js(`${top}.querySelector('input[type=checkbox]').click(); true`); await btn('덮어쓰기');
+  await js(`${top}.querySelector('input[type=checkbox]').click(); true`); await btn('서버 파일 바꾸기');
   const done3 = () => [1, 2, 3].every((i) => fs.readFileSync(path.join(root, `겹침${i}.txt`), 'utf8') === `NEW 겹침${i}.txt`);
   for (let i = 0; i < 60 && !done3(); i++) await sleep(50);
   check('한 번 답하면 세 개 모두, 다시 묻지 않음', done3() && await js(`!${top}`));

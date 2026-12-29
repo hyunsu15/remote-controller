@@ -68,11 +68,11 @@ T.run(async ({ win, js, until, quiet, btn, check, press, sleep, shot }) => {
 
   // 설정: 줄 수는 열려 있는 터미널에도 바로, 그래픽 가속은 다음에 켤 때
   const ROW = `const row = (t) => [...document.querySelectorAll('.form-row')].find((x) => x.textContent.startsWith(t)), pick = (t, b) => [...row(t).querySelectorAll('button')].find((x) => x.textContent === b).click();`;
-  const settings = async () => { await js(`Settings.open(); true`); await until(`(() => { ${ROW} return row('그래픽 가속') && !row('그래픽 가속').querySelector('input').disabled; })()`); await js(`[...document.querySelectorAll('.set-tabs button')].find((b) => b.textContent === '성능').click(); true`); };
+  const settings = async () => { await js(`Settings.open(); true`); await until(`(() => { ${ROW} return row('그래픽 가속') && !row('그래픽 가속').querySelector('input').disabled; })()`); await js(`[...document.querySelectorAll('.set-tabs button')].find((b) => b.textContent === '고급').click(); true`); };
   await settings();
-  check('기본값: 3천 줄, 쉬면 멈춤, 스레드 2개, 그래픽 가속 끔', await js(`(() => { ${ROW} return row('기억할 줄 수').querySelector('.on').textContent + row('커서').querySelector('.on').textContent + row('파일 작업').querySelector('select').value + row('그래픽').querySelector('input').checked; })()`) === '3천 (기본)쉬면 멈춤 (기본)2false');
+  check('기본값: 3천 줄, 쉬면 멈춤, 스레드 2개, 그래픽 가속 끔', await js(`(() => { ${ROW} return row('기억할 줄 수').querySelector('.on').textContent + row('커서').querySelector('.on').textContent + row('동시에 처리할').querySelector('select').value + row('그래픽').querySelector('input').checked; })()`) === '3천 (기본)쉬면 멈춤 (기본)2false');
   await shot('01-perf');
-  await js(`(() => { ${ROW} row('그래픽 가속').querySelector('input').click(); row('파일 작업').querySelector('select').value = '4'; pick('기억할 줄 수', '1천'); pick('커서', '깜빡이지 않음'); return true; })()`);
+  await js(`(() => { ${ROW} row('그래픽 가속').querySelector('input').click(); row('동시에 처리할').querySelector('select').value = '4'; pick('기억할 줄 수', '1천'); pick('커서', '깜빡이지 않음'); return true; })()`);
   check('저장하기 전에는 줄을 지우지 않음', await js(`__t.options.scrollback`) === 3000);
   await btn('저장'); await until(`__t.options.scrollback === 1000`);
   check('줄 수가 열려 있는 터미널에도 적용됨', await js(`__t.buffer.active.length === 1000 + __t.rows`));
@@ -80,7 +80,7 @@ T.run(async ({ win, js, until, quiet, btn, check, press, sleep, shot }) => {
   check('다시 켜야 한다고 알림', await until(`/다시 켜면/.test(document.querySelector('#toasts').textContent)`));
   const saved = () => JSON.parse(fs.readFileSync(path.join(T.ud, 'startup.json'), 'utf8'));
   check('그래픽 가속과 스레드 수가 저장됨', saved().gpu === true && saved().threads === 4, saved());
-  await settings(); check('다시 열면 저장한 값이 보임', await js(`(() => { ${ROW} return row('그래픽').querySelector('input').checked && row('파일 작업').querySelector('select').value === '4'; })()`)); await btn('취소');
+  await settings(); check('다시 열면 저장한 값이 보임', await js(`(() => { ${ROW} return row('그래픽').querySelector('input').checked && row('동시에 처리할').querySelector('select').value === '4'; })()`)); await btn('취소');
   await js(`api.call('app:setStartup', { gpu: 'x', threads: 999 })`); check('쓸 수 없는 값은 받지 않음', saved().gpu === true && saved().threads === 4, saved());
 
   await js(`(async () => { for (const t of [...App.tabs]) await App.closeTab(t, { noConfirm: true }); return true; })()`); await sleep(300); await clean();

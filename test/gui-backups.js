@@ -119,9 +119,9 @@ T.run(async ({ win, js, until, wait, quiet, sleep, type, shot, check }) => {
   // 옮기며 덮어쓰기
   await refresh(); broken = /옮김/;
   const move = () => js(`(() => { const p = ${F}.remote; p.moveInto(p.entries.filter(e => e.name === '옮김.txt'), '/대상'); return true; })()`);
-  await move(); await titled('/^이동$/'); await btn('이동'); await titled('/같은 이름/'); await btn('덮어쓰기'); check('옮기기: 보관하지 못하면 물음', await titled('/보관하지 못했습니다/') && await focus() === '옮기지 않기', await focus());
+  await move(); await titled('/^이동$/'); await btn('이동'); await titled('/같은 이름/'); await btn('이미 있는 파일 바꾸기'); check('옮기기: 보관하지 못하면 물음', await titled('/보관하지 못했습니다/') && await focus() === '옮기지 않기', await focus());
   await btn('옮기지 않기'); await quiet(); check('옮기지 않음', get(root, '대상/옮김.txt') === '원래 있던 것' && get(root, '옮김.txt') === '옮겨 온 것'); broken = null;
-  await move(); await titled('/^이동$/'); await btn('이동'); await titled('/같은 이름/'); await btn('덮어쓰기'); check('옮기며 덮어씀', await wait(() => get(root, '대상/옮김.txt') === '옮겨 온 것') && store.list({ path: '/대상/옮김.txt' })[0].reason === 'move');
+  await move(); await titled('/^이동$/'); await btn('이동'); await titled('/같은 이름/'); await btn('이미 있는 파일 바꾸기'); check('옮기며 덮어씀', await wait(() => get(root, '대상/옮김.txt') === '옮겨 온 것') && store.list({ path: '/대상/옮김.txt' })[0].reason === 'move');
 
   // 지우기: 안내, 보관하지 못했을 때, 폴더째 되돌리기
   await refresh(); await sel(['홀로.txt', '지울폴더']); await js(`${F}.remote.remove(); true`); await titled('/서버에서 삭제/');
