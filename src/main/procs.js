@@ -66,9 +66,10 @@ function parseList(out) {
     const m = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*?)\s*$/.exec(l);
     if (m) procs.set(+m[1], { pid: +m[1], ppid: +m[2], uid: +m[3], user: m[4], secs: seconds(m[5]), cpu: parseFloat(m[6].replace(',', '.')) || 0, line: m[7], argv: m[7].split(/\s+/) });
   }
+  const read = procs.size; // 목록을 읽기는 했는지. 이 명령 말고 도는 것이 없을 수도 있다
   const me = +(/^RMPS (\d+)/.exec(lines[0]) || [])[1]; // 목록을 읽는 이 명령 자신은 뺀다
   if (me) for (const k of [{ pid: me }, ...kidsOf(me, procs)]) procs.delete(k.pid);
-  return { uid, procs };
+  return { uid, procs, read };
 }
 
 /** 누가 시작했는지: 위로 거슬러 올라가 처음 만나는 뜻있는 것 */
@@ -117,10 +118,8 @@ async function run(f, script, opts) {
 }
 
 async function snapshot(f) {
-  let got = null, said = null;
-  // 서버가 몹시 바쁘면 프로그램을 띄우지 못해 빈 답이 오기도 한다: 한 번만 더
-  for (let i = 0; i < 2 && !(got && got.procs.size); i++) got = parseList((said = await run(f, LIST_SH)).out);
-  if (!got || !got.procs.size) {
+  const said = await run(f, LIST_SH), got = parseList(said.out);
+  if (!got || !got.read) {
     const why = f.fromRaw(said.err.trim() || said.out.trim()).slice(0, 300);
     throw new Error('이 서버에서는 실행 중인 프로그램 목록을 읽을 수 없습니다. 명령 실행이 막혀 있거나 ps 를 쓸 수 없습니다.\n서버의 답: ' + (why || '(없음)'));
   }

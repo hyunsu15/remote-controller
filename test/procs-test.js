@@ -43,6 +43,12 @@ const sudoLog = path.join(tmp, 'sudo.log'), env = { RM_SUDO: 'sudo비번', RM_SU
     const r = await P.list({ _sh: async () => ({ out: out.shift(), err: '' }), fromRaw: (x) => x }); assert.deepEqual(r.map((x) => [x.pid, x.name, x.path, x.args, x.copies]), [[10, 'my job.sh', '/b/my job.sh', '', 1]]);
   });
 
+  await t('도는 것이 없으면 오류가 아니라 빈 목록, 읽지 못하면 서버의 답을 알린다', async () => {
+    const f = (out, err = '') => ({ _sh: async () => ({ out, err }), fromRaw: (x) => x });
+    assert.deepEqual(await P.list(f('RMPS 558\nuid=500(test)\n558 1 500 test 00:00:00 0.5 sh -c ps\n559 558 500 test 00:00:00 0.0 ps -e\n')), []);
+    await assert.rejects(P.list(f('RMPS 558\nuid=500(test)\n', 'ps: 권한 없음')), /읽을 수 없습니다[^]*서버의 답: ps: 권한 없음/);
+  });
+
   startServer(2563, 'utf8', root, { sh: { env } });
   const f = createRemoteFS({ name: 's', host: '127.0.0.1', port: 2563, username: 'test', candidates: [{ key: null, password: '테스트pw' }] }, { knownHosts: new KnownHosts(path.join(tmp, 'kh.json')), askHostKey: async () => true });
   await f.open();
