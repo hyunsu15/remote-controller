@@ -46,7 +46,7 @@ const sudoLog = path.join(tmp, 'sudo.log'), env = { RM_SUDO: 'sudo비번', RM_SU
   startServer(2563, 'utf8', root, { sh: { env } });
   const f = createRemoteFS({ name: 's', host: '127.0.0.1', port: 2563, username: 'test', candidates: [{ key: null, password: '테스트pw' }] }, { knownHosts: new KnownHosts(path.join(tmp, 'kh.json')), askHostKey: async () => true });
   await f.open();
-  // 이름 끝의 -n: 함께 도는 gui-procs 가 이 스크립트들을 빼고 볼 수 있게 (같은 컴퓨터의 프로세스라 서로 보인다)
+  // 이름 끝의 -n: 함께 도는 gui-procs 가 이 스크립트들을 자기 것과 헷갈리지 않게 (같은 컴퓨터의 프로세스라 서로 보인다)
   put('daily-n.sh', '( while :; do sleep 60; done ) &\nwhile :; do echo 줄; sleep 60; done\n'); // 갈라져 나온 자기 자신이 하나 딸린다
   put('이름 띄움-n.sh', 'sleep 300\necho 다음 줄로 넘어감 > next.txt\n'); put('고집-n.sh', "trap '' TERM\nwhile :; do sleep 0.2; done\n"); put('root전용-n.sh', 'sleep 300\n'); put('금방-n.sh', 'while [ -f 잡기 ]; do sleep 0.2; done\n'); put('잡기', '');
   const kids = [], go = (n, ...a) => { const out = fs.openSync(path.join(work, n + '.log'), 'w'), c = spawn(shPath(), [n, ...a], { cwd: work, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, PATH: path.dirname(shPath()) + path.delimiter + process.env.PATH } }); fs.closeSync(out); kids.push(c); return c; };

@@ -14,7 +14,7 @@ const put = (n, s) => fs.writeFileSync(path.join(work, n), s);
 put('daily.sh', '#!/bin/sh\necho 시작합니다\nsleep 300\n'); put('한글 배치.sh', 'while [ -f hold ]; do sleep 0.2; done\n'); put('hold', ''); put('root전용.sh', 'sleep 300\n'); put('쉬는것.sh', 'echo\n');
 const pathEnv = (first) => ({ PATH: first + path.delimiter + process.env.PATH }), sudoLog = path.join(ud, 'sudo.log');
 const real = execFileSync(shPath(), ['-c', 'pwd'], { cwd: root, encoding: 'utf8' }).trim(); // 셸이 보는 시험 폴더. 서버에서는 / 로 보여야 한다
-startServer(PORT, 'utf8', root, { sh: { env: { ...pathEnv(path.join(__dirname, 'lib', 'fakebin')), RM_HIDE: '-n\\.sh\\|npx', RM_SUDO: 'sudo비번', RM_SUDO_LOG: sudoLog }, out: (s) => s.split(real).join('') } });
+startServer(PORT, 'utf8', root, { sh: { env: { ...pathEnv(path.join(__dirname, 'lib', 'fakebin')), RM_ONLY: 'daily\\.sh\\|한글 배치\\|root전용\\.sh', RM_SUDO: 'sudo비번', RM_SUDO_LOG: sudoLog }, out: (s) => s.split(real).join('') } });
 fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '시험 서버', group: '', protocol: 'ssh', host: '127.0.0.1', port: PORT, username: 'test', passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), encoding: 'utf8', remoteDir: '/batch', localDir: local }] }));
 dialog.showMessageBoxSync = () => 1;
 const kids = [], go = (n, ...a) => { const out = fs.openSync(path.join(work, n + '.log'), 'w'); kids.push(spawn(shPath(), [n, ...a], { cwd: work, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, ...pathEnv(path.dirname(shPath())) } })); fs.closeSync(out); };

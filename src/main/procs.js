@@ -117,8 +117,13 @@ async function run(f, script, opts) {
 }
 
 async function snapshot(f) {
-  const got = parseList((await run(f, LIST_SH)).out);
-  if (!got || !got.procs.size) throw new Error('이 서버에서는 실행 중인 프로그램 목록을 읽을 수 없습니다. 명령 실행이 막혀 있거나 ps 를 쓸 수 없습니다.');
+  let got = null, said = null;
+  // 서버가 몹시 바쁘면 프로그램을 띄우지 못해 빈 답이 오기도 한다: 한 번만 더
+  for (let i = 0; i < 2 && !(got && got.procs.size); i++) got = parseList((said = await run(f, LIST_SH)).out);
+  if (!got || !got.procs.size) {
+    const why = f.fromRaw(said.err.trim() || said.out.trim()).slice(0, 300);
+    throw new Error('이 서버에서는 실행 중인 프로그램 목록을 읽을 수 없습니다. 명령 실행이 막혀 있거나 ps 를 쓸 수 없습니다.\n서버의 답: ' + (why || '(없음)'));
+  }
   return got;
 }
 
@@ -144,7 +149,7 @@ async function detail(f, procs, pids, files = []) {
 async function list(f, light) {
   const { uid, procs } = await snapshot(f);
   let rows = pickScripts(procs);
-  const mine = light ? [] : [...rows.values()].filter((p) => p.uid === uid).flatMap((p) => [p.pid, ...kidsOf(p.pid, procs).slice(0, 10).map((k) => k.pid)]);
+  const mine = light ? [] : [...rows.values()].filter((p) => p.uid === uid).flatMap((p) => [p.pid, ...kidsOf(p.pid, procs).filter((k) => k.uid === uid).slice(0, 10).map((k) => k.pid)]);
   const asked = [...new Set([...rows.keys(), ...mine])].slice(0, 300);
   await detail(f, procs, asked, mine.slice(0, 200));
   if (asked.some((pid) => procs.get(pid).start)) for (const pid of asked) if (!procs.get(pid).start) procs.delete(pid); // 그 사이 끝난 것
