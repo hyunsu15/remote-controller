@@ -133,10 +133,10 @@ class LocalFilesTab {
         el('span.pc-badge', { title: '이 탭은 서버에 연결하지 않습니다. 이 PC 의 폴더와 셸만 씁니다.' }, '💻 내 PC 전용'),
         this.sideBtn, this.copyBtn, this.moveBtn,
         el('button.btn.small.pc-wide', { title: '복사(Ctrl+C) / 잘라내기(Ctrl+X) 한 것을 지금 패널의 폴더에 붙여넣기 (Ctrl+V)', onclick: () => Clip.paste(this.activePane) }, '📥 붙여넣기'),
-        el('button.btn.small.pc-wide', { title: '고른 두 파일(왼쪽·오른쪽에서 하나씩, 또는 한쪽에서 두 개)의 내용을 비교합니다.\n고른 것이 없으면 왼쪽·오른쪽 폴더를 하위까지 비교합니다', onclick: () => Compare.open(this) }, '⇆ 비교'),
+        el('button.btn.small.pc-cmp', { title: '고른 두 파일(왼쪽·오른쪽에서 하나씩, 또는 한쪽에서 두 개)의 내용을 비교합니다.\n고른 것이 없으면 왼쪽·오른쪽 폴더를 하위까지 비교합니다', onclick: () => Compare.open(this) }, '⇆ 비교'),
         this.undoBtn,
         el('span.spacer'),
-        el('button.btn.small', { title: '하위 폴더까지 파일 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 이름으로 찾기'),
+        el('button.btn.small.pc-wide', { title: '하위 폴더까지 파일 이름으로 찾기 (Ctrl+P)', onclick: () => QuickOpen.open(this.activePane) }, '🔍 이름으로 찾기'),
         moreBtn('파일', () => this.moreItems())),
       this.tip,
       this.pcBody = el('div.pc-body', this.side, sideSplit, this.body),
@@ -155,7 +155,7 @@ class LocalFilesTab {
     const w = this.el.clientWidth;
     if (!w) return; // 안 보이는 탭
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 13;
-    this.el.classList.toggle('pc-compact', w < 76 * rem);
+    this.el.classList.toggle('pc-compact', w < 82 * rem);
     this.el.classList.toggle('pc-narrow', (w - parseFloat(this.side.style.width)) / 2 < 27 * rem);
   }
   get sideOpen() { return this.pcBody.classList.contains('side-open'); }
@@ -164,6 +164,7 @@ class LocalFilesTab {
   /** 툴바 [⋯ 파일 더보기] */
   moreItems() {
     return [
+      this.el.classList.contains('pc-compact') && { label: '🔍 이름으로 찾기…', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this.activePane) },
       this.el.classList.contains('pc-compact') && { label: '📥 붙여넣기', key: Keys.label('local.paste'), action: () => Clip.paste(this.activePane) },
       { label: '⇆ 고른 두 파일 비교…', action: () => { const p = Compare.pair(this); if (p) Compare.items(this, p); else toast(Compare.HOW, 'info', 5000); } },
       { label: '⇆ 왼쪽·오른쪽 폴더 비교…', action: () => Compare.folders(this, this.a.cwd, this.b.cwd) },

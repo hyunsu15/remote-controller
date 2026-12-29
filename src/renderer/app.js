@@ -719,3 +719,4 @@ async function init() {
 
 init();
 Procs.start();
+AutoRefresh.start();

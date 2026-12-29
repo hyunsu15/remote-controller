@@ -260,10 +260,7 @@ class Pane {
       const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
       this.cwd = p;
       this.entries = entries;
-      // 인코딩이 섞인 폴더: 적은 쪽 인코딩 이름에 작은 표시
-      const cnt = { utf8: 0, cp949: 0 };
-      for (const e of entries) if (e.nameEnc) cnt[e.nameEnc]++;
-      this.minorEnc = cnt.utf8 && cnt.cp949 ? (cnt.cp949 <= cnt.utf8 ? 'cp949' : 'utf8') : null;
+      this.minorEnc = this.fewerEnc(entries);
       this.complete.cache.set(p, { t: Date.now(), p: Promise.resolve(entries) });
       this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
       this.pathInput.value = this.displayPath();
@@ -286,6 +283,60 @@ class Pane {
     } finally {
       if (!newer()) { this.setBusy(null); this.going = null; }
     }
+  }
+
+  /** 인코딩이 섞인 폴더: 적은 쪽 인코딩 이름에 작은 표시 */
+  fewerEnc(entries) {
+    const cnt = { utf8: 0, cp949: 0 };
+    for (const e of entries) if (e.nameEnc) cnt[e.nameEnc]++;
+    return cnt.utf8 && cnt.cp949 ? (cnt.cp949 <= cnt.utf8 ? 'cp949' : 'utf8') : null;
+  }
+
+  /**
+   * 같은 폴더의 새 목록을 받아 달라진 것만 고친다 (autorefresh.js). 고른 것, 스크롤, 누르고 있던 줄이 그대로 남는다.
+   * 달라진 것이 있었으면 true
+   */
+  takeList(list) {
+    const old = new Map(this.entries.map((e) => [e.path, e])), fresh = [];
+    let changed = list.length !== this.entries.length;
+    const next = list.map((n) => {
+      const o = old.get(n.path);
+      if (o && Object.keys(n).every((k) => n[k] === o[k] || (typeof n[k] === 'object' && JSON.stringify(n[k]) === JSON.stringify(o[k])))) return o;
+      changed = true;
+      if (!o) fresh.push(n.path);
+      return n;
+    });
+    if (!changed) return false;
+    this.entries = next;
+    this.complete.cache.set(this.cwd, { t: Date.now(), p: Promise.resolve(next) });
+    const here = new Set(next.map((e) => e.path));
+    for (const p of this.sel) if (!here.has(p)) this.sel.delete(p);
+    // 새로 생긴 것은 잠깐 색으로
+    this.fresh = new Set(fresh);
+    clearTimeout(this.freshTimer);
+    this.freshTimer = setTimeout(() => { this.fresh = null; for (const r of this.listEl.querySelectorAll('.frow.fresh')) r.classList.remove('fresh'); }, 2500);
+    const enc = this.fewerEnc(next), sameEnc = enc === this.minorEnc;
+    this.minorEnc = enc;
+    if (sameEnc) this.patchList(); else this.renderList();
+    this.requestCompact();
+    return true;
+  }
+
+  /** 그대로인 줄은 두고 달라진 줄만 넣고 뺀다. 줄이 아주 많은 폴더는 어차피 보이는 줄만 그리므로 새로 그린다 */
+  patchList() {
+    const view = this.sorted();
+    if (this.win || !view.length || view.length > MANY_ROWS) return this.renderList();
+    this.view = view;
+    const want = new Set(view), rows = new Map();
+    for (const r of [...this.listEl.children]) if (want.has(r.entry)) rows.set(r.entry, r); else if (!r.classList.contains('parent')) r.remove();
+    let at = this.listEl.firstChild;
+    if (at && at.classList.contains('parent')) at = at.nextSibling;
+    for (const e of view) {
+      const r = rows.get(e) || this.renderRow(e);
+      if (r === at) at = at.nextSibling; else this.listEl.insertBefore(r, at);
+    }
+    this.paintSel();
+    Clip.draw(this);
   }
 
   /** 지금 폴더를 기억하고 터미널·옆 칸에 알린다 (끌면서 잠깐 열어 본 폴더는 알리지 않는다) */
@@ -426,7 +477,7 @@ class Pane {
     if (!this.compactEnabled()) return;
     const gen = (this.compactGen = (this.compactGen || 0) + 1);
     const cwd = this.cwd;
-    const dirs = this.entries.filter((e) => e.isDir && !e.isLink && !e.compact).map((e) => e.path);
+    const dirs = this.entries.filter((e) => e.isDir && !e.isLink && !e.compact && !e.plain).map((e) => e.path);
     if (!dirs.length) return;
     let res;
     try {
@@ -434,7 +485,8 @@ class Pane {
     } catch (_) { return; }
     if (gen !== this.compactGen || cwd !== this.cwd) return;
     let changed = false;
-    for (const e of this.entries) if (res[e.path]) { e.compact = res[e.path]; changed = true; }
+    const asked = new Set(dirs);
+    for (const e of this.entries) if (res[e.path]) { e.compact = res[e.path]; changed = true; } else if (asked.has(e.path)) e.plain = true; // 다시 묻지 않게
     if (changed) {
       const st = this.listEl.scrollTop;
       this.renderList();
@@ -608,11 +660,14 @@ class Pane {
       ondragend: (ev) => { this.droppedOutside(ev); FileDrag.end(); }, // 끄는 사이에 목록이 바뀌어 이 줄이 빠졌으면 document 까지 올라가지 않는다
     }, cells);
     if (e.isDir) this.setupDrop(row, e);
+    if (this.fresh && this.fresh.has(e.path)) row.classList.add('fresh');
+    row.entry = e;
     return row;
   }
 
   onRowDown(ev, e) {
     this.tab.activePane = this;
+    this.downAt = Date.now();
     if (ev.button === 2) return;
     if (ev.shiftKey && this.anchor) {
       const ia = this.view.findIndex((x) => x.path === this.anchor);

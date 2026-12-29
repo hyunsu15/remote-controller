@@ -15,6 +15,7 @@ const pwc = require('./pwchange');
 const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
 const localfs = require('./localfs');
+const { LocalWatch } = require('./localwatch');
 const { LocalTerminal, shells: localShells } = require('./localterm');
 const { calm } = require('./calm');
 const { TransferManager } = require('./transfer');
@@ -584,6 +585,7 @@ function registerIpc() {
   handle('edit:affected', (id, profile) => edits.affected(id, profile));
 
   /* ---- 로컬 파일 ---- */
+  const watch = new LocalWatch({ list: localfs.list, mtime: async (d) => (await fs.promises.stat(d)).mtimeMs, tell: (dir, list) => send('local:changed', dir, list) });
   handle('local:home', () => localfs.home());
   /** 처음 여는 내 PC 폴더: 받은 파일이 쌓여도 되는 다운로드 폴더. 사용자 폴더는 시스템 폴더가 많아 헷갈린다 */
   handle('local:start', () => {
@@ -591,6 +593,7 @@ function registerIpc() {
     return localfs.home();
   });
   handle('local:list', (p) => localfs.list(p));
+  handle('local:watch', (dirs, again) => watch.set(dirs, again));
   handle('local:parent', (p) => localfs.parent(p));
   handle('local:mkdir', (p) => fs.promises.mkdir(p));
   handle('local:rename', (a, b, over) => localfs.rename(a, b, over));
