@@ -34,7 +34,7 @@ T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {
     await quiet();
   };
   const send = (names) => js(`(() => { const F = App.active.dock.files; F.transfer('up', ${JSON.stringify(names)}.map(n => ({ path: ${JSON.stringify(local + path.sep)} + n, name: n, isDir: false, size: 3, mtime: 0 })), '/'); return true; })()`);
-  const fake = (o) => js(`Transfers.update(${JSON.stringify({ src: 'C:\\x', destDir: '/y', label: '운영', direction: 'up', status: 'running', doneBytes: 0, totalBytes: 100, files: 1, filesDone: 0, ...o })}); true`);
+  const fake = (o) => js(`Transfers.update(${JSON.stringify({ src: 'C:\\x', destDir: '/y', label: '운영', direction: 'up', status: 'running', doneBytes: 0, totalBytes: 100, files: 1, filesDone: 0, ...o })}); Transfers.draw(); true`);
   const idle = `!Transfers.activeJobs.length && !Transfers.retrying`;
   win.setSize(1280, 800); win.show(); win.focus();
   await until(`document.querySelectorAll('.profile').length === 1`);

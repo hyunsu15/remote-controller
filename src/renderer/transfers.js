@@ -11,7 +11,12 @@ const jobName = (j) => (j.savedAs ? `${j.name} → ${j.savedAs}` : j.name);
 
 const Transfers = {
   jobs: new Map(),
+  live: new Map(), // jobs 가운데 대기·진행 중인 것
+  bad: new Map(), // 실패한 것
+  done: 0, // 완료한 수
+  last: null, // 가장 나중에 끝난 것
   rows: new Map(),
+  dirty: new Set(), // 소식이 왔지만 아직 줄을 고치지 않은 것. 접혀 있는 동안은 쌓아 두고 펼칠 때 그린다
   speed: new Map(), // id → {t, bytes, bps}
   batches: new Map(), // 한 번에 보낸 묶음: 탭·방향·받는 폴더 → Map(id → job). 다 끝나면 토스트 하나로 알린다
 
@@ -76,9 +81,9 @@ const Transfers = {
   MIN_H: 170, // 펼친 목록의 최소 높이 (제목 + 세 항목쯤)
 
   get collapsed() { return $('#xferPanel').classList.contains('collapsed'); },
-  get activeJobs() { return [...this.jobs.values()].filter((j) => LIVE.includes(j.status)); },
+  get activeJobs() { return [...this.live.values()]; },
   /** 아직 다시 시도하지도 닫지도 않은 실패 (먼저 실패한 것부터) */
-  get failed() { return [...this.jobs.values()].filter((j) => j.status === 'error' && !this.seen.has(j.id)); },
+  get failed() { return [...this.bad.values()].filter((j) => !this.seen.has(j.id)); },
   toggle() { this.byUser(this.collapsed); },
 
   /** 사용자가 직접 펼치거나 접음: 다음에 켤 때도 그대로 */
@@ -100,18 +105,32 @@ const Transfers = {
     b.title = c ? '전송 목록 펼치기' : '전송 목록을 한 줄로 접기';
     b.setAttribute('aria-expanded', String(!c));
     $('#splitter-xfer').title = c ? '끌거나 더블클릭하면 전송 목록을 펼칩니다' : '끌어서 높이 조절 · 더블클릭하면 크게/원래 크기로';
-    this.summary();
+    this.draw();
     window.dispatchEvent(new Event('resize'));
   },
 
   /** 목록에서 뺀다 */
   drop(id) {
     this.rows.get(id)?.remove();
-    for (const m of [this.rows, this.jobs, this.speed, this.seen]) m.delete(id);
+    this.keep(id, null);
+    for (const m of [this.rows, this.speed, this.seen, this.dirty]) m.delete(id);
   },
 
+  /** 목록의 한 항목을 바꾸면서 수도 함께 고친다 (수천 개일 때 매번 다시 세지 않게). j 가 null 이면 뺀다 */
+  keep(id, j) {
+    const was = this.jobs.get(id);
+    if (was && was.status === 'done') this.done--;
+    if (j) this.jobs.set(id, j); else this.jobs.delete(id);
+    if (j && j.status === 'done') this.done++;
+    if (j && LIVE.includes(j.status)) this.live.set(id, j); else this.live.delete(id);
+    if (j && j.status === 'error') this.bad.set(id, j); else this.bad.delete(id);
+    if (j && j.endedAt && (!this.last || this.last.id === id || j.endedAt >= this.last.endedAt)) this.last = j;
+    else if (this.last && this.last.id === id) this.last = [...this.jobs.values()].reduce((a, x) => (x.endedAt && (!a || x.endedAt >= a.endedAt) ? x : a), null);
+  },
+
+  /** 소식 하나. 화면은 0.1초에 한 번만 모아서 고친다 (작은 파일 수천 개면 소식이 1초에 수백 번 온다) */
   update(j) {
-    this.jobs.set(j.id, j);
+    this.keep(j.id, j);
     // 속도 계산 (이동 평균)
     const now = Date.now();
     const sp = this.speed.get(j.id);
@@ -122,7 +141,27 @@ const Transfers = {
         sp.bps = sp.bps ? sp.bps * 0.6 + inst * 0.4 : inst;
         sp.t = now; sp.bytes = j.doneBytes;
       }
+    } else this.speed.delete(j.id);
+    if (!isLocalJob(j)) this.tellDone(j);
+    else if (j.status === 'error') toastOnce(j.id, `${j.direction === 'move' ? '이동' : '복사'} 실패: ${j.name} — ${j.error}`);
+    this.dirty.add(j.id);
+    const wait = 100 - (now - (this.drawnAt || 0));
+    if (wait <= 0) this.draw();
+    else if (!this.timer) this.timer = setTimeout(() => this.draw(), wait);
+  },
+
+  draw() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.drawnAt = Date.now();
+    if (!this.collapsed) {
+      for (const id of this.dirty) if (this.jobs.has(id)) this.drawRow(this.jobs.get(id));
+      this.dirty.clear();
     }
+    this.summary();
+  },
+
+  drawRow(j) {
     let row = this.rows.get(j.id);
     if (!row) {
       // 버튼은 상태가 바뀔 때만 새로 그린다 (진행률을 고칠 때마다 바뀌면 누르는 순간 사라져 안 눌린다)
@@ -169,22 +208,19 @@ const Transfers = {
         : act ? [el('button.btn.small', { type: 'button', title: RETRY_TIP, onclick: () => this.retry([this.jobs.get(j.id)]) }, '다시 시도'),
           act === 'retry nobak' && el('button.btn.small', { type: 'button', title: NOBAK_TIP, onclick: () => this.retry([this.jobs.get(j.id)], { noBackup: true }) }, '보관하지 않고')].filter(Boolean) : []));
     }
-    if (j.status !== 'running') this.speed.delete(j.id);
-    if (!local) this.tellDone(j);
-    else if (j.status === 'error') toastOnce(j.id, `${j.direction === 'move' ? '이동' : '복사'} 실패: ${j.name} — ${j.error}`);
-    this.summary();
   },
 
   /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 알리지 않는다 */
   tellDone(j) {
     const key = [j.tabUid, j.direction, j.destDir].join('|');
-    const live = ['queued', 'running'].includes(j.status);
+    const live = LIVE.includes(j.status);
     let b = this.batches.get(key);
-    if (!b) { if (!live) return; this.batches.set(key, b = new Map()); }
-    b.set(j.id, j);
-    const all = [...b.values()];
-    if (all.some((x) => ['queued', 'running'].includes(x.status))) return;
+    if (!b) { if (!live) return; this.batches.set(key, b = { jobs: new Map(), live: new Set() }); }
+    b.jobs.set(j.id, j);
+    if (live) b.live.add(j.id); else b.live.delete(j.id);
+    if (b.live.size) return;
     this.batches.delete(key);
+    const all = [...b.jobs.values()];
     const by = (s) => all.filter((x) => x.status === s);
     const done = by('done'), err = by('error'), skip = by('skipped');
     const what = { up: '업로드', down: '다운로드', scopy: '복사' }[j.direction] || '전송';
@@ -243,13 +279,13 @@ const Transfers = {
   },
 
   summary() {
-    const all = [...this.jobs.values()], n = (s) => all.filter((j) => j.status === s).length;
-    const run = n('running'), q = n('queued'), err = n('error'), done = n('done');
-    const a = this.activeJobs, failed = this.failed, box = $('#xferSummary'), line = this.collapsed;
+    const total = this.jobs.size, a = this.activeJobs, failed = this.failed;
+    const run = a.filter((j) => j.status === 'running').length, q = a.length - run, err = this.bad.size, done = this.done;
+    const box = $('#xferSummary'), line = this.collapsed;
     const alarm = failed.length > 0 && !a.length; // 보내는 중에는 진행률이 먼저. 실패 개수만 곁들인다
     const show = (sel, on) => $(sel).classList.toggle('hidden', !on);
     $('#xferPanel').classList.toggle('failed', alarm);
-    show('#btnXferClear', !line && all.length > a.length);
+    show('#btnXferClear', !line && total > a.length);
     show('#btnXferCancel', line && a.length === 1);
     show('#btnXferDismiss', line && alarm);
     const re = $('#btnXferRetry'), off = failed.some((j) => { const t = !isLocalJob(j) && FilesTabs.get(j.tabUid); return t && !t.fsId; });
@@ -268,11 +304,11 @@ const Transfers = {
       box.title = failed.map((x) => `${x.name}: ${x.error}`).slice(0, 10).join('\n');
       return box.replaceChildren(el('b.err', failed.length > 1 ? `✘ ${failed.length}개 실패` : '✘ 실패'), el('span.xn-why', `${j.name}: ${j.error}`));
     }
-    const last = line && all.filter((j) => j.endedAt).sort((x, y) => y.endedAt - x.endedAt)[0];
+    const last = line && this.last;
     const mark = last && { done: '✔', error: '✘', cancelled: '취소됨:', skipped: '건너뜀:' }[last.status];
     // 0 인 것은 빼고, 방금 끝난 하나뿐이면 그 이름만
-    const count = mark && all.length === 1 ? '' : [err && `실패 ${err}개`, run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`].filter(Boolean).join(' · ');
-    box.textContent = all.length ? [mark && `${mark} ${jobName(last)}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
+    const count = mark && total === 1 ? '' : [err && `실패 ${err}개`, run && `진행 ${run}`, q && `대기 ${q}`, done && `${done}개 완료`].filter(Boolean).join(' · ');
+    box.textContent = total ? [mark && `${mark} ${jobName(last)}`, count].filter(Boolean).join('  ·  ') : '업로드·다운로드·복사가 여기에 표시됩니다';
   },
 
   /** 접혀 있을 때: 지금 전송하는 것 하나의 진행률 */
