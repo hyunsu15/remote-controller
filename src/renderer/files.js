@@ -95,6 +95,7 @@ class Pane {
     this.sel = new Set();
     this.anchor = null;
     this.history = [];
+    this.future = []; // 뒤로 간 폴더들 (앞으로 가기)
     const saved = JSON.parse(localStorage.getItem('sort_' + side) || 'null');
     this.sort = saved || { key: 'name', dir: 1 };
     const h = localStorage.getItem('hidden_' + side);
@@ -136,12 +137,13 @@ class Pane {
     });
     this.complete = new PathComplete(this, this.pathInput);
     this.crumbs = new PathCrumbs(this, this.complete);
-    this.filterInput = el('input.filter-input', { placeholder: '이 폴더에서 찾기', title: `지금 보이는 목록에서 이름으로 골라 봅니다 (${Keys.label('files.filter')}).\n하위 폴더까지 찾으려면 🔍 이름으로 찾기 (${Keys.label('files.quickOpen')})`, oninput: () => this.renderList() });
+    this.filterInput = el('input.filter-input', { placeholder: '이 폴더에서 찾기', title: `지금 보이는 목록에서 이름으로 골라 봅니다 (${Keys.label('files.filter')}).\n*.log — .log 로 끝나는 것 · app 2026 — 둘 다 들어간 것 · app !gz — gz 가 들어간 것은 빼기\n하위 폴더까지 찾으려면 🔍 이름으로 찾기 (${Keys.label('files.quickOpen')})`, oninput: () => this.renderList() });
     const B = (label, title, fn) => el('button.icon-btn', { title, onclick: fn }, label);
     this.encSel = this.isRemote && !isCloud(this.tab.profile) ? encodingSelect(this.tab.encoding, (v) => this.tab.setEncoding(v)) : null;
     this.head = el('div.pane-head',
       el('div.pane-title', this.opts.title || (this.isRemote ? '서버' : '내 PC')),
-      B('←', '뒤로 (Alt+←)', () => this.back()),
+      this.backBtn = B('←', '뒤로 (Alt+←)', () => this.back()),
+      this.fwdBtn = B('→', '앞으로 (Alt+→)', () => this.forward()),
       B('↑', '상위 폴더 (Backspace)', () => this.up()),
       B('⟳', '새로고침 (F5)', () => this.refresh()),
       this.complete.box,
@@ -182,6 +184,9 @@ class Pane {
       this.tab.activePane = this;
       this.listEl.focus({ preventScroll: true });
     });
+    this.drawNav();
+    // 마우스 옆 단추: 뒤로 / 앞으로
+    this.el.addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); if (e.button === 3) this.back(); else this.forward(); } });
     // 지금 쓰는 쪽 패널만 고른 줄을 파랗게, 반대쪽은 회색으로
     this.el.addEventListener('focusin', () => this.markCur());
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
@@ -246,7 +251,7 @@ class Pane {
     try {
       const entries = await this.fetchList(p);
       if (newer()) return newer();
-      if (!noHistory && this.cwd && this.cwd !== p) { this.history.push(this.cwd); if (this.history.length > 100) this.history.shift(); }
+      if (!noHistory && this.cwd && this.cwd !== p) { this.history.push(this.cwd); if (this.history.length > 100) this.history.shift(); this.future = []; }
       const prevSel = keepSel && this.cwd === p ? new Set(this.sel) : new Set();
       this.cwd = p;
       this.entries = entries;
@@ -257,6 +262,7 @@ class Pane {
       this.complete.cache.set(p, { t: Date.now(), p: Promise.resolve(entries) });
       this.sel = new Set([...prevSel].filter((x) => entries.some((e) => e.path === x)));
       this.pathInput.value = this.displayPath();
+      this.drawNav();
       this.crumbs.render();
       this.dropBar.textContent = p === '::drives' ? '' : `📂 현재 폴더(${this.dirName()})에 놓기`;
       this.renderList();
@@ -312,7 +318,7 @@ class Pane {
     const moved = this.springMoved, from = this.sprung;
     FileDrag.sprung.delete(this);
     this.sprung = null;
-    if (moved) { this.history.push(from.dir); this.noteCwd(); }
+    if (moved) { this.history.push(from.dir); this.future = []; this.drawNav(); this.noteCwd(); }
     return moved;
   }
   springBack() {
@@ -344,7 +350,19 @@ class Pane {
     if (this.going && this.going !== this.cwd) return this.goNow.then((ok) => ok || this.refresh());
     return this.go(this.cwd, { keepSel: true, noHistory: true, spring: !!this.sprung });
   }
-  back() { const p = this.history.pop(); if (p) this.go(p, { noHistory: true }); }
+  back() { return this.travel(this.history, this.future); }
+  forward() { return this.travel(this.future, this.history); }
+  /** 폴더를 열지 못하면 그대로 둔다 (지워진 폴더는 목록에서만 뺀다) */
+  async travel(from, to) {
+    const p = from.pop(), here = this.cwd;
+    if (!p) return;
+    if (await this.go(p, { noHistory: true }) && here && here !== this.cwd) to.push(here);
+    this.drawNav();
+  }
+  drawNav() {
+    this.backBtn.disabled = !this.history.length;
+    this.fwdBtn.disabled = !this.future.length;
+  }
 
   async up() {
     if (this.isRemote) {
@@ -376,8 +394,8 @@ class Pane {
   }
 
   sorted() {
-    const q = this.filterInput.value.trim().toLowerCase();
-    let v = this.entries.filter((e) => (this.showHidden || !e.name.startsWith('.')) && (!q || e.name.toLowerCase().includes(q)));
+    const fits = nameFilter(this.filterInput.value);
+    let v = this.entries.filter((e) => (this.showHidden || !e.name.startsWith('.')) && (!fits || fits(e.name)));
     const { key, dir } = this.sort;
     const coll = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
     v.sort((a, b) => {
@@ -537,14 +555,14 @@ class Pane {
 
   /** 보일 것이 없을 때: 왜 비었는지와 다음에 할 수 있는 일 */
   emptyNote() {
-    const q = this.filterInput.value.trim();
-    const hidden = this.showHidden ? 0 : this.entries.filter((e) => e.name.startsWith('.') && (!q || e.name.toLowerCase().includes(q.toLowerCase()))).length;
+    const q = this.filterInput.value.trim(), fits = nameFilter(q), plain = isPlainFilter(q);
+    const hidden = this.showHidden ? 0 : this.entries.filter((e) => e.name.startsWith('.') && (!fits || fits(e.name))).length;
     const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: fn }, label);
     return el('div.list-empty',
-      el('div', q ? `이 폴더에 "${q}" 이(가) 들어간 이름이 없습니다.` : hidden ? `숨김 파일만 ${hidden}개 있습니다.` : '빈 폴더입니다.'),
+      el('div', q ? (plain ? `이 폴더에 "${q}" 이(가) 들어간 이름이 없습니다.` : `이 폴더에 "${q}" 에 맞는 이름이 없습니다.`) : hidden ? `숨김 파일만 ${hidden}개 있습니다.` : '빈 폴더입니다.'),
       q && hidden ? el('div.hint', `숨김 파일 중에는 ${hidden}개 있습니다.`) : null,
       q || hidden ? el('div.list-empty-btns',
-        q && this.cwd !== '::drives' ? B('🔍 하위 폴더까지 찾기', () => QuickOpen.open(this, q)) : null,
+        q && plain && this.cwd !== '::drives' ? B('🔍 하위 폴더까지 찾기', () => QuickOpen.open(this, q)) : null,
         q ? B('찾기 지우기', () => { this.filterInput.value = ''; this.renderList(); this.listEl.focus(); }) : null,
         hidden ? B('숨김 파일 보기', () => this.toggleHidden()) : null) : null);
   }
@@ -646,8 +664,26 @@ class Pane {
     return s.length ? s[0] : null;
   }
 
+  /** 글자를 치면 그 글자로 시작하는 파일로. 1초 안에 이어 치면 이어 붙인다. 처리했으면 true */
+  typeTo(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    const code = /^Key([A-Z])$/.exec(e.code || ''), ch = e.key.length === 1 ? e.key : e.key === 'Process' && code ? code[1] : ''; // Process: 한글 입력 상태
+    const going = this.typed && Date.now() - this.typedAt < 1000;
+    if (!ch || (ch === ' ' && !going)) return false; // 처음 누른 스페이스는 미리보기
+    this.typed = (going ? this.typed : '') + (/[ㄱ-ㅣ가-힣]/.test(ch) && code ? code[1] : ch).toLowerCase();
+    this.typedAt = Date.now();
+    const i = typedIndex(this.view.map((x) => x.name), this.typed, this.view.findIndex((x) => x.path === this.anchor));
+    if (i < 0) return true;
+    this._shiftBase = null;
+    this.sel = new Set([this.anchor = this.view[i].path]);
+    this.paintSel();
+    this.reveal(this.anchor);
+    return true;
+  }
+
   onKey(e) {
     const k = e.key;
+    if (k === ' ' && this.typeTo(e)) { e.preventDefault(); e.stopPropagation(); return; }
     if (!e.altKey && !e.ctrlKey && (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End' || k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();
       if (!this.view.length) return;
@@ -694,7 +730,9 @@ class Pane {
       else if (M('files.selectAll')) run(() => { this.sel = new Set(this.view.map((x) => x.path)); this.paintSel(); });
       else if (M('files.up')) run(() => this.up());
       else if (M('files.back')) run(() => this.back());
+      else if (M('files.forward')) run(() => this.forward());
       else if (M('files.otherPane')) run(() => { this.tab.otherPane(this).listEl.focus(); this.tab.activePane = this.tab.otherPane(this); });
+      else if (this.typeTo(e)) run(() => {});
     }
   }
 

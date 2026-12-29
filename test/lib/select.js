@@ -13,7 +13,7 @@ const SRC = {
   'renderer/keys.js': ['novice', 'term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main', 'movepc', 'compare'], 'renderer/localterm.js': ['local', 'localterms'],
   'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
   'renderer/profiles.js': ['novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
-  'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
+  'renderer/quickopen.js': ['main'], 'renderer/match.js': ['daily'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
   'renderer/settings.js': ['novice', 'light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'], 'main/taskbar.js': ['xfer'],
   'renderer/transfers.js': ['backups', 'xfer', 'connect', 'first'],

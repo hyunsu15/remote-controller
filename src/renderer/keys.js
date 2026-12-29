@@ -36,6 +36,7 @@ const KEY_ACTIONS = [
   { id: 'files.selectAll', group: '파일 관리자', label: '모두 선택', keys: ['Ctrl+A'] },
   { id: 'files.up', group: '파일 관리자', label: '상위 폴더', keys: ['Backspace', 'Alt+ArrowUp'] },
   { id: 'files.back', group: '파일 관리자', label: '뒤로', keys: ['Alt+ArrowLeft'] },
+  { id: 'files.forward', group: '파일 관리자', label: '앞으로', keys: ['Alt+ArrowRight'] },
   { id: 'files.otherPane', group: '파일 관리자', label: '반대쪽 패널로 이동', keys: ['Tab'] },
   // 내 PC 파일
   { id: 'local.move', group: '내 PC 파일', label: '반대쪽 패널로 이동 (복사는 F6)', keys: ['Shift+F6'] },
@@ -78,6 +79,8 @@ const KEY_FIXED = [
   ['전체', 'Alt+1 … Alt+9', 'n번째 탭으로'],
   ['파일 관리자', 'Enter / 더블클릭', '열기 (폴더는 들어가기, 서버 글자 파일은 내장 편집기로)'],
   ['파일 관리자', '↑ ↓ Home End PgUp PgDn', '이동 (Shift 와 함께: 여러 개 선택)'],
+  ['파일 관리자', '글자 치기', '그 글자로 시작하는 파일로 (1초 안에 이어 치면 이어서, 한글 이름은 한/영 상관없이)'],
+  ['파일 관리자', '마우스 옆 단추', '뒤로 / 앞으로'],
   ['파일 관리자', 'Ctrl+클릭 / Shift+클릭', '여러 개 선택'],
   ['파일 관리자', '끌다가 폴더 위에서 잠깐 멈추기', '그 폴더 열기 (이어서 안쪽 폴더에 놓을 수 있음)'],
   ['파일 관리자', `서버 화면의 한쪽 안에서 끌어다 놓기 / ${PC.mac ? '⌥' : 'Ctrl'}+끌어다 놓기`, '옮기기 / 복사'],
