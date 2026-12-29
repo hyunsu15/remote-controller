@@ -18,6 +18,7 @@ const KEY_ACTIONS = [
   { id: 'app.newTerm', group: '전체', label: '새 터미널 (💻 내 PC 탭)', keys: ['Ctrl+Shift+`'] },
   { id: 'app.reconnect', group: '전체', label: '다시 연결 (지금 탭)', keys: ['Ctrl+Shift+R'] },
   { id: 'app.everywhere', group: '전체', label: '통합 검색: 기능·파일·서버·설정 (Shift 두 번으로도)', keys: ['Ctrl+Shift+A'] },
+  { id: 'app.procs', group: '전체', label: '서버에서 실행 중인 스크립트 보기·멈추기', keys: ['Ctrl+Shift+Y'], alias: '프로세스 ps kill 배치 sh 멈추기 중복 process running' },
   // 파일 관리자
   { id: 'files.newFile', group: '파일 관리자', label: '새 파일', keys: ['Shift+F7'] },
   { id: 'files.newFolder', group: '파일 관리자', label: '새 폴더', keys: ['F7'] },

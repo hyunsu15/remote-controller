@@ -13,7 +13,7 @@ const SRC = {
   'renderer/keys.js': ['editassist', 'daily', 'novice', 'term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main', 'movepc', 'compare'], 'renderer/localterm.js': ['local', 'localterms'],
   'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
   'renderer/profiles.js': ['welcome', 'novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
-  'renderer/quickopen.js': ['main', 'editassist'], 'renderer/match.js': ['daily', 'editassist'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main', 'editassist'],
+  'renderer/quickopen.js': ['main', 'editassist'], 'renderer/match.js': ['daily', 'editassist'], 'renderer/procs.js': ['procs'], 'main/procs.js': ['procs'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main', 'editassist'],
   'renderer/settings.js': ['editassist', 'novice', 'light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['welcome', 'daily', 'light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'], 'main/taskbar.js': ['xfer'],
   'renderer/transfers.js': ['daily', 'backups', 'xfer', 'connect', 'first'],

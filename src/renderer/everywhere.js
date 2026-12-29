@@ -83,6 +83,7 @@ const Everywhere = {
     ['editorComplete', '편집기: 자동 완성', 'completion'], ['editorColor', '편집기: 문법 색 입히기', 'syntax highlight'], ['editorBrackets', '편집기: 괄호 짝 표시', 'bracket'],
     ['editorSame', '편집기: 같은 단어 표시', 'highlight usages'], ['editorFold', '편집기: 코드 접기 표시', 'folding'], ['editorAutoClose', '편집기: 괄호·따옴표 자동으로 닫기', 'auto close'],
     ['editorDraft', '편집기: 고치던 내용 임시 보관', 'draft 복구'], ['editorDiff', '편집기: 저장 전에 바뀐 줄 보기', 'diff'],
+    ['procCount', '실행 중인 스크립트 개수 표시', 'process 상태 줄'], ['procMark', '실행 중인 스크립트 표시와 저장 전 알림', 'process 점'], ['procSudo', '실행 중인 스크립트: 다른 계정 것은 sudo 로', 'process root'],
   ],
 
   /** 지금 보고 있는 파일 화면의 패널 (없으면 null) */
@@ -111,6 +112,7 @@ const Everywhere = {
     app('app.split', () => (App.split ? App.unsplit() : App.splitNew(App.active)), !!a);
     app('app.togglePanel', () => a.dock.toggleKey(), !!(a && a.dock));
     app('app.reconnect', () => (a.dock ? a.dock.reconnect() : a.reconnect()), !!(a && a.reconnect));
+    app('app.procs', () => Procs.open(a), Procs.can(a));
     more('⚡ 일괄 명령', () => App.openBatch(), '여러 서버 명령 batch');
     more('📜 스크립트', () => App.openScripts(), '예약 배포 자동 실행 script');
     if (pane && !ed) {

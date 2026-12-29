@@ -381,6 +381,7 @@ const Transfers = {
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
     const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
+    const job = this.jobs.get(q.jobId), running = q.direction === 'up' && job ? Procs.overNote(job.sessId, q.dst) : '';
     return modal({
       title: `${where}에 같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다. 어떻게 할까요?`,
       width: q.many && !q.folder ? 700 : q.canResume ? 660 : 560,
@@ -390,6 +391,7 @@ const Transfers = {
         q.folder ? el('div.hint', '폴더는 덮어쓰거나 합치지 않습니다.') : el('div.cmp', line(mine, q.src), line(theirs, q.existing)),
         newer && !q.folder ? el('div.muted', newer) : null,
         q.folder ? null : el('div.hint.after', rich(over.text)),
+        running ? el('div.hint.warn-text', running) : null,
         q.canResume ? el('div.hint', `전송이 중간에 끊긴 파일로 보입니다. "${resume}"를 누르면 이미 있는 ${fmtSize(q.existing.size)} 뒤부터 ${verb}.`) : null,
         // 파일 하나만 보낼 때는 "나머지"가 없다
         q.many ? [el('label.check', applyAll, q.waiting ? ` 함께 고른 나머지(${q.waiting}개)에도 같은 선택 적용` : ' 이 폴더의 나머지 파일에도 같은 선택 적용'),

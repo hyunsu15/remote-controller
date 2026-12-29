@@ -60,6 +60,7 @@ do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey
  * opts.onCmd(cmd): 셸에 친 명령을 시험 쪽에 알려 준다
  * opts.noExec: true = 명령 실행 거부 (SFTP 전용 계정), 'other' = 셸이 SFTP 와 다른 폴더를 봄 (chroot)
  * opts.maxOpen: 한 번에 열 수 있는 파일 수 (넘으면 FAILURE), opts.oneChannel: 연결 하나에 통로 하나만 허용
+ * opts.sh: { env, out(글자) } 진짜 sh 로 돌리는 명령의 환경 변수와, 나온 내용을 고쳐 보낼 함수 (procs 시험)
  * opts.watch: { ok, bad, clients:Set, size } 를 주면 로그인 성공/실패 횟수, 접속 목록, 터미널 크기를 기록
  * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
  */
@@ -147,8 +148,8 @@ function startServer(port, enc, root, opts = {}) {
               return (opts.noExec === 'other' ? path.join(root + '-other', path.relative(root, p)) : p).replace(/\\/g, '/');
             });
             if (W) (W.sh = W.sh || []).push(args);
-            const c = require('child_process').spawn(shPath(), ['-c', Buffer.from(un(sm[1]), 'latin1').toString('utf8'), 'rm', ...args], { windowsHide: true });
-            c.stdout.on('data', (d) => s.write(d)); c.stderr.on('data', (d) => s.stderr.write(d));
+            const c = require('child_process').spawn(shPath(), ['-c', Buffer.from(un(sm[1]), 'latin1').toString('utf8'), 'rm', ...args], { windowsHide: true, ...(opts.sh ? { env: { ...process.env, ...opts.sh.env } } : {}) });
+            c.stdout.on('data', (d) => s.write(opts.sh && opts.sh.out ? Buffer.from(opts.sh.out(d.toString('latin1')), 'latin1') : d)); c.stderr.on('data', (d) => s.stderr.write(d));
             c.stdin.on('error', () => {});
             s.on('data', (d) => c.stdin.write(d)); s.on('end', () => c.stdin.end()); s.on('close', () => c.stdin.end());
             c.on('error', () => { s.exit(127); s.end(); });
@@ -415,7 +416,7 @@ function startServer(port, enc, root, opts = {}) {
   return srv.listen(port, '127.0.0.1', () => console.log(`SSH/SFTP test server (${enc}) on 127.0.0.1:${port}  root=${root}`));
 }
 
-module.exports = { startServer, USER, PASS };
+module.exports = { shPath, startServer, USER, PASS };
 
 // 직접 실행할 때만 기본 서버들을 띄운다 (test/integration4.js 는 따로 띄움)
 if (require.main === module && process.argv[2] === 'pwtest') {

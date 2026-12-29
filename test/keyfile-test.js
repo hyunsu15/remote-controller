@@ -9,7 +9,9 @@ const { startServer } = require('./sftp-server');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-key-')), PW = '테스트pw';
 const put = (n, t) => { const f = path.join(dir, n); fs.writeFileSync(f, t); return f; };
-const plain = utils.generateKeyPairSync('ed25519'), locked = utils.generateKeyPairSync('ed25519', { passphrase: 'abc', cipher: 'aes256-cbc' }), other = utils.generateKeyPairSync('ed25519');
+/** ssh2 는 256번에 한 번꼴로 읽을 수 없는 키를 만든다 → 읽힐 때까지 */
+const newKey = (o) => { for (;;) { const k = utils.generateKeyPairSync('ed25519', o); if (!(utils.parseKey(k.public) instanceof Error)) return k; } };
+const plain = newKey(), locked = newKey({ passphrase: 'abc', cipher: 'aes256-cbc' }), other = newKey();
 const F = { ok: put('id', plain.private), pub: put('id.pub', plain.public), locked: put('locked', locked.private), other: put('other', other.private), junk: put('a.txt', '안녕'),
   ppk: put('k.ppk', 'PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: none\r\nComment: x\r\nPublic-Lines: 1\r\nAAAA\r\n'), none: path.join(dir, '없음') };
 const ctx = { knownHosts: { get: () => null, set() {} }, askHostKey: async () => true };

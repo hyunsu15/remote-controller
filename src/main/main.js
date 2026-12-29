@@ -29,6 +29,7 @@ const { RemoteEdits } = require('./editor');
 const { registerTextEditor } = require('./texteditor');
 const { DraftStore, registerDrafts } = require('./drafts');
 const { registerEditRun } = require('./editrun');
+const { registerProcs } = require('./procs');
 const { BackupStore } = require('./backups');
 const { DeployRuns } = require('./deploy');
 const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
@@ -568,6 +569,16 @@ function registerIpc() {
   });
   registerTextEditor({ handle, edits, send, getFs });
   registerEditRun({ handle, getFs, send });
+  /** 실행 중인 스크립트: 파일 연결이 없으면(터미널만 연 탭) 터미널의 연결로 */
+  const termShells = new WeakMap();
+  const getShell = (id) => {
+    const t = terms.get(id);
+    if (!t) { const f = getFs(id); if (!f._sh) throw new Error('SSH 로 접속한 서버에서만 볼 수 있습니다.'); return f; }
+    if (t.local || t.closed || !t.conn) throw new Error('서버에 연결되어 있지 않습니다.');
+    if (!termShells.has(t.conn)) { const f = createRemoteFS(t.profile, sshCtx()); f.conn = t.conn; termShells.set(t.conn, f); }
+    return termShells.get(t.conn);
+  };
+  registerProcs({ handle, getShell });
   registerDrafts({ handle, getStore: () => drafts });
   handle('edit:answer', (id, yes) => { const r = editAsks.get(id); if (r) { editAsks.delete(id); r(!!yes); } });
   handle('edit:affected', (id, profile) => edits.affected(id, profile));

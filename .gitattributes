@@ -1,3 +1,5 @@
 # 시험용 서버의 파일은 내용(줄바꿈까지)을 그대로 견주므로 꺼낼 때 바꾸지 않는다
 test/root-*/** -text
 test/ftp-*/** -text
+# 셸이 읽으므로 윈도우에서 꺼내도 LF 로
+test/lib/fakebin/* text eol=lf

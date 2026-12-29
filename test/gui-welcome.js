@@ -12,7 +12,9 @@ const { mk } = T;
 
 const root = mk('root'), keys = mk('keys');
 fs.mkdirSync(path.join(root, '.ssh')); fs.writeFileSync(path.join(root, '.ssh', 'authorized_keys'), 'k'); fs.writeFileSync(path.join(root, '.bashrc'), 'x'); fs.writeFileSync(path.join(root, 'a.txt'), 'a'); fs.mkdirSync(path.join(root, 'www'));
-const key = utils.generateKeyPairSync('ed25519', { passphrase: 'abc', cipher: 'aes256-cbc' }), PEM = path.join(keys, 'my.pem'), PPK = path.join(keys, 'my.ppk');
+/** ssh2 는 256번에 한 번꼴로 읽을 수 없는 키를 만든다 → 읽힐 때까지 */
+const newKey = (o) => { for (;;) { const k = utils.generateKeyPairSync('ed25519', o); if (!(utils.parseKey(k.public) instanceof Error)) return k; } };
+const key = newKey({ passphrase: 'abc', cipher: 'aes256-cbc' }), PEM = path.join(keys, 'my.pem'), PPK = path.join(keys, 'my.ppk');
 fs.writeFileSync(PEM, key.private); fs.writeFileSync(PPK, 'PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: none\r\n');
 const W = { ok: 0, bad: 0, clients: new Set() };
 startServer(2691, 'utf8', root, { key: key.public, watch: W });

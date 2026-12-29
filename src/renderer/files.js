@@ -173,7 +173,8 @@ class Pane {
     this.tableEl = el('div.ftable', this.thead, this.listEl, this.dropBar);
     // 아래 상태줄: 항목 수 + (서버) 한글 인코딩
     this.status = el('span.ps-text');
-    const foot = el('div.pane-status', this.status, this.encSel ? labeledEnc(this.encSel) : null);
+    this.runBtn = this.isRemote ? el('button.linkish.run-btn.hidden', { type: 'button', onclick: () => Procs.open(this.tab) }) : null; // 실행 중 N (procs.js)
+    const foot = el('div.pane-status', this.status, this.runBtn, this.encSel ? labeledEnc(this.encSel) : null);
     this.clipBar = el('div.clip-bar.hidden'); // 잘라내거나 복사해 둔 것 (Clip)
     this.overlay = el('div.pane-overlay.hidden');
     this.tableEl.append(this.overlay); // 목록 자리만 덮는다 (위의 버튼 줄과 겹치지 않게)
@@ -591,6 +592,7 @@ class Pane {
           ? el('span.fname', { title: `→ ${e.compact.path}\n(하위 폴더가 하나뿐인 폴더를 한 줄로 표시. 더블클릭하면 맨 안쪽으로 이동)` },
             e.name, el('span.cmp-seg', e.compact.label.slice(e.compact.label.indexOf('/'))))
           : el('span.fname', e.name),
+        Procs.dotFor(this, e),
         e.isLink ? el('span.link-mark', ' →') : null,
         this.minorEnc && e.nameEnc === this.minorEnc ? el('span.enc-badge', { title: `이 이름은 ${encLabel(e.nameEnc)} 로 저장되어 있습니다. 자동 감지가 이름마다 따로 읽어 함께 보여 줍니다.` }, e.nameEnc === 'cp949' ? 'EUC-KR' : 'UTF-8') : null),
       el('div.fc.c-size', e.isDir ? '' : fmtSize(e.size)),
@@ -1372,6 +1374,7 @@ class FilesTab {
     return [
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
+      ...(this.isSSH ? [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',
@@ -1470,6 +1473,7 @@ class FilesTab {
     setTimeout(() => this.activePane.listEl.focus({ preventScroll: true }), 0);
     this.retry.onShow();
     if (this.dock) this.dock.onHostShow();
+    Procs.poll(true);
   }
 
   openLabel() { return `${this.kindLabel}  ${Profiles.who(this.profile, this.loginUser || this.profile.username)}`; }
@@ -1584,6 +1588,7 @@ class FilesTab {
       this.setStatus('open', this.openLabel());
       this.retry.reset();
       this.remote.setBusy(null);
+      setTimeout(() => Procs.poll(true), 1500);
       let start = this.lastRemote || this.initialRemote;
       // 터미널 폴더(~, ~/x)에서 시작하는 경우
       if (start && start[0] === '~') start = start === '~' ? r.home : (r.home === '/' ? '' : r.home.replace(/\/+$/, '')) + '/' + start.slice(2);
@@ -1617,6 +1622,7 @@ class FilesTab {
   onClosed() {
     FilesRegistry.delete(this.fsId); QuickOpen.forget(this.fsId);
     this.fsId = null;
+    Procs.drop(this);
     this.setStatus('closed', '연결 끊김');
     this.retry.start();
   }

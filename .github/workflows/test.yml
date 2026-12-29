@@ -47,3 +47,18 @@ jobs:
           name: test-${{ matrix.name }}
           path: test/out
           retention-days: 7
+
+  # 실행 중인 스크립트 찾기·멈추기는 서버가 리눅스일 때가 대부분이라, 진짜 리눅스의 ps 와 /proc 으로도 확인한다
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node test/procs-test.js

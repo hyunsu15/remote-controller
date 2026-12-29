@@ -676,6 +676,7 @@ async function init() {
     else if (M('app.reopenTab')) run(() => App.reopenClosed());
     else if (M('app.localFiles')) run(() => App.openLocal());
     else if (M('app.reconnect') && App.active && App.active.reconnect) run(() => (App.active.dock ? App.active.dock.reconnect() : App.active.reconnect()));
+    else if (M('app.procs')) run(() => Procs.open());
     else if (M('app.newTerm') && App.active && App.active.kind === 'local') run(() => App.active.dock.newTerm());
     // 내 PC 탭: 터미널 두 개를 나란히. 창을 나눠 보는 중이면 터미널을 누르고 있을 때만
     else if (M('app.split') && App.active && App.active.kind === 'local' && App.active.dock.shown && (inTerm || !App.split)) run(() => App.active.dock.panel.toggleSplit());
@@ -717,3 +718,4 @@ async function init() {
 }
 
 init();
+Procs.start();
