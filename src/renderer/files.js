@@ -603,7 +603,7 @@ class Pane {
       ondblclick: () => this.open(e),
       oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); } this.menu(ev); },
       ondragstart: (ev) => this.onDragStart(ev, e),
-      ondragend: () => FileDrag.end(), // 끄는 사이에 목록이 바뀌어 이 줄이 빠졌으면 document 까지 올라가지 않는다
+      ondragend: (ev) => { this.droppedOutside(ev); FileDrag.end(); }, // 끄는 사이에 목록이 바뀌어 이 줄이 빠졌으면 document 까지 올라가지 않는다
     }, cells);
     if (e.isDir) this.setupDrop(row, e);
     return row;
@@ -1055,6 +1055,13 @@ class Pane {
     document.body.append(ghost);
     ev.dataTransfer.setDragImage(ghost, -10, -10);
     setTimeout(() => ghost.remove(), 0);
+  }
+
+  /** 서버 파일을 창 밖(바탕 화면 등)에 놓음: 아무 일도 일어나지 않으므로 받는 방법을 알린다 */
+  droppedOutside(ev) {
+    if (!this.isRemote || ev.dataTransfer.dropEffect !== 'none') return;
+    const out = ev.screenX < window.screenX || ev.screenY < window.screenY || ev.screenX > window.screenX + window.outerWidth || ev.screenY > window.screenY + window.outerHeight;
+    if (out) toast('바탕 화면 같은 창 밖으로는 바로 놓을 수 없습니다.\n이 창의 내 PC 칸에 놓거나 [◀ 다운로드]를 누르세요.', 'info', 6000);
   }
 
   /** 폴더 줄에서 아이콘·이름 위인지. 그 옆의 빈 곳과 크기·날짜 칸은 "현재 폴더" 로 본다 (이름이 짧아도 잡기 쉽게 최소 폭을 둠) */
