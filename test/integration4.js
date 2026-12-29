@@ -229,15 +229,18 @@ function relay(src, dst, opts, policy) {
     await su.xlist('/it4'); // 보내는 쪽 연결도 그대로
   });
   await t('취소: 진행 중인 전송을 멈춤', async () => {
-    const tm = new TransferManager(() => {});
+    const tm = new TransferManager(() => {}), size = 80 * 1024 * 1024; // 취소하기 전에 끝나 버리지 않을 크기
+    fs.writeFileSync(path.join(ROOT_U, 'it4', 'c.bin'), Buffer.alloc(size, 7));
     tm.setPolicy('overwrite');
-    const [id] = tm.enqueue(sk, { sessId: 'dst', srcSessId: 'src', srcFs: su, direction: 'relay', items: [{ name: 'c.bin', path: '/it4/보낼폴더/big.bin', size: big.length }], destDir: '/it4dst' });
-    await sleep(30);
+    const [id] = tm.enqueue(sk, { sessId: 'dst', srcSessId: 'src', srcFs: su, direction: 'relay', items: [{ name: 'c.bin', path: '/it4/c.bin', size }], destDir: '/it4dst' });
+    for (let i = 0; i < 1000 && !(tm.list()[0].doneBytes > 0); i++) await sleep(5);
+    assert.ok(tm.list()[0].doneBytes > 0 && tm.list()[0].doneBytes < size, '보내는 도중이어야 함');
     tm.cancel(id);
     for (let i = 0; i < 50 && ['queued', 'running'].includes(tm.list()[0].status); i++) await sleep(50);
     assert.strictEqual(tm.list()[0].status, 'cancelled');
     await sk.xlist('/it4dst'); // 취소 뒤에도 받는 쪽 전송 채널을 다시 열 수 있음
     await su.xlist('/it4'); // 보내는 쪽 연결도 그대로
+    fs.unlinkSync(path.join(ROOT_U, 'it4', 'c.bin'));
   });
   if (fk) {
     await t('SFTP → FTP(EUC-KR)', async () => {
