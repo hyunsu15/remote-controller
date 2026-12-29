@@ -140,7 +140,7 @@ function runTransfers(fsys, opts) {
       await new Promise((resolve) => {
         const tm = new TransferManager((ch, p) => {
           if (ch === 'xfer:update' && p.name === '큰파일.bin' && p.status === 'running' && p.doneBytes > 0 && !tm._c) { tm._c = true; tm.cancel(p.id); }
-          if (ch === 'xfer:finished') { done.push(p.status); if (done.length === 2) resolve(); }
+          if (ch === 'xfer:finished') { const j = tm.list().find((x) => x.status === 'error'); done.push(p.status === 'error' ? `오류: ${j && j.error}` : p.status); if (done.length === 2) resolve(); }
         });
         tm.setPolicy('overwrite');
         tm.enqueue(fsys, { sessId: 'c', direction: 'up', destDir: '/', items: [{ path: big, name: '큰파일.bin' }] });
