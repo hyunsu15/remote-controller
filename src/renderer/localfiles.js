@@ -647,13 +647,21 @@ class LocalFilesTab {
   }
 }
 
-api.on('xfer:finished', ({ sessId }) => {
+const localSoon = new Map(); // 탭 → 잇달아 끝나는 동안 미뤄 둔 새로고침
+api.on('xfer:finished', ({ sessId, more }) => {
   if (!String(sessId).startsWith('local:')) return;
   const uid = sessId.slice(6);
-  const t = App.tabs.find((x) => x.kind === 'local' && x.uid === uid);
-  if (t) t.renderSide();
-  const tab = t || FilesTabs.get(uid); // 서버 화면의 내 PC 쪽에서 한 것
-  if (tab) { LocalOps.refresh(tab); LocalOps.tell(tab); }
+  const done = () => {
+    localSoon.delete(uid);
+    const t = App.tabs.find((x) => x.kind === 'local' && x.uid === uid);
+    if (t) t.renderSide();
+    const tab = t || FilesTabs.get(uid); // 서버 화면의 내 PC 쪽에서 한 것
+    if (tab) { LocalOps.refresh(tab); if (!more) LocalOps.tell(tab); }
+  };
+  // 여러 개를 잇달아 하는 동안에는 1초에 한 번만 다시 읽는다. 마지막 것은 바로
+  if (more) { if (!localSoon.has(uid)) localSoon.set(uid, setTimeout(done, 1000)); return; }
+  clearTimeout(localSoon.get(uid));
+  done();
 });
 
 /* ---------- 🌐 네트워크 공유 폴더 (\\서버\공유) ---------- */
