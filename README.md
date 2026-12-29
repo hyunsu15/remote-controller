@@ -43,7 +43,7 @@ Windows 에서는 **⋯ 메뉴 → "RemoteManager 제거…"** 로 정리합니�
 | 가운데 `1.4 → 1.5.0` | 새 기능·새 동작이 하나라도 | `feat:` 가 있음 |
 | 앞 `1.x → 2.0.0` | 기존 사용자가 손해 보거나 다시 익혀야 함 (설정·서버 목록 파일 호환 깨짐, 기능 제거, 단축키·화면 구성 크게 바뀜) | 본문에 `BREAKING CHANGE:` |
 
-`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows·맥·리눅스용 파일을 빌드하고 실제로 켜 본 뒤(`test/smoke.js`) 한꺼번에 Releases 에 올립니다. 하나라도 실패하면 올리지 않습니다. 시험판만은 M1 맥용이 없어도 나머지를 올립니다(GitHub 의 M1 컴퓨터를 배정받지 못하는 일이 잦아서). 올리지 않고 빌드만 해 보려면 `build-test/이름` 브랜치를 푸시하거나 GitHub 의 Actions → Release → **Run workflow**. 릴리스 본문은 **태그 메시지**를 그대로 씁니다 (바뀐 점을 짧게). 태그 메시지가 없으면 이전 태그 이후 커밋 제목 목록으로 채웁니다.
+`package.json` 의 버전을 올리고 같은 이름의 태그(`v1.2.0` 등)를 푸시하면, GitHub Actions(`.github/workflows/release.yml`)가 Windows·맥·리눅스용 파일을 빌드하고 실제로 켜 본 뒤(`test/smoke.js`) 한꺼번에 Releases 에 올립니다. M1 이후 맥용은 두 종류의 맥에 함께 신청해 먼저 된 것을 쓰고, 인텔 맥용은 배정받지 못하면 빼고 올립니다(`scripts/release-wait.js`). 올리지 않고 빌드만 해 보려면 `build-test/이름` 브랜치를 푸시하거나 GitHub 의 Actions → Release → **Run workflow**. 릴리스 본문은 **태그 메시지**를 그대로 씁니다 (바뀐 점을 짧게). 태그 메시지가 없으면 이전 태그 이후 커밋 제목 목록으로 채웁니다.
 
 ```
 npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0 (fix 만이면 patch, 호환이 깨지면 major)
