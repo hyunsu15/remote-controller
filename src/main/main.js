@@ -210,6 +210,8 @@ function registerIpc() {
     userData: app.getPath('userData'),
     canRemove: !!removerPath(),
   }));
+  /** 창이 뒤에 있을 때만 깜빡이고 알림을 띄운다 */
+  handle('app:notify', (title, body) => { if (win && !win.isDestroyed() && !win.isFocused()) { alertUser(); notify(String(title), String(body || '')); } });
   handle('app:xferAlert', (on) => taskbar.setOn(on));
   handle('app:startup', () => startup.get());
   handle('app:setStartup', (patch) => startup.set(patch));
@@ -324,6 +326,15 @@ function registerIpc() {
   handle('dialog:openFiles', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
     return r.canceled ? [] : r.filePaths;
+  });
+  /** 글을 내 PC 파일로 저장. 저장한 경로 (취소하면 null) */
+  handle('file:saveText', async (name, text) => {
+    let dir = '';
+    try { dir = app.getPath('downloads'); } catch (_) {}
+    const r = await dialog.showSaveDialog(win, { title: '파일로 저장', defaultPath: path.join(dir, name), filters: [{ name: '텍스트', extensions: ['txt', 'log'] }, { name: '모든 파일', extensions: ['*'] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, process.platform === 'win32' ? text.replace(/\r?\n/g, '\r\n') : text);
+    return r.filePath;
   });
   handle('dialog:openDir', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });

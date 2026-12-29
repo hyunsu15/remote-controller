@@ -52,6 +52,13 @@ const App = {
   /* ---------- 좌우 분할 ---------- */
   isVisible(tab) { return this.split ? tab === this.split.left || tab === this.split.right : tab === this.active; },
 
+  /** 안 보고 있는 탭에 새 출력이 왔다 → 탭에 점 (그 탭을 열면 지운다) */
+  markNews(tab) {
+    if (!tab || tab.news || !tab.btn || this.isVisible(tab)) return;
+    tab.news = true;
+    tab.btn.classList.add('news');
+  },
+
   /** 분할 상태에서 보이는 탭끼리 포커스만 옮김 */
   focusTab(tab) {
     this.active = tab;
@@ -66,6 +73,7 @@ const App = {
     if (sp) tv.style.setProperty('--split', (sp.ratio * 100).toFixed(2) + '%');
     for (const t of this.tabs) {
       const vis = this.isVisible(t);
+      if (vis && t.news) { t.news = false; t.btn.classList.remove('news'); }
       t.el.classList.toggle('active', vis);
       t.el.classList.toggle('split-l', !!sp && t === sp.left);
       t.el.classList.toggle('split-r', !!sp && t === sp.right);
@@ -305,7 +313,7 @@ const App = {
     showMenu(Math.max(0, r.right - 280), r.bottom + 2, [
       { label: `열린 탭 ${this.tabs.length}개`, header: true },
       ...this.tabs.map((t) => ({
-        label: `${t === this.active ? '● ' : '　'}${t.pinned ? '📌 ' : ''}${this.tabLabel(t)}`,
+        label: `${t === this.active ? '● ' : '　'}${t.pinned ? '📌 ' : ''}${this.tabLabel(t)}${t.news ? '  · 새 출력' : ''}`,
         action: () => this.activate(t),
       })),
       '-',

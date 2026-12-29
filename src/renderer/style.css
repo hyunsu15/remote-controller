@@ -690,6 +690,9 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .split-handle:hover { background: var(--accent2); }
 .split-handle.hidden { display: none; }
 .tab.visible { background: var(--bg3); color: var(--fg); }
+/* 안 보는 사이 새 출력이 온 탭 */
+.tab.news .tab-title { color: var(--strong); }
+.tab.news::after { content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .tab.in-split .tab-title::before { content: '◫ '; color: var(--fg2); }
 .tab.broadcast .tab-title::after { content: ' 📡'; }
 .term-view.broadcasting .term-box { box-shadow: inset 0 0 0 2px var(--warn); }

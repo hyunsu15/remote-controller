@@ -398,6 +398,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
     await shot('28b-relay-confirm', { mask: COUNT });
     await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent==='보내기')?.click(); true`);
     await seen(`__f1.remote.entries.some((e) => e.name === 'gui-보낼파일.txt')`);
+    await js(`if (Transfers.collapsed) Transfers.toggle(); true`);
     fact('relay result: exists=' + fs.existsSync(dstF) + ' content=' + (fs.existsSync(dstF) ? JSON.stringify(fs.readFileSync(dstF, 'utf8')) : '') + ' row=' + await js(`[...document.querySelectorAll('.xrow')].map(r => r.textContent).find(t => t.includes('보낼파일'))`));
     fact('relay refreshed dst: ' + await js(`__f1.remote.entries.some(e => e.name === 'gui-보낼파일.txt')`));
     await shot('28c-relay-done', { mask: COUNT });

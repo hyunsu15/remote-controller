@@ -181,6 +181,8 @@ class LocalTerm extends TerminalTab {
       this.group.splitItem(),
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
+      this.saveItem(),
+      this.quietItem(),
       { label: '새로 시작', action: () => this.askReconnect() },
     ]);
   }

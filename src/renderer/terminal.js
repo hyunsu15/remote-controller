@@ -30,6 +30,17 @@ function pendTerm(id, ev) {
   if (a.length < 5000) a.push(ev);
 }
 
+/** 터미널 출력·로그를 내 PC 파일로. name: 파일 이름의 앞부분 */
+async function saveOutput(name, text) {
+  if (!text.trim()) return toast('저장할 내용이 없습니다.', 'info');
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  const file = `${name.replace(/[^\w가-힣. -]+/g, ' ').trim() || '출력'}_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.txt`;
+  try {
+    const p = await api.call('file:saveText', file, text + '\n');
+    if (p) toastAct('저장했습니다: ' + p, '폴더 열기', () => api.call('local:reveal', p));
+  } catch (e) { toast('저장하지 못했습니다: ' + e.message, 'error', 6000); }
+}
+
 class TerminalTab {
   /**
    * opts.embedded: 파일 탭에 붙는 터미널 패널 (탭 목록에 안 나옴)
@@ -137,6 +148,8 @@ class TerminalTab {
     return [
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       { label: '▶ 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
+      this.saveItem(),
+      this.quietItem(),
       this.encSel.menuItem(),
       { label: '⟳ 다시 연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
       '-',
@@ -309,6 +322,8 @@ class TerminalTab {
       { label: '출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
+      this.saveItem(),
+      this.quietItem(),
       { label: '다시 연결', action: () => this.askReconnect() },
       '-',
       { label: '🔑 이 서버 비밀번호 변경…', disabled: this.state !== 'open', action: () => PwChange.open(this, { reason: 'manual' }) },
@@ -547,7 +562,51 @@ class TerminalTab {
     this.connect(auto === true);
   }
 
-  onData(s) { this.term.write(s); this.trackPrompt(s); this.seePrompt(s); }
+  onData(s) {
+    this.term.write(s); this.trackPrompt(s); this.seePrompt(s);
+    App.markNews(this.embedded ? this.link && this.link.host : this);
+    if (this.quietOn) this.waitQuiet();
+  }
+
+  /* ---------- 출력이 멈추면 알리기 (오래 걸리는 빌드·압축 등) ---------- */
+  QUIET = 10;
+  quietItem() {
+    return { label: `${this.quietOn ? '☑' : '☐'} 출력이 ${this.QUIET}초 멈추면 알리기`, disabled: this.state !== 'open', action: () => {
+      this.quietOn = !this.quietOn;
+      clearTimeout(this.quietTimer);
+      toast(this.quietOn ? `이제부터 나온 출력이 ${this.QUIET}초 멈추면 한 번 알립니다.` : '알리지 않습니다.', 'info', 2500);
+    } };
+  }
+  waitQuiet() {
+    clearTimeout(this.quietTimer);
+    this.quietTimer = setTimeout(() => this.tellQuiet('출력이 멈췄습니다'), this.QUIET * 1000);
+  }
+  tellQuiet(what) {
+    clearTimeout(this.quietTimer);
+    if (!this.quietOn) return;
+    this.quietOn = false;
+    const last = this.lastLine();
+    toast(`🔔 ${this.title}: ${what}${last ? '\n' + last : ''}`, 'info', 8000);
+    api.call('app:notify', `${this.title}: ${what}`, last);
+  }
+  /** 화면에 마지막으로 나온 글 (프롬프트는 빼고) */
+  lastLine() {
+    const lines = this.outputText(30).split('\n').filter((x) => x.trim());
+    return (lines.length > 1 && /[$#%>❯]\s*$/.test(lines[lines.length - 1]) ? lines[lines.length - 2] : lines[lines.length - 1] || '').trim().slice(0, 200);
+  }
+
+  /* ---------- 출력 저장 ---------- */
+  /** 지나간 출력까지 글자로. 길어서 접힌 줄은 한 줄로 잇는다. last: 마지막 몇 줄만 */
+  outputText(last) {
+    const b = this.term.buffer.normal, out = [];
+    for (let i = last ? Math.max(0, b.length - last) : 0; i < b.length; i++) {
+      const l = b.getLine(i), next = b.getLine(i + 1), s = l.translateToString(!(next && next.isWrapped));
+      if (l.isWrapped && out.length) out[out.length - 1] += s; else out.push(s);
+    }
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    return out.join('\n');
+  }
+  saveItem() { return { label: '💾 출력을 파일로 저장…', action: () => saveOutput(this.isLocal ? '내 PC 터미널' : this.title, this.outputText()) }; }
 
   /** reason: 'exit'(사용자가 exit/logout) | 'lost'(연결 끊김) */
   onExit(msg, reason) {
@@ -555,6 +614,7 @@ class TerminalTab {
     this.termId = null;
     this.lostAt = new Date();
     const byUser = reason === 'exit';
+    this.tellQuiet(byUser ? '셸이 끝났습니다' : '연결이 끊겼습니다');
     this.setStatus('closed', byUser ? '셸 종료' : '연결 끊김');
     // 프롬프트도 못 보고 바로 끝난 셸: 터미널을 막아 둔 계정(SFTP 전용)
     clearTimeout(this.readyTimer); clearTimeout(this.promptTimer); this.tail = '';
@@ -585,7 +645,8 @@ class TerminalTab {
       if (!ok) { if (files) files.editsTold = false; return false; }
     }
     this.retry.stop();
-    clearTimeout(this.readyTimer); clearTimeout(this.promptTimer);
+    this.quietOn = false;
+    clearTimeout(this.readyTimer); clearTimeout(this.promptTimer); clearTimeout(this.quietTimer);
     this.ro.disconnect();
     if (this.dock) await this.dock.dispose();
     if (this.termId) { TermRegistry.delete(this.termId); await api.call('term:close', this.termId).catch(() => {}); }

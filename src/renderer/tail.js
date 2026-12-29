@@ -70,6 +70,7 @@ class TailTab {
         sel && sel.length < 80 && { label: `"${sel.slice(0, 30)}" 강조`, action: () => { this.hl.value = [this.hl.value, sel].filter(Boolean).join(', '); this.redraw(); } },
         '-',
         { label: '보이는 줄 모두 복사', action: () => api.call('clip:write', this.visibleLines().join('\n')) },
+        { label: '💾 보이는 줄을 파일로 저장…', action: () => this.save() },
         { label: '화면 비우기', action: () => this.clear() },
       ]);
     });
@@ -81,6 +82,7 @@ class TailTab {
         this.filter, this.hl,
         this.pauseBtn, this.wrapBtn,
         el('button.btn.small', { title: '화면 비우기 (받은 줄 지우기)', onclick: () => this.clear() }, '🧹 비우기'),
+        el('button.btn.small', { title: '받은 줄을 내 PC 파일로 저장합니다. 필터를 쓰고 있으면 맞는 줄만', onclick: () => this.save() }, '💾 저장'),
         el('span.tb-sep'), this.linesSel, labeledEnc(this.encSel)),
       el('div.tail-body', this.out, this.newBtn),
       el('div.tail-foot', this.countEl));
@@ -156,6 +158,7 @@ class TailTab {
     const items = lines.map((t) => ({ t: t.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''), cls }));
     this.lines.push(...items);
     if (this.lines.length > TAIL_KEEP) this.lines.splice(0, this.lines.length - TAIL_KEEP);
+    if (cls !== 'mark') App.markNews(this);
     if (this.paused) { this.held += items.length; this.drawPause(); return; }
     this.append(items);
   }
@@ -251,6 +254,8 @@ class TailTab {
     if (!v && this.held) { const n = this.held; this.held = 0; this.append(this.lines.slice(-n)); }
     this.drawPause();
   }
+
+  save() { return saveOutput(`${this.profile.name || this.profile.host} ${this.path.split('/').pop()}`, this.visibleLines().join('\n')); }
 
   clear() {
     this.lines = [];
