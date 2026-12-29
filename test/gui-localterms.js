@@ -64,7 +64,7 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   check('둘부터는 ＋ 만', await js(`G().newBtn.textContent`) === '＋');
   await type(1, "'둘째' + (6*7)\r");
   check('두 셸은 따로', await until(`${text(1)}.includes('\\n둘째42')`) && !(await js(text(1))).includes('첫째42') && (await js(text(0))).includes('첫째42'));
-  check('금방 끝난 명령은 표시 없음, 앞의 것은 계속 실행 중', await tag(1) === '' && await tag(0) === '실행 중', [await tag(0), await tag(1)]);
+  check('금방 끝난 명령은 표시 없음, 앞의 것은 계속 실행 중', await until(async () => await tag(1) === '') && await tag(0) === '실행 중', [await tag(0), await tag(1)]);
   await shot('02-two');
 
   /* ---------- 폴더 맞추기는 고른 터미널에만 ---------- */
