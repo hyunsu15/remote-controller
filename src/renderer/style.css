@@ -902,20 +902,9 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .pc-item.in-a .pc-go-a, .pc-item.in-b .pc-go-b { visibility: visible; color: var(--pc); }
 .pc-view .pane.pc-place-hover { outline: 2px dashed var(--pc); outline-offset: -3px; }
 .pc-side .pc-item.in-a .pc-go-a, .pc-side .pc-item.in-b .pc-go-b { visibility: visible; color: var(--pc); font-weight: 700; }
-/* 내 PC: 접는 칸 (빠른 위치·네트워크 공유) */
-.pc-fold { cursor: pointer; border-radius: 4px; user-select: none; }
-.pc-fold:hover { background: var(--bg3); }
-.pc-chev { width: 1em; flex: none; color: var(--fg2); font-size: .8em; }
-.pc-fold.folded { color: var(--fg2); font-weight: 600; }
-.pc-fold-note { font-weight: 400; font-size: .78rem; color: var(--fg2); margin-left: 4px; opacity: .8; }
-.pc-fold { white-space: nowrap; min-width: 0; }
-.pc-fold > span:not(.spacer) { flex: none; }
-.pc-fold-note { border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; line-height: 1.4; }
 /* 내 PC: 항목 하나씩 숨기기 */
 .pc-item.is-hidden { opacity: .5; }
 .pc-item.is-hidden .pc-unhide { display: inline; }
-.pc-hidden-toggle { padding: 2px 8px 2px 28px; font-size: .78rem; color: var(--fg2); cursor: pointer; border-radius: 4px; user-select: none; }
-.pc-hidden-toggle:hover { background: var(--bg3); color: var(--strong); }
 /* 인코딩이 섞인 폴더에서 적은 쪽 인코딩 이름 표시 */
 .enc-badge { flex: none; margin-left: 6px; font-size: .68rem; padding: 0 5px; border-radius: 7px; border: 1px solid var(--line); color: var(--fg2); line-height: 1.5; }
 

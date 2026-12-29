@@ -66,6 +66,21 @@ T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, ch
   check('탭 이름', await js(`T.title`) === '💻 내 PC');
   const over = (p, n, w, o = {}) => js(`DT.over(DT.spot(T.${p}, ${J(n)}, ${J(w)}), ${J(o)})`);
   const drop = (p, n, w, o = {}) => js(`DT.drop(DT.spot(T.${p}, ${J(n)}, ${J(w)}), ${J(o)}); true`);
+  // 왼쪽 목록 숨기기: 제목까지 아무것도 남지 않고, 다시 보일 수 있다
+  const side = () => js(`T.side.textContent`), sideBtn = (sec) => js(`[...T.side.querySelectorAll('.pc-sec')].find(x => x.textContent.includes('${sec}')).querySelector('.pc-hide').click(); true`);
+  const pickMenu = async (t) => { await js(`T.el.querySelector('.toolbar .more-btn').click(); true`); const all = await menu(); await js(`[...document.querySelectorAll('#ctxMenu > .ctx-item')].find(x => x.textContent.includes('${t}')).click(); true`); await quiet(); return all; };
+  await sideBtn('빠른 위치'); await quiet();
+  check('빠른 위치를 숨기면 제목도 남지 않음', !/빠른 위치|숨김|숨긴/.test(await side()) && /즐겨찾기/.test(await side()), await side()); await shot('00-side-hidden');
+  check('숨기면 되돌리는 법을 알림', /⋯ 파일 더보기/.test(await toasts()), await toasts());
+  if (process.platform === 'win32') { await sideBtn('네트워크 공유'); await quiet(); check('네트워크 공유도 단추까지 사라짐', !/공유/.test(await side()), await side()); await pickMenu('네트워크 공유'); }
+  const pm = await pickMenu('빠른 위치'); check('⋯ 파일 더보기에서 다시 보이기', pm.some((x) => x === "☐ 📍 빠른 위치") && /빠른 위치/.test(await side()), pm);
+  const items = () => js(`T.side.querySelectorAll('.pc-item').length`), n0 = await items(), first = await js(`T.side.querySelector('.pc-item .pc-label').textContent`);
+  await js(`T.side.querySelector('.pc-item .pc-x').click(); true`); await quiet();
+  check('항목 하나를 숨겨도 흔적이 없음', await items() === n0 - 1 && !/숨긴/.test(await side()) && !(await side()).includes(first), await side());
+  await pickMenu('흐리게 보기'); check('숨긴 항목 잠깐 보기', await js(`T.side.querySelectorAll('.pc-item.is-hidden').length`) === 1);
+  await pickMenu('모두 되살리기'); check('숨긴 항목 되살리기', await items() === n0 && !(await js(`T.side.querySelector('.is-hidden')`)));
+  await js(`document.querySelector('#toasts').innerHTML = ''; true`);
+
   await js(`DT.start(T.a, '가.txt'); true`);
   let r = await over('b', '폴더03', 'name');
   check('이름 위 → 그 폴더 안에', /복사 → 폴더03 폴더 안에/.test(r.hint) && r.on.join() === '폴더03', r);
