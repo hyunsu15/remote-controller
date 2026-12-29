@@ -300,7 +300,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 @media (max-height: 700px) {
   .has-dock > .dock-wrap.grow { min-height: min(25rem, calc(100% - 10rem)); }
   .has-dock > .files-body, .has-dock > .pc-body { min-height: min(22rem, calc(100% - 13rem)); }
-  .pc-tip.srv-tip, .pc-tip.one-line { display: none; }
+  .pc-tip.srv-tip, .pc-tip.term-tip, .pc-tip.one-line { display: none; }
 }
 .term-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .files-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -331,7 +331,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .toolbar.has-view, .toolbar.compact.has-view { padding: 5px 8px; min-height: 2.9rem; box-sizing: border-box; }
 .has-view .panel-title .pt-name { display: none; } /* 앞의 버튼과 같은 말 반복하지 않게 */
 /* 탭 본체를 끄고 붙은 패널만 보는 상태 */
-.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .dock-split { display: none; }
+.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .term-tip, .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .dock-split { display: none; }
 .host-hidden > .dock-wrap { flex: 1 1 0 !important; border: 0; }
 .has-dock > .toolbar, .toolbar.compact { cursor: grab; }
 .has-dock > .toolbar .btn, .toolbar.compact .btn, .toolbar select { cursor: pointer; }
@@ -885,9 +885,10 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .pc-fav-drop.drop-hover { border-color: var(--pc); color: var(--strong); background: var(--pc-soft); }
 .pc-tip { flex: none; background: var(--pc-soft); border-bottom: 1px solid var(--pc); padding: 8px 14px 10px; font-size: .9rem; }
 /* 서버 화면의 첫 안내: 접속된 뒤 한 줄로 */
-.srv-tip, .pc-tip.one-line:not(.hidden) { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
+.term-tip { flex: none; }
+.srv-tip, .term-tip:not(.hidden), .pc-tip.one-line:not(.hidden) { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
 .srv-tip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.srv-tip .btn, .one-line .btn { flex: none; }
+.srv-tip .btn, .term-tip .btn, .one-line .btn { flex: none; }
 .drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--accent); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
 .drag-hint.move { border-color: var(--warn); }
 .pc-pick { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; margin-bottom: 8px; }

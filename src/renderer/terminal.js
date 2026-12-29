@@ -41,6 +41,12 @@ async function saveOutput(name, text) {
   } catch (e) { toast('저장하지 못했습니다: ' + e.message, 'error', 6000); }
 }
 
+/** 파일 안내를 닫은 뒤: 기다리던 터미널 안내를 지금 보는 탭에 */
+function syncTermTips() {
+  const t = App.active && App.active.dock && App.active.dock.term;
+  if (t && t.syncTip) t.syncTip();
+}
+
 class TerminalTab {
   /**
    * opts.embedded: 파일 탭에 붙는 터미널 패널 (탭 목록에 안 나옴)
@@ -89,6 +95,7 @@ class TerminalTab {
         this.bcBtn = el('button.btn.small.on.hidden', { title: '여러 터미널에 같은 입력을 보내는 중 — 눌러서 바꾸거나 끄기', onclick: (e) => this.bcMenu(e.currentTarget) }),
         labeledEnc(this.encSel),
         moreBtn('터미널', (btn) => this.moreItems(btn))),
+      this.tipEl = this.buildTip(),
       this.box = el('div.term-box'),
       // 같은 서버 파일 관리자 패널 (파일 탭의 터미널 패널과 같은 Dock)
       ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
@@ -172,6 +179,32 @@ class TerminalTab {
       { label: '글자 작게', key: Keys.label('term.zoomOut'), action: () => this.zoom(-1) },
       this.fontSize !== 14 && { label: '글자 기본 크기(14)로', action: () => Settings.set('termFontSize', 14) },
     ];
+  }
+
+  /* ---------- 처음 한 번만 보이는 안내 ---------- */
+  buildTip() {
+    if (this.isLocal || localStorage.getItem('termTipDone')) return null;
+    const done = () => { localStorage.setItem('termTipDone', '1'); document.querySelectorAll('.term-tip').forEach((x) => x.remove()); };
+    const B = (cls, label, fn) => el('button.btn.small' + cls, { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => { done(); fn(); } }, label);
+    return el('div.pc-tip.term-tip.hidden', el('span.srv-tip-text', '💡 여기는 서버에 ', el('b', '명령을 입력하는 곳'), '입니다. 파일만 옮길 거라면 닫아도 됩니다.'),
+      this.tipHide = B('', '터미널 숨기기', () => { if (this.link) this.link.setVisible('term', false); }), B('.primary', '알겠어요', () => this.term.focus()));
+  }
+  /** 접속된 뒤에 한 탭에서만. 파일 안내가 보이는 동안은 기다린다 (한 번에 하나) */
+  syncTip() {
+    if (!this.tipEl || !this.tipEl.isConnected) return;
+    const other = [...document.querySelectorAll('.term-tip:not(.hidden)')].some((x) => x !== this.tipEl);
+    const both = !!this.link && this.link.both;
+    this.tipEl.classList.toggle('hidden', this.state !== 'open' || other || (both && !localStorage.getItem('srvTipDone')));
+    this.tipHide.classList.toggle('hidden', !both);
+  }
+
+  /** 자주 쓰는 명령: 입력만 하고 실행은 하지 않는다. 모두 보기만 하는 명령 */
+  commandItems() {
+    return {
+      label: '자주 쓰는 명령', disabled: this.state !== 'open',
+      sub: [['이 폴더의 파일 보기', 'ls -al'], ['지금 폴더 위치', 'pwd'], ['디스크 남은 용량', 'df -h'], ['메모리', 'free -h'], ['CPU 많이 쓰는 프로그램', 'ps aux --sort=-%cpu | head'], ['이 폴더에서 큰 것', 'du -sh * | sort -h | tail'], ['열려 있는 포트', 'ss -ltn']]
+        .map(([label, cmd]) => ({ label, key: cmd, action: () => { this.term.paste(cmd); this.term.focus(); toast('명령을 입력했습니다. Enter 를 누르면 실행됩니다.', 'info', 2500); } })),
+    };
   }
 
   /** 버튼·Enter 로 다시 연결: 파일도 끊겨 있으면 같이 */
@@ -324,6 +357,7 @@ class TerminalTab {
       { label: '화면 지우기', action: () => this.term.clear() },
       this.saveItem(),
       this.quietItem(),
+      this.commandItems(),
       { label: '다시 연결', action: () => this.askReconnect() },
       '-',
       { label: '🔑 이 서버 비밀번호 변경…', disabled: this.state !== 'open', action: () => PwChange.open(this, { reason: 'manual' }) },
@@ -484,6 +518,7 @@ class TerminalTab {
     this.status.className = 'status ' + state;
     this.status.textContent = this.status.title = text;
     this.reBtn.setState(state);
+    this.syncTip();
     if (state !== 'open') this.setPwWarn(null); // 다시 연결하면 서버가 새로 알려 준다
     if (this.embedded) { if (this.opts.onState) this.opts.onState(state); } else App.updateTab(this);
   }

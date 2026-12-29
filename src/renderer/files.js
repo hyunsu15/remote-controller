@@ -1345,10 +1345,10 @@ class FilesTab {
   buildTip() {
     if (localStorage.getItem('srvTipDone')) return null;
     const B = (t) => el('b', t);
-    const text = el('span.srv-tip-text', '💡 ', B('끌어다 놓으면'), ' 업로드·다운로드 · 서버 파일을 ', B('더블클릭'), '해 고치고 저장하면 바뀐 줄을 확인한 뒤 올라감 · 다른 일은 ', B('우클릭'), ' · 도움말 ', el('kbd', Keys.label('app.help') || 'F1'));
+    const text = el('span.srv-tip-text', '💡 파일을 ', B('반대쪽으로 끌어다 놓으면'), ' 보내거나 받습니다. 서버 파일을 고치려면 ', B('더블클릭'), '하세요.');
     text.title = text.textContent; // 칸이 좁아 잘리면 마우스를 올려 전부 볼 수 있게
     return el('div.pc-tip.srv-tip.hidden', text,
-      el('button.btn.small.primary', { type: 'button', onmousedown: (e) => e.preventDefault() /* 치고 있던 곳(터미널)의 커서를 그대로 */, onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); } }, '알겠어요'));
+      el('button.btn.small.primary', { type: 'button', onmousedown: (e) => e.preventDefault() /* 치고 있던 곳(터미널)의 커서를 그대로 */, onclick: () => { localStorage.setItem('srvTipDone', '1'); document.querySelectorAll('.srv-tip').forEach((x) => x.remove()); syncTermTips(); } }, '알겠어요'));
   }
 
   /** 첫 안내는 접속된 뒤에, 한 번에 한 탭에서만 */
