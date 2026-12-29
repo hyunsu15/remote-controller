@@ -318,6 +318,14 @@ const undo = async (run, pids, choose = (f) => f.act === 'restore' || f.act === 
     ({ plan, res: [res] } = await undo(run)); assert.equal(plan.servers[0].files.length, 3); assert.deepEqual(['2', '3', '새2'].map((n) => get('a', `cfg/${n}.txt`)), ['old2', 'old3', null]);
     assert(backups.list({ path: '/cfg/새2.txt' }).some((x) => x.reason === 'restore'), '삭제한 파일도 한 부 보관');
   });
+  await t('크기와 수정 시간이 배포 전과 같아도 내용이 다르면 "이미 이전 내용" 이 아님', async () => {
+    const at = new Date(Math.floor(Date.now() / 1000) * 1000 - 60000), same = (n, s) => { put('a', `cfg3/${n}.txt`, s); fs.utimesSync(path.join(roots.a, `cfg3/${n}.txt`), at, at); };
+    for (const n of ['1', '2']) { same(n, 'old' + n); put(L, `cfg3/${n}.txt`, 'new' + n); }
+    const { run } = await deploy(`@upload ${path.join(L, 'cfg3')} => /cfg3`);
+    same('1', 'old1'); same('2', 'NEW2');
+    const by = Object.fromEntries((await runs.plan(run.id)).servers[0].files.map((f) => [path.posix.basename(f.path), f]));
+    assert.equal(by['1.txt'].why, '이미 이전 내용입니다'); assert.equal(by['2.txt'].act, 'restore'); assert(/내용이 다름/.test(by['2.txt'].changed));
+  });
   await t('확인하는 사이에 또 바뀌면 그 서버는 손대지 않음', async () => {
     put('a', 'cfg/1.txt', 'old1');
     const { run } = await deploy(`@upload ${path.join(L, 'cfg')} => /cfg`);

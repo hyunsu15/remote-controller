@@ -671,10 +671,10 @@ class DeployRuns {
     return f;
   }
 
-  /** 보관한 내용을 실제로 열어 본다 (기간이 지났거나 손상된 것을 서버에 손대기 전에 알게) */
+  /** 보관한 내용을 실제로 열어 보고 체크섬을 돌려준다 (기간이 지났거나 손상된 것을 서버에 손대기 전에 알게) */
   async testBackup(id) {
     const tmp = path.join(os.tmpdir(), `rm-dep-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
-    try { await this.backups.extract(id, tmp); } finally { try { fs.unlinkSync(tmp); } catch (_) {} }
+    try { await this.backups.extract(id, tmp); return (await hashLocal(tmp)).sha256; } finally { try { fs.unlinkSync(tmp); } catch (_) {} }
   }
 
   /** 배포가 끝난 뒤 서버에서 바뀌었는지: { changed: 까닭 | null, unknown } */
@@ -717,9 +717,10 @@ class DeployRuns {
     const o = { path: r.path, act: r.created ? 'delete' : 'restore', cur, backupId: r.backupId, size: r.size, mtime: r.mtime };
     if (r.created && !cur) return { ...o, act: 'none', why: '이미 없음' };
     if (!r.created) {
-      try { await this.testBackup(r.backupId); } catch (e) { return { ...o, act: 'missing', why: '백업이 없어 되돌릴 수 없습니다: ' + e.message }; }
+      let old;
+      try { old = await this.testBackup(r.backupId); } catch (e) { return { ...o, act: 'missing', why: '백업이 없어 되돌릴 수 없습니다: ' + e.message }; }
       const ours = r.sent && cur && (sum ? sum === r.sent.sha256 : sameStat(cur, r.sent)); // 같은 초에 만든 같은 크기의 파일은 수정 시간으로 못 가린다
-      if (sameStat(cur, r) && !ours) return { ...o, act: 'none', why: '이미 이전 내용입니다' };
+      if (sameStat(cur, r) && !ours && (!sum || sum === old)) return { ...o, act: 'none', why: '이미 이전 내용입니다' };
       if (!cur) return { ...o, changed: '배포한 뒤 서버에서 지워졌습니다. 되돌리면 다시 만듭니다' };
     }
     Object.assign(o, this.compare(r, cur, sum));
