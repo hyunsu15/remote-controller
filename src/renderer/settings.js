@@ -28,6 +28,7 @@ function hasFont(name) {
 const Settings = {
   defaults: {
     theme: 'dark',          // dark | light | system
+    xferAlert: true,        // 전송 진행률을 작업 표시줄에, 끝나면 깜빡임·알림
     uiFontSize: 13,
     termFontSize: 14,
     termFont: '"D2Coding", "D2Coding ligature", Consolas, "Malgun Gothic", "맑은 고딕", monospace',
@@ -63,7 +64,11 @@ const Settings = {
     this.data = { ...this.defaults, ...saved };
     this.apply();
     window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => this.apply());
+    if (!this.data.xferAlert) this.tellMain();
   },
+
+  /** 작업 표시줄·알림은 메인 프로세스가 한다 */
+  tellMain() { api.call('app:xferAlert', this.data.xferAlert); },
 
   get(k) { return this.data[k]; },
 
@@ -159,6 +164,7 @@ const Settings = {
     const confirmPaste = el('input', { type: 'checkbox', checked: d.confirmPaste !== false });
     const termSug = el('input', { type: 'checkbox', checked: d.termSuggest !== false });
     const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
+    const xferAlert = el('input', { type: 'checkbox', checked: d.xferAlert });
     const before = { ...this.data };
     const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
     const ow = OpenWith.settingsSection(d);
@@ -178,6 +184,8 @@ const Settings = {
       row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '⋯ 파일 더보기에서도 바꿀 수 있습니다.'),
       row('폴더 압축 표시', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP·클라우드 포함 모두'], ['off', '끄기']]),
         '하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여 줍니다.', '더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP와 클라우드 저장소는 느려질 수 있습니다.'),
+      row('', el('label.check', xferAlert, ' 전송을 작업 표시줄에 표시하고, 끝나면 알리기'),
+        null, '보내거나 받는 동안 작업 표시줄 아이콘에 진행률이 보이고, 실패하면 빨갛게 바뀝니다. 다른 창을 보고 있을 때 끝나면 깜빡이고, 10초 넘게 걸린 것은 ' + PC.os + ' 알림으로도 알립니다.'),
       row('', el('label.check', remember, ' 서버마다 마지막으로 본 폴더 기억 (서버 시작 폴더가 비어 있을 때)')),
       bak.node,
       ow.node)],
@@ -203,7 +211,7 @@ const Settings = {
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 고유 키(호스트 키)입니다.', '처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
-    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
+    return { d, pages, before, style0, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
   },
 
   /** 켜지기 전에 정해야 해서 설정 파일이 따로인 것들 (main/startup.js). 다시 켜면 적용된다 */
@@ -245,7 +253,7 @@ const Settings = {
 
   /** at: 도움말에서 찾은 항목 { tab, i } — 그 탭을 열고 그 줄을 보여 준다 */
   async open(at) {
-    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot } = this.form();
+    const { d, pages, before, style0, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot } = this.form();
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
@@ -255,7 +263,7 @@ const Settings = {
     const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
-    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
+    const snap = () => JSON.stringify([d, termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
     const opened = snap();
 
     const ok = await modal({
@@ -275,6 +283,7 @@ const Settings = {
     }
     d.termFont = termFont.get();
     d.downloadDir = dlDir.value.trim();
+    d.xferAlert = xferAlert.checked;
     d.rememberLastDir = remember.checked;
     d.confirmCloseTerm = confirmTerm.checked;
     d.confirmPaste = confirmPaste.checked;
@@ -282,9 +291,10 @@ const Settings = {
     d.autoReconnect = autoRe.checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of ['editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of ['editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
+    this.tellMain();
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
     try { await bak.save(); } catch (e) { return toast('이전 버전 보관 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }
     let restart = false;

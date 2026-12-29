@@ -15,7 +15,7 @@ const SRC = {
   'renderer/profiles.js': ['novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
   'renderer/quickopen.js': ['main'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main'],
   'renderer/settings.js': ['novice', 'light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
-  'renderer/terminal.js': ['light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'],
+  'renderer/terminal.js': ['light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'], 'main/taskbar.js': ['xfer'],
   'renderer/transfers.js': ['backups', 'xfer', 'connect', 'first'],
   'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
   'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/s3fs.js': ['cloud'], 'main/webdavfs.js': ['cloud'], 'main/cloudhttp.js': ['cloud'], 'main/sigv4.js': ['cloud'], 'main/xml.js': ['cloud'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],

@@ -17,6 +17,7 @@ const localfs = require('./localfs');
 const { LocalTerminal, shells: localShells } = require('./localterm');
 const { calm } = require('./calm');
 const { TransferManager } = require('./transfer');
+const { Taskbar } = require('./taskbar');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
 const { ScriptStore, Automation, LocalRun, makeResolver, asksOf, needAnswers, INTERP, DEFAULT_INTERP } = require('./scripts');
@@ -59,6 +60,21 @@ function alertUser() {
   win.flashFrame(true);
   win.once('focus', () => { if (win && !win.isDestroyed()) win.flashFrame(false); });
 }
+
+/** Windows 알림. 누르면 창을 앞으로 */
+function notify(title, body) {
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body });
+    n.on('click', () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.focus(); });
+    n.show();
+  } catch (_) {}
+}
+const taskbar = new Taskbar({
+  bar: (v, mode) => { if (win && !win.isDestroyed()) win.setProgressBar(v, { mode }); },
+  focused: () => !win || win.isDestroyed() || win.isFocused(),
+  flash: alertUser, notify,
+});
 
 /** 서버 파일 열어서 고치기 */
 const edits = new RemoteEdits({
@@ -169,6 +185,7 @@ function createWindow() {
     });
     if (r === 1) e.preventDefault();
   });
+  win.on('focus', () => taskbar.seen());
   win.on('closed', () => { win = null; });
 }
 
@@ -193,6 +210,7 @@ function registerIpc() {
     userData: app.getPath('userData'),
     canRemove: !!removerPath(),
   }));
+  handle('app:xferAlert', (on) => taskbar.setOn(on));
   handle('app:startup', () => startup.get());
   handle('app:setStartup', (patch) => startup.set(patch));
   /** 지우기 창을 열고 앱은 끈다 (켜져 있으면 지울 수 없다) */
@@ -686,7 +704,7 @@ if (!gotLock) {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
-    transfers = new TransferManager(send, { backups });
+    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups });
     edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
     prune();
@@ -696,7 +714,7 @@ if (!gotLock) {
     scheduler = new Scheduler({
       scriptStore, store, send, sshCtx, deploys,
       logFile: path.join(app.getPath('userData'), 'schedule-log.json'),
-      notify: (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch (_) {} },
+      notify,
     });
     scheduler.start();
     registerIpc();
