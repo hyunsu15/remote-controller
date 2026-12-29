@@ -253,12 +253,13 @@ class TextEdits {
 function registerTextEditor({ handle, edits, send, getFs }) {
   const te = new TextEdits({ edits, send });
   handle('editor:open', (id, remotePath, mtime, convert) => { getFs(id); return te.open(id, remotePath, mtime, convert); });
+  handle('editor:stat', (id, p) => getFs(id).statFile(p));
   handle('editor:reload', (key, ifChanged) => te.reload(key, ifChanged));
   handle('editor:reread', (key, enc) => te.reread(key, enc));
   handle('editor:save', (key, text, rev, check) => te.save(key, text, rev, check));
   handle('editor:close', (key) => te.close(key));
   /** 저장하지 않은 파일 이름들 (프로그램을 끌 때 물어보려고) */
-  handle('editor:unsaved', (names) => { edits.unsaved = names; });
+  handle('editor:unsaved', (names, drafts) => { edits.unsaved = names; edits.drafts = !!drafts; });
 }
 
 module.exports = { registerTextEditor, TextEdits, decodeText, encodeText, splitEol, keepEols };

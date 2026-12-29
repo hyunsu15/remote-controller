@@ -7,7 +7,7 @@ const KEY_ACTIONS = [
   // 전체
   { id: 'app.help', group: '전체', label: '도움말 / 단축키 (이 창)', keys: ['F1'] },
   { id: 'app.newServer', group: '전체', label: '서버 추가', keys: ['Ctrl+N'], term: true },
-  { id: 'app.closeTab', group: '전체', label: '탭 닫기', keys: ['Ctrl+W'], term: true },
+  { id: 'app.closeTab', group: '전체', label: '탭 닫기', keys: ['Ctrl+W', 'Ctrl+F4'], term: true },
   { id: 'app.nextTab', group: '전체', label: '다음 탭', keys: ['Ctrl+Tab', 'Ctrl+PageDown'] },
   { id: 'app.prevTab', group: '전체', label: '이전 탭', keys: ['Ctrl+Shift+Tab', 'Ctrl+PageUp'] },
   { id: 'app.reopenTab', group: '전체', label: '닫은 탭 다시 열기', keys: ['Ctrl+Shift+T'] },
@@ -17,6 +17,7 @@ const KEY_ACTIONS = [
   { id: 'app.localFiles', group: '전체', label: '💻 내 PC 파일·터미널 열기', keys: ['Ctrl+Shift+E'] },
   { id: 'app.newTerm', group: '전체', label: '새 터미널 (💻 내 PC 탭)', keys: ['Ctrl+Shift+`'] },
   { id: 'app.reconnect', group: '전체', label: '다시 연결 (지금 탭)', keys: ['Ctrl+Shift+R'] },
+  { id: 'app.everywhere', group: '전체', label: '통합 검색: 기능·파일·서버·설정 (Shift 두 번으로도)', keys: ['Ctrl+Shift+A'] },
   // 파일 관리자
   { id: 'files.newFile', group: '파일 관리자', label: '새 파일', keys: ['Shift+F7'] },
   { id: 'files.newFolder', group: '파일 관리자', label: '새 폴더', keys: ['F7'] },
@@ -39,6 +40,51 @@ const KEY_ACTIONS = [
   { id: 'files.otherPane', group: '파일 관리자', label: '반대쪽 패널로 이동', keys: ['Tab'] },
   // 내 PC 파일
   { id: 'local.move', group: '내 PC 파일', label: '반대쪽 패널로 이동 (복사는 F6)', keys: ['Shift+F6'] },
+  // 내장 편집기 (하는 일은 editassist.js 의 EDIT_RUN). alias: 통합 검색에서 함께 찾는 말
+  { id: 'edit.save', group: '내장 편집기', label: '저장 (서버에 올리기)', keys: ['Ctrl+S'], alias: 'save' },
+  { id: 'edit.undo', group: '내장 편집기', label: '되돌리기', keys: ['Ctrl+Z'], alias: 'undo 실행 취소' },
+  { id: 'edit.redo', group: '내장 편집기', label: '다시 하기', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], alias: 'redo' },
+  { id: 'edit.find', group: '내장 편집기', label: '찾기', keys: ['Ctrl+F'], alias: 'find 검색' },
+  { id: 'edit.replace', group: '내장 편집기', label: '찾아서 바꾸기', keys: ['Ctrl+H', 'Ctrl+R'], alias: 'replace 치환 변환' },
+  { id: 'edit.findNext', group: '내장 편집기', label: '다음 찾기', keys: ['F3'], alias: 'find next' },
+  { id: 'edit.findPrev', group: '내장 편집기', label: '이전 찾기', keys: ['Shift+F3'], alias: 'find previous' },
+  { id: 'edit.gotoLine', group: '내장 편집기', label: '줄 번호로 가기', keys: ['Ctrl+G'], alias: 'go to line' },
+  { id: 'edit.complete', group: '내장 편집기', label: '자동 완성 목록 열기', keys: ['Ctrl+Space'], alias: 'completion 코드 완성' },
+  { id: 'edit.refactor', group: '내장 편집기', label: '리팩토링 메뉴 (여기서 할 수 있는 것)', keys: ['Ctrl+Alt+Shift+T'], alias: '리팩터링 refactor this' },
+  { id: 'edit.rename', group: '내장 편집기', label: '이름 한꺼번에 바꾸기 (바꿀 곳 고르기)', keys: ['Shift+F6'], alias: '리팩토링 리팩터링 refactor rename 변수명 함수명 단어 변경 일괄 변환' },
+  { id: 'edit.nextSame', group: '내장 편집기', label: '같은 단어 하나 더 고르기 (동시에 고치기)', keys: ['Alt+J'], alias: '리팩토링 다중 커서 멀티 커서 multi caret next occurrence 하나 변환' },
+  { id: 'edit.unselSame', group: '내장 편집기', label: '마지막에 고른 것 빼기', keys: ['Alt+Shift+J'], alias: 'unselect occurrence 다중 커서' },
+  { id: 'edit.allSame', group: '내장 편집기', label: '같은 단어 모두 고르기 (동시에 고치기)', keys: ['Ctrl+Alt+Shift+J'], alias: '리팩토링 다중 커서 멀티 커서 select all occurrences 일괄 변환' },
+  { id: 'edit.extractVar', group: '내장 편집기', label: '변수로 뽑기', keys: ['Ctrl+Alt+V'], alias: '리팩토링 리팩터링 refactor extract introduce variable 추출' },
+  { id: 'edit.format', group: '내장 편집기', label: '들여쓰기 정렬 (JSON·XML)', keys: ['Ctrl+Alt+L'], alias: 'reformat code 포맷 정리' },
+  { id: 'edit.decl', group: '내장 편집기', label: '만든 곳(선언)으로 가기 (Ctrl+클릭으로도)', keys: ['Ctrl+B'], alias: 'declaration definition 정의' },
+  { id: 'edit.usages', group: '내장 편집기', label: '쓰인 곳 찾기', keys: ['Alt+F7'], alias: '리팩토링 find usages 사용처 참조' },
+  { id: 'edit.structure', group: '내장 편집기', label: '파일 구조 (함수 목록)', keys: ['Ctrl+F12'], alias: 'structure outline 메서드 클래스' },
+  { id: 'edit.recent', group: '내장 편집기', label: '최근 연 파일', keys: ['Ctrl+E'], alias: 'recent files' },
+  { id: 'edit.findInFiles', group: '내장 편집기', label: '서버의 다른 파일에서 내용으로 찾기', keys: ['Ctrl+Shift+F'], alias: 'find in files 전체 검색' },
+  { id: 'edit.back', group: '내장 편집기', label: '이전 위치로', keys: ['Ctrl+Alt+ArrowLeft'], alias: 'back 뒤로' },
+  { id: 'edit.forward', group: '내장 편집기', label: '다음 위치로', keys: ['Ctrl+Alt+ArrowRight'], alias: 'forward 앞으로' },
+  { id: 'edit.prevFn', group: '내장 편집기', label: '이전 함수로', keys: ['Alt+ArrowUp'], alias: 'previous method' },
+  { id: 'edit.nextFn', group: '내장 편집기', label: '다음 함수로', keys: ['Alt+ArrowDown'], alias: 'next method' },
+  { id: 'edit.dup', group: '내장 편집기', label: '줄 복제', keys: ['Ctrl+D'], alias: 'duplicate line 복사' },
+  { id: 'edit.deleteLine', group: '내장 편집기', label: '줄 삭제', keys: ['Ctrl+Shift+K'], alias: 'delete line 지우기' },
+  { id: 'edit.lineUp', group: '내장 편집기', label: '줄 위로 옮기기', keys: ['Alt+Shift+ArrowUp', 'Ctrl+Shift+ArrowUp'], alias: 'move line up' },
+  { id: 'edit.lineDown', group: '내장 편집기', label: '줄 아래로 옮기기', keys: ['Alt+Shift+ArrowDown', 'Ctrl+Shift+ArrowDown'], alias: 'move line down' },
+  { id: 'edit.join', group: '내장 편집기', label: '아래 줄과 합치기', keys: ['Ctrl+Shift+J'], alias: 'join lines' },
+  { id: 'edit.lineBelow', group: '내장 편집기', label: '아래에 새 줄', keys: ['Shift+Enter'], alias: 'start new line' },
+  { id: 'edit.lineAbove', group: '내장 편집기', label: '위에 새 줄', keys: ['Ctrl+Alt+Enter'], alias: 'start new line before' },
+  { id: 'edit.comment', group: '내장 편집기', label: '줄 주석 켜고 끄기', keys: ['Ctrl+/'], alias: 'line comment' },
+  { id: 'edit.blockComment', group: '내장 편집기', label: '블록 주석 켜고 끄기', keys: ['Ctrl+Shift+/'], alias: 'block comment' },
+  { id: 'edit.case', group: '내장 편집기', label: '대문자 ↔ 소문자', keys: ['Ctrl+Shift+U'], alias: 'toggle case' },
+  { id: 'edit.expand', group: '내장 편집기', label: '선택 넓히기', keys: ['Alt+Shift+ArrowRight'], alias: 'extend selection' },
+  { id: 'edit.shrink', group: '내장 편집기', label: '선택 좁히기', keys: ['Alt+Shift+ArrowLeft'], alias: 'shrink selection' },
+  { id: 'edit.fold', group: '내장 편집기', label: '코드 접기', keys: ['Ctrl+-', 'Ctrl+NumpadSubtract'], alias: 'fold collapse' },
+  { id: 'edit.unfold', group: '내장 편집기', label: '코드 펼치기', keys: ['Ctrl+=', 'Ctrl+NumpadAdd'], alias: 'unfold expand' },
+  { id: 'edit.foldAll', group: '내장 편집기', label: '모두 접기', keys: ['Ctrl+Shift+-', 'Ctrl+Shift+NumpadSubtract'], alias: 'collapse all' },
+  { id: 'edit.unfoldAll', group: '내장 편집기', label: '모두 펼치기', keys: ['Ctrl+Shift+=', 'Ctrl+Shift+NumpadAdd'], alias: 'expand all' },
+  { id: 'edit.run', group: '내장 편집기', label: '저장하고 실행·검사 (오류 줄로 가기)', keys: ['Shift+F10'], alias: 'run build make compile 컴파일 빌드 문법 검사' },
+  { id: 'edit.nextErr', group: '내장 편집기', label: '다음 오류 줄로', keys: ['F2'], alias: 'next error' },
+  { id: 'edit.prevErr', group: '내장 편집기', label: '이전 오류 줄로', keys: ['Shift+F2'], alias: 'previous error' },
   // 터미널
   { id: 'term.copy', group: '터미널', label: '복사', keys: ['Ctrl+Shift+C'] },
   { id: 'term.paste', group: '터미널', label: '붙여넣기', keys: ['Ctrl+Shift+V', 'Shift+Insert'] },
@@ -73,6 +119,18 @@ const TERM_STYLES = {
   windows: { label: '🪟 윈도우식', keys: TERM_WINDOWS_KEYS },
 };
 
+/** 내장 편집기 단축키 방식. "기본"은 IntelliJ 키를 쓰되, 이 프로그램에서 이미 다른 뜻인 Ctrl+W(탭 닫기)·Ctrl+Y(다시 하기)는 그대로 둔다 */
+const EDIT_IDEA_KEYS = {
+  'edit.redo': ['Ctrl+Shift+Z'],
+  'edit.deleteLine': ['Ctrl+Y'],
+  'edit.expand': ['Ctrl+W'],
+  'edit.shrink': ['Ctrl+Shift+W'],
+};
+const EDIT_STYLES = {
+  base: { label: '기본', keys: Object.fromEntries(Object.keys(EDIT_IDEA_KEYS).map((id) => [id, KEY_ACTIONS.find((a) => a.id === id).keys])) },
+  idea: { label: 'IntelliJ 그대로', keys: EDIT_IDEA_KEYS },
+};
+
 /** 바꿀 수 없는 키 (도움말에 안내만) */
 const KEY_FIXED = [
   ['전체', 'Alt+1 … Alt+9', 'n번째 탭으로'],
@@ -96,10 +154,10 @@ const KEY_FIXED = [
   ['미리보기', '← →', '같은 폴더의 이전/다음 파일'],
   ['미리보기', 'Ctrl+F', '글자 찾기 (Enter / Shift+Enter: 다음 / 이전, Esc: 찾기 닫기)'],
   ['미리보기', 'Space / Esc', '닫기'],
-  ['내장 편집기', 'Ctrl+S', '저장 (서버에 올리기)'],
-  ['내장 편집기', 'Ctrl+F / Ctrl+H', '찾기 / 바꾸기 (F3 / Shift+F3: 다음 / 이전, Esc: 닫기)'],
-  ['내장 편집기', 'Ctrl+G', '줄 번호로 가기'],
-  ['내장 편집기', 'Ctrl+Z / Ctrl+Y', '되돌리기 / 다시 하기'],
+  ['전체', 'Shift 두 번', '통합 검색 (⚙ 설정 → 편집기에서 끌 수 있음)'],
+  ['통합 검색', 'Tab / ↑ ↓ / Enter', '찾는 범위 바꾸기 / 고르기 / 열기·실행'],
+  ['내장 편집기', '↑ ↓ / Tab · Enter / Esc', '자동 완성 목록에서 고르기 / 넣기 / 닫기'],
+  ['내장 편집기', 'Alt+Shift+클릭 / Alt+끌기', '커서 하나 더 / 네모나게 고르기 (Esc: 커서 하나로)'],
   ['이름으로 찾기', 'Enter / Ctrl+Enter / Shift+Enter', '그 위치로 이동 / 열기 / 전송'],
   ['스크립트 편집', 'Ctrl+Enter / Ctrl+S', '실행 / 저장'],
 ];
@@ -143,11 +201,14 @@ const Keys = {
   },
 
   /** 지금 터미널 단축키 방식: 'linux' | 'windows' | 'custom'(단축키 창에서 하나씩 바꿈) */
-  termStyle() {
+  termStyle() { return this.styleOf(TERM_STYLES); },
+  setTermStyle(mode) { this.setStyle(TERM_STYLES, mode); },
+  /** 묶어 둔 키 방식(TERM_STYLES, EDIT_STYLES) 가운데 지금 것. 하나씩 바꿨으면 'custom' */
+  styleOf(styles) {
     const same = (set) => Object.entries(set).every(([id, keys]) => JSON.stringify(this.get(id)) === JSON.stringify(keys));
-    return Object.keys(TERM_STYLES).find((m) => same(TERM_STYLES[m].keys)) || 'custom';
+    return Object.keys(styles).find((m) => same(styles[m].keys)) || 'custom';
   },
-  setTermStyle(mode) { for (const [id, keys] of Object.entries((TERM_STYLES[mode] || { keys: {} }).keys)) this.set(id, keys); },
+  setStyle(styles, mode) { for (const [id, keys] of Object.entries((styles[mode] || { keys: {} }).keys)) this.set(id, keys); },
 
   /** 두 방식의 키를 나란히 보여 주는 표 */
   termStyleTable() {
@@ -290,6 +351,11 @@ const Help = {
         PC.win && ['회사 ', el('b', '공유 폴더'), '(', el('code', '\\\\서버\\공유'), ')도 똑같이 씁니다: 왼쪽 ', el('b', '🌐 공유 폴더 열기…'), ' 또는 경로 칸에 주소 입력. 로그인이 필요하면 물어봅니다. 공유 폴더는 휴지통이 없어 삭제가 바로 됩니다 (지우기 전에 알려 줌)']),
       sec('4. 서버 파일 고치기',
         ['서버의 글자 파일을 더블클릭하면 ', el('b', '내장 편집기'), ' 탭이 열립니다. 고치고 ', el('kbd', 'Ctrl+S'), ' 를 누르면 바뀐 줄을 보여 준 뒤 서버에 올립니다. 인코딩(UTF-8·EUC-KR)과 줄바꿈(CRLF·LF)은 원래대로 지킵니다.'],
+        [el('b', '통합 검색'), ': ', el('kbd', 'Shift'), ' 를 두 번 누르고 하고 싶은 일을 치세요. "리팩토링", "주석", "이름 바꾸기" 같은 기능과 파일, 서버, 설정을 한 칸에서 찾아 바로 실행합니다.'],
+        ['편집기에서 자주 쓰는 것: 이름 한꺼번에 바꾸기 ', K('edit.rename'), ' · 같은 단어 하나씩 더 고르기 ', K('edit.nextSame'), ' · 만든 곳으로 ', K('edit.decl'), ' (또는 Ctrl+클릭) · 쓰인 곳 ', K('edit.usages'), ' · 파일 구조 ', K('edit.structure'), ' · 줄 주석 ', K('edit.comment'), ' · 줄 복제 ', K('edit.dup'), '. 전체 목록과 키 바꾸기는 단축키 탭에, 켜고 끄기는 ⚙ 설정 → 편집기에 있습니다.'],
+        [el('b', '▶ 실행'), ' (', K('edit.run'), ', SSH 서버만): 저장한 뒤 그 파일의 폴더에서 명령을 실행하고, 결과의 오류 줄을 누르면 편집기의 그 줄로 갑니다. 문법 검사만 하는 명령도 골라 둘 수 있습니다. 처음에는 명령을 보여 주기만 하고, 한 번 실행한 명령부터 단축키로 바로 다시 실행합니다.'],
+        ['이름 바꾸기와 만든 곳 찾기는 글자 모양으로 찾습니다. 이름만 같은 다른 변수도 함께 나올 수 있으니 목록에서 확인하세요. 여러 파일을 한꺼번에 바꾸지는 않습니다.'],
+        ['저장하지 않은 내용은 이 PC 에 임시로 보관합니다. 프로그램이 갑자기 꺼졌으면 그 파일을 다시 열 때 되살릴지 물어봅니다.'],
         ['VS Code·메모장 같은 다른 프로그램으로 고치려면 파일 우클릭 → 더보기 → 외부 프로그램으로 열기. 늘 그렇게 하려면 ⚙ 설정 → 파일 → 서버 글자 파일. ', el('b', '저장하면 자동으로 서버에 올라갑니다.')],
         [el('b', '되돌리기'), ': 고치거나 덮어쓰거나 지우기 전 내용을 이 PC 에 30일 동안 보관합니다. 서버 파일 우클릭 → ', el('b', '이전 버전…'), ' 에서 비교하고 되돌리세요. 지운 직후에는 알림의 ', el('b', '↶ 되돌리기'), ', 나중에는 ⋯ 파일 더보기 → ', el('b', '삭제한 파일 · 이전 버전…')],
         ['연 뒤에 서버 파일이 바뀌었으면 덮어쓸지 물어봅니다. 연결이 끊긴 동안 저장한 것은 그 서버에 다시 연결하면 이어서 올립니다.'],
@@ -318,10 +384,11 @@ const Help = {
 
   keysPage(onDraw) {
     const wrap = el('div');
-    const styleSeg = () => {
-      const now = Keys.termStyle();
-      return el('span.seg.style-seg', Object.entries(TERM_STYLES).map(([m, s]) => el('button' + (m === now ? '.on' : ''), { type: 'button', dataset: { style: m }, title: '터미널 단축키를 한 번에 바꾸기', onclick: () => { Keys.setTermStyle(m); draw(); } }, s.label)));
+    const styleSeg = (styles, what) => {
+      const now = Keys.styleOf(styles);
+      return el('span.seg.style-seg', Object.entries(styles).map(([m, s]) => el('button' + (m === now ? '.on' : ''), { type: 'button', dataset: { style: m }, title: `${what} 단축키를 한 번에 바꾸기`, onclick: () => { Keys.setStyle(styles, m); draw(); } }, s.label)));
     };
+    const SEGS = { 터미널: TERM_STYLES, '내장 편집기': EDIT_STYLES };
     const changed = () => KEY_ACTIONS.filter((a) => Keys.isCustom(a.id)).length;
     const draw = () => {
       wrap.innerHTML = '';
@@ -329,7 +396,7 @@ const Help = {
       let group = null;
       const table = el('div.keys-table');
       for (const a of KEY_ACTIONS) {
-        if (a.group !== group) { group = a.group; table.append(el('div.keys-group', group, group === '터미널' ? styleSeg() : null)); }
+        if (a.group !== group) { group = a.group; table.append(el('div.keys-group', group, SEGS[group] ? styleSeg(SEGS[group], group) : null)); }
         const chips = el('div.keys-chips', Keys.get(a.id).map((k) => el('span.kchip', el('kbd', Keys.pretty(k)),
           el('button.kx', { type: 'button', title: '이 키 지우기', onclick: () => { Keys.set(a.id, Keys.get(a.id).filter((x) => x !== k)); draw(); } }, '✕'))));
         if (!Keys.get(a.id).length) chips.append(el('span.muted.small', '(없음)'));

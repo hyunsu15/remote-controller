@@ -143,7 +143,7 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, menu, shot, check 
 
   // 닫기 확인
   await edit('88', '99'); await key('W', ['control']); await modalUp(3000); check('저장하지 않고 닫으려 하면 물어봄', /저장하지 않은 내용/.test(await title()) && /app\.yml/.test(await body()), await title()); check('닫기 확인: 세 가지로 고를 수 있고 Enter 는 저장', await js(`[...document.querySelectorAll('.modal-btns button')].map(b => b.textContent).join() === '취소,저장하지 않고 닫기,저장하고 닫기' && document.activeElement.textContent === '저장하고 닫기'`)); await shot('07-close'); await btn('취소'); await modalGone(); check('취소하면 탭이 남음', await js(`App.tabs.some(t => t.name === 'app.yml' && t.dirty)`));
-  win.close(); await quiet(); check('종료할 때 저장하지 않은 파일을 알림', boxes.length === 1 && /저장하지 않은 내용.*app\.yml/.test(boxes[0].detail) && /사라집니다/.test(boxes[0].detail) && boxes[0].type === 'warning', boxes);
+  win.close(); await quiet(); check('종료할 때 저장하지 않은 파일을 알림', boxes.length === 1 && /저장하지 않은 내용.*app\.yml/.test(boxes[0].detail) && /보관되어 다음에 되살릴/.test(boxes[0].detail) && boxes[0].type === 'warning', boxes);
   await js(`App.activate(App.tabs.find(t => t.name === 'deploy.sh')); true`); await quiet(); await edit('exit 0', 'exit 1');
   await js(`App.closeTabs(App.tabs.filter(t => t.kind === 'edit')); true`); await modalUp(3000); s = await body(); check('모두 닫기: 저장하지 않은 것만 모아 한 번 물음', /2개/.test(s) && /deploy\.sh/.test(s) && /app\.yml/.test(s) && !/한글/.test(s), s);
   await btn('저장하고 닫기'); check('저장하고 닫기', await until(`!App.tabs.some(t => t.kind === 'edit')`, 8000) && String(get('deploy.sh')).endsWith('exit 1\n') && String(get('app.yml')).includes('99'), await js(`App.tabs.map(t => t.title)`));

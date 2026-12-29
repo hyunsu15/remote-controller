@@ -114,7 +114,7 @@ const t = async (n, fn) => { try { await fn(); pass++; console.log(`  ✔ ${n}`)
     put('같이.txt', 'v1\n'); const a = await te.open(id, '/같이.txt', 0, null), b = await edits.open(id, '/같이.txt', 0, null); assert.notEqual(a.key, b.local);
     assert.equal((await te.save(a.key, 'v2 내장\n', ++rev)).state, 'sent'); assert.equal(fs.readFileSync(b.local, 'utf8'), 'v1\n');
     const n = asks.length; fs.writeFileSync(b.local, 'v3 외부\n'); assert(await until(() => asks.length === n + 1)); await sleep(100); assert.equal(get('같이.txt') + '', 'v2 내장\n'); // SFTP 수정 시간은 초 단위라 크기도 달라야 알아챈다
-    assert.deepEqual(edits.summary(), { unsaved: [], open: 1, unsent: ['같이.txt'] }); te.close(a.key); edits.stop(edits.map.get(b.local));
+    assert.deepEqual(edits.summary(), { unsaved: [], drafts: false, open: 1, unsent: ['같이.txt'] }); te.close(a.key); edits.stop(edits.map.get(b.local));
   });
   await t('내용 변환 설정이 있을 때 외부 프로그램으로 고친 것과 같은 바이트', async () => {
     const edit = (s) => s.replace('값', '새 값').replace('end', 'end 한글');

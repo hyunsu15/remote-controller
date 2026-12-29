@@ -9,6 +9,7 @@
  */
 const QuickOpen = {
   KEEP: 2,
+  FRESH: 5 * 60 * 1000,
   cache: new Map(), // key → {entries, base, at, method, truncated}. 5만 개짜리 폴더 하나가 20MB쯤이라 최근 것 KEEP 개만
 
   key(pane) { return (pane.isRemote ? pane.tab.fsId : 'local') + '|' + pane.cwd; },
@@ -16,12 +17,25 @@ const QuickOpen = {
   /** 탭을 닫음 */
   forget(id) { for (const k of this.cache.keys()) if (k.startsWith(id + '|')) this.cache.delete(k); },
 
+  /** base 아래의 파일·폴더 이름 모두 { entries, base, at, truncated }. 5분 동안은 읽어 둔 것을 쓴다 */
+  async entriesOf(pane, base, force) {
+    const k = (pane.isRemote ? pane.tab.fsId : 'local') + '|' + base, b = base.endsWith(pane.sep) ? base : base + pane.sep;
+    let c = this.cache.get(k);
+    if (force || !c || Date.now() - c.at > this.FRESH) {
+      const r = pane.isRemote ? await api.call('fs:index', pane.tab.fsId, base) : await api.call('local:index', base);
+      c = { ...r, at: Date.now() };
+      for (const e of c.entries) e.rel = e.p.startsWith(b) ? e.p.slice(b.length) : e.p, e.lrel = e.rel.toLowerCase().replace(/\\/g, '/'), e.lbase = e.lrel.slice(e.lrel.lastIndexOf('/') + 1);
+    }
+    this.cache.delete(k); this.cache.set(k, c); // 방금 쓴 것을 맨 뒤로
+    for (const old of this.cache.keys()) { if (this.cache.size <= this.KEEP) break; this.cache.delete(old); }
+    return c;
+  },
+
   /** query: 처음부터 넣어 둘 찾을 말 */
   async open(pane, query = '') {
     if (!pane || !pane.cwd || pane.cwd === '::drives') return toast('먼저 폴더를 여세요.', 'error');
     if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
     const base = pane.cwd;
-    const { sep } = pane;
     const input = el('input.input.qo-input', { value: query, placeholder: '파일이나 폴더 이름의 일부 (예: 회의록)' });
     const status = el('div.qo-status');
     const list = el('div.qo-list');
@@ -30,28 +44,17 @@ const QuickOpen = {
     let active = 0;
     let closeFn = null;
 
-    const relOf = (p) => {
-      const b = base.endsWith(sep) ? base : base + sep;
-      return p.startsWith(b) ? p.slice(b.length) : p;
-    };
-
     const load = async (force) => {
-      const k = this.key(pane);
-      let c = this.cache.get(k);
-      if (force || !c || Date.now() - c.at > 5 * 60 * 1000) {
+      const old = this.cache.get(this.key(pane));
+      if (force || !old || Date.now() - old.at > this.FRESH) {
         status.textContent = '⏳ 하위 폴더를 읽는 중… (큰 폴더는 몇 초 걸릴 수 있습니다)';
         list.innerHTML = '';
-        try {
-          const r = pane.isRemote ? await api.call('fs:index', pane.tab.fsId, base) : await api.call('local:index', base);
-          c = { ...r, at: Date.now() };
-          for (const e of c.entries) e.rel = relOf(e.p), e.lrel = e.rel.toLowerCase().replace(/\\/g, '/'), e.lbase = e.lrel.slice(e.lrel.lastIndexOf('/') + 1);
-        } catch (err) {
-          status.textContent = '하위 폴더를 읽지 못했습니다: ' + err.message;
-          return;
-        }
       }
-      this.cache.delete(k); this.cache.set(k, c); // 방금 쓴 것을 맨 뒤로
-      for (const old of this.cache.keys()) { if (this.cache.size <= this.KEEP) break; this.cache.delete(old); }
+      let c;
+      try { c = await this.entriesOf(pane, base, force); } catch (err) {
+        status.textContent = '하위 폴더를 읽지 못했습니다: ' + err.message;
+        return;
+      }
       entries = c.entries;
       status.innerHTML = '';
       status.append(

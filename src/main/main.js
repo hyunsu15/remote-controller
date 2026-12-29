@@ -25,12 +25,14 @@ const opener = require('./opener');
 const { withHint } = require('./errors');
 const { RemoteEdits } = require('./editor');
 const { registerTextEditor } = require('./texteditor');
+const { DraftStore, registerDrafts } = require('./drafts');
+const { registerEditRun } = require('./editrun');
 const { BackupStore } = require('./backups');
 const { DeployRuns } = require('./deploy');
 const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
 
 let win = null;
-let store, knownHosts, transfers, scriptStore, scheduler, backups, deploys;
+let store, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
@@ -142,7 +144,7 @@ function createWindow() {
     ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: '창', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' }] }]) : null);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('before-input-event', (e, input) => {
-    if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+    if (input.type === 'keyDown' && input.key === 'F12' && !input.control && !input.shift && !input.alt && !input.meta) win.webContents.toggleDevTools();
   });
   // 외부 링크는 브라우저로
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -151,6 +153,7 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
+  let flushed = false;
   win.on('close', (e) => {
     const local = [...terms.values()].filter((t) => t.local);
     const active = terms.size - local.length + fsSess.size;
@@ -160,14 +163,19 @@ function createWindow() {
     if (active === 0 && busy === 0 && !running && !ed.unsent.length && !ed.unsaved.length) return;
     const open = [active && `열린 연결 ${active}개`, busy && `진행 중인 전송 ${busy}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
     const head = open.length ? `${open.join(', ')}${/건$/.test(open[open.length - 1]) ? '이' : '가'} 있습니다. ` : '';
-    const lost = ed.unsaved.length ? `내장 편집기에 서버로 저장하지 않은 내용이 있습니다: ${ed.unsaved.join(', ')}\n종료하면 사라집니다.\n` : '';
+    const lost = ed.unsaved.length ? `내장 편집기에 서버로 저장하지 않은 내용이 있습니다: ${ed.unsaved.join(', ')}\n${ed.drafts ? '종료하면 서버에는 올라가지 않습니다. 고치던 내용은 이 PC 에 보관되어 다음에 되살릴 수 있습니다.' : '종료하면 사라집니다.'}\n` : '';
     const detail = lost + (ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`
       : ed.open ? `편집하려고 연 서버 파일 ${ed.open}개는 종료한 뒤 저장하면 서버에 올라가지 않습니다.` : '') || undefined;
     const r = dialog.showMessageBoxSync(win, {
       type: ed.unsent.length || lost ? 'warning' : 'question', buttons: ['종료', '취소'], defaultId: 1, cancelId: 1, noLink: true,
       message: `${head}종료할까요?`, detail,
     });
-    if (r === 1) e.preventDefault();
+    if (r === 1) return e.preventDefault();
+    if (!ed.unsaved.length || !ed.drafts || flushed) return;
+    // 마지막으로 친 글자까지 임시 보관에 넣은 다음 닫는다
+    e.preventDefault();
+    const go = () => { flushed = true; if (win) win.destroy(); };
+    Promise.race([win.webContents.executeJavaScript('Drafts.flushAll()'), new Promise((ok) => setTimeout(ok, 2000))]).then(go, go);
   });
   win.on('closed', () => { win = null; });
 }
@@ -512,6 +520,8 @@ function registerIpc() {
     return r;
   });
   registerTextEditor({ handle, edits, send, getFs });
+  registerEditRun({ handle, getFs, send });
+  registerDrafts({ handle, getStore: () => drafts });
   handle('edit:answer', (id, yes) => { const r = editAsks.get(id); if (r) { editAsks.delete(id); r(!!yes); } });
   handle('edit:affected', (id, profile) => edits.affected(id, profile));
 
@@ -683,6 +693,7 @@ if (!gotLock) {
     store = new ProfileStore();
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
+    drafts = new DraftStore({ dir: path.join(app.getPath('userData'), 'drafts'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
     transfers = new TransferManager(send, { backups });
     edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
