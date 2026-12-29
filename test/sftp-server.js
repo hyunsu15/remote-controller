@@ -38,6 +38,13 @@ const { STATUS_CODE } = utils.sftp;
 
 /** 진짜 sh. 윈도우에서는 Git 에 들어 있는 것 */
 let _sh = null;
+/** 방금 쓴 파일은 윈도우에서 백신이 잠깐 잡고 있기도 하다 → 조금 기다렸다 다시 */
+function readNow(f) {
+  for (let i = 0; ; i++) {
+    try { return fs.readFileSync(f); } catch (e) { if (i >= 20 || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+}
 function shPath() {
   if (_sh) return _sh;
   if (process.platform !== 'win32') return (_sh = 'sh');
@@ -212,7 +219,7 @@ function startServer(port, enc, root, opts = {}) {
             const names = hm[1] === '/dev/null' ? [] : [...hm[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => m[1].replace(/'\\''/g, "'"));
             if (hm[1] === '/dev/null') s.write(empty + '  /dev/null\n');
             for (const n of names) {
-              try { s.write(Buffer.from(encd(`${require('crypto').createHash('sha256').update(fs.readFileSync(path.join(root, n))).digest('hex')}  ${n}\n`), 'latin1')); } catch (_) { s.stderr.write('sha256sum: Permission denied\n'); }
+              try { s.write(Buffer.from(encd(`${require('crypto').createHash('sha256').update(readNow(path.join(root, n))).digest('hex')}  ${n}\n`), 'latin1')); } catch (e) { if (e.code !== 'ENOENT') console.log('(시험 서버가 파일을 읽지 못함: ' + e.code + ' ' + n + ')'); s.stderr.write('sha256sum: Permission denied\n'); }
             }
             s.exit(0); s.end();
             return;

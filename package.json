@@ -106,6 +106,7 @@
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
+    "acorn": "^8.19.2",
     "electron": "^45.8.1",
     "electron-builder": "^26.18.0"
   },

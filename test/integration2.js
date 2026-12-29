@@ -27,7 +27,7 @@ const fakeStore = {};
 let pass = 0, fail = 0;
 async function t(name, fn) {
   try { await fn(); pass++; console.log('  ✔', name); }
-  catch (e) { fail++; console.log('  ✘', name, '\n     ', e && e.stack ? e.stack.split('\n').slice(0, 4).join('\n      ') : e); }
+  catch (e) { fail++; console.log('  ✘', name, '\n     ', e && e.stack ? e.stack.split('\n').slice(0, 14).join('\n      ') : e); }
 }
 function runJobs(fsys, opts) {
   return new Promise((resolve) => {

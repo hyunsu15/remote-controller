@@ -13,7 +13,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-share-')), root = path.joi
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(5)) if (fn()) return; throw new Error('기다리던 일이 없음: ' + fn); };
 let n = 0, bad = 0;
-async function t(name, fn) { try { await fn(); n++; console.log('  ✔ ' + name); } catch (e) { bad++; console.log('  ✘ ' + name + '\n     ' + e.stack.split('\n').slice(0, 6).join('\n     ')); } }
+async function t(name, fn) { try { await fn(); n++; console.log('  ✔ ' + name); } catch (e) { bad++; console.log('  ✘ ' + name + '\n     ' + e.stack.split('\n').slice(0, 14).join('\n     ')); } }
 
 const W = {};
 const serve = (port, opts) => { W[port] = { ok: 0, bad: 0, clients: new Set() }; startServer(port, 'utf8', root, { ...opts, watch: W[port] }); };

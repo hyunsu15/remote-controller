@@ -6,6 +6,7 @@
  *   npm test -- edit gui-xfer    이름에 그 글자가 들어간 것만
  *   옵션: --node  --gui  --shard 1/3  --list  --accept(지금 화면을 새 기준으로)  --strict(건너뛴 것도 실패로)  --no-retry
  *         --jobs 2(동시에 몇 개까지)  --show(화면 테스트의 창을 보면서, 하나씩)
+ * 실패하면 예상값과 실제값이 함께 나온다 (lib/explain.js). 테스트 하나만 볼 때도 node test/이름.js 대신 npm test -- 이름 으로 돌린다.
  * 여러 개를 동시에, 다른 프로그램보다 낮은 순위로 돌린다. 남은 메모리가 적으면 알아서 줄인다.
  * 시험용 SSH·FTP 서버는 쓰는 테스트마다 따로 띄우고(포트와 폴더도 따로, test/lib/servers.js) 끝나면 끈다.
  */
@@ -13,6 +14,7 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto'), fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
 const { select, stale, snapshot, deps } = require('./lib/select'), { fresh } = require('./lib/servers');
 
+const EXPLAIN = path.join(__dirname, 'lib', 'explain.js');
 const ROOT = path.join(__dirname, '..'), OUT = path.join(__dirname, 'out');
 const WIN = process.platform === 'win32';
 const LIMIT = 240000;      // 테스트 하나의 제한 시간
@@ -61,7 +63,11 @@ function failures(text) {
   for (let i = 0; i < lines.length; i++) {
     if (!bad.test(lines[i])) continue;
     out.push(lines[i].trim().slice(0, 500));
-    for (let k = 1; k <= 3 && i + k < lines.length && !end.test(lines[i + k]); k++) out.push('    ' + lines[i + k].trim().slice(0, 200));
+    let at = 0; // 부른 곳은 둘까지만
+    for (let k = 1; k <= 20 && i + k < lines.length && !end.test(lines[i + k]); k++) {
+      const l = lines[i + k].trim();
+      if (!/^at /.test(l) || ++at <= 2) out.push('    ' + l.slice(0, /^(예상|실제|다른 곳|기다린 것|화면|참고): /.test(l) ? 1600 : 200));
+    }
   }
   return out;
 }
@@ -123,7 +129,7 @@ const python = () => (py !== undefined ? py : py = ['python', 'python3', 'py'].f
 function runOne(t, opts) {
   return new Promise((resolve) => {
     const t0 = Date.now(), logFile = path.join(OUT, t.name + '.log');
-    const args = t.gui ? [t.file, path.join(OUT, t.name)] : [t.file];
+    const args = ['-r', EXPLAIN, t.file, ...(t.gui ? [path.join(OUT, t.name)] : [])];
     // 화면 테스트는 폴더 이름이 화면에 나오므로 스스로 정한다 (lib/gui.js)
     const tmp = path.join(TMP, t.gui ? t.name.slice(4) : t.name);
     if (!t.gui) fs.mkdirSync(tmp, { recursive: true });
@@ -214,7 +220,7 @@ async function main() {
     const t = tests.find((x) => x.name === r.name); if (!t.gui) continue;
     fs.copyFileSync(path.join(OUT, r.name + '.log'), path.join(OUT, r.name + '.first.log')); // 처음 실패한 까닭을 볼 수 있게
     let again; await withServers(t, async () => { again = await runOne(t, opts); });
-    if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과, 까닭은 test/out/${r.name}.first.log) ${r.fails.slice(0, 3).map((x) => x.trim()).join(' / ')}`); Object.assign(r, again); }
+    if (again.ok) { notes.push(`가끔 실패: ${r.name} (처음엔 실패, 다시 하니 통과, 까닭은 test/out/${r.name}.first.log) ${r.fails.slice(0, 5).map((x) => x.trim()).join(' / ')}`); Object.assign(r, again); }
   }
   for (const r of results) if (r.ok) took[r.name] = r.ms;
   if (now && !opts.accept) { // --accept 는 확인을 건너뛰므로 통과로 치지 않는다
@@ -225,10 +231,10 @@ async function main() {
 
   await Promise.all(wiping);
   const bad = results.filter((r) => !r.ok);
-  for (const r of bad) console.log(`✘ ${r.name}  (test/out/${r.name}.log)\n${r.fails.slice(0, 12).map((x) => '  ' + x).join('\n')}${r.fails.length > 12 ? `\n  … ${r.fails.length - 12}줄 더` : ''}`);
+  for (const r of bad) console.log(`✘ ${r.name}  (test/out/${r.name}.log)\n${r.fails.slice(0, 40).map((x) => '  ' + x).join('\n')}${r.fails.length > 40 ? `\n  … ${r.fails.length - 40}줄 더` : ''}`);
   for (const r of results.filter((x) => x.shots.length)) console.log(`◪ ${r.name}: 화면이 달라짐 — ${r.shots.join(', ')}  (test/out/${r.name}/*.before.png, *.after.png)`);
   for (const r of results.filter((x) => x.skipped)) notes.push(`일부 건너뜀: ${r.name}`);
-  for (const r of bad) onGithub(r.name, r.fails.slice(0, 12).join('\n'));
+  for (const r of bad) onGithub(r.name, r.fails.slice(0, 40).join('\n'));
   if (opts.strict && notes.length) onGithub('건너뛴 점검', notes.join('\n'));
   for (const n of notes) console.log('※ ' + n);
   fs.writeFileSync(path.join(OUT, 'last.json'), JSON.stringify(results.sort((a, b) => b.ms - a.ms), null, 1));

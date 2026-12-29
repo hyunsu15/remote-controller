@@ -20,7 +20,8 @@ if (!process.send) {
 }
 
 let failed = 0;
-const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : '  → ' + JSON.stringify(info)}`); };
+const { failed: explain, passed } = require('./lib/explain');
+const check = (name, ok, info) => { if (!ok) failed++; console.log(ok ? (passed(), 'PASS ' + name) : explain(name, info)); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await sleep(50); } return false; };
 const alive = (pid) => { try { kill0(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };

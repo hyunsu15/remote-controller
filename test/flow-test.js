@@ -19,7 +19,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-flow-'));
 const later = async (k) => { while (k-- > 0) await new Promise(setImmediate); }; // 순서만 뒤섞을 때 (타이머는 한 번에 15ms 라 느리다)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0, bad = 0;
-async function t(name, fn) { const at = Date.now(); try { await fn(); n++; console.log(`  ✔ ${name} (${Date.now() - at}ms)`); } catch (e) { bad++; console.log('  ✘ ' + name + '\n     ' + e.stack.split('\n').slice(0, 5).join('\n     ')); } }
+async function t(name, fn) { const at = Date.now(); try { await fn(); n++; console.log(`  ✔ ${name} (${Date.now() - at}ms)`); } catch (e) { bad++; console.log('  ✘ ' + name + '\n     ' + e.stack.split('\n').slice(0, 14).join('\n     ')); } }
 const fail = (code, msg = 'x') => Object.assign(new Error(msg), { code });
 
 /** 가짜 SFTP: 요청마다 답이 뒤죽박죽 순서로 온다. short: 읽을 때 가끔 덜 준다 */

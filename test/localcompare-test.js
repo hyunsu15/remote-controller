@@ -8,7 +8,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-cmp-')), L = path.join(TMP
 const T0 = new Date('2026-01-02T03:04:05Z'), T1 = new Date('2026-02-02T03:04:05Z');
 const put = (root, p, c, t = T0) => { const f = path.join(root, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, c); fs.utimesSync(f, t, t); return f; };
 let pass = 0, fail = 0;
-const t = async (name, fn) => { try { await fn(); pass++; console.log('  ✔', name); } catch (e) { fail++; console.log('  ✘', name, '\n     ', e.stack.split('\n').slice(0, 5).join('\n      ')); } };
+const t = async (name, fn) => { try { await fn(); pass++; console.log('  ✔', name); } catch (e) { fail++; console.log('  ✘', name, '\n     ', e.stack.split('\n').slice(0, 14).join('\n      ')); } };
 
 (async () => {
   const MB = 1024 * 1024, big = Buffer.alloc(3 * MB + 7, 'x'), big2 = Buffer.from(big); big2[big2.length - 1] = 1;

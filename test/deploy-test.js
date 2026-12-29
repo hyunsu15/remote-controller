@@ -22,7 +22,7 @@ const put = (r, p, s) => { const f = path.join(roots[r] || r, p); fs.mkdirSync(p
 const get = (r, p) => { try { return fs.readFileSync(path.join(roots[r] || r, p), 'utf8'); } catch (_) { return null; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
-const t = async (n, fn) => { try { await fn(); pass++; console.log('  ✔ ' + n); } catch (e) { fail++; console.log('  ✘ ' + n + '\n     ' + (e.stack || e).split('\n').slice(0, 7).join('\n     ')); } };
+const t = async (n, fn) => { try { await fn(); pass++; console.log('  ✔ ' + n); } catch (e) { fail++; console.log('  ✘ ' + n + '\n     ' + (e.stack || e).split('\n').slice(0, 14).join('\n     ')); } };
 
 const onCmd = { a: null, b: null };
 const watch = { a: { ok: 0, bad: 0, clients: new Set() }, b: { ok: 0, bad: 0, clients: new Set() } };

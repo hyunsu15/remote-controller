@@ -12,7 +12,7 @@
  */
 const { app, ipcMain, nativeImage } = require('./quiet').electron;
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
-const { compare, crop } = require('./shots');
+const { compare, crop } = require('./shots'), explain = require('./explain');
 
 const REPO = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,7 +47,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   const check = (label, ok, info) => {
     times.push([Date.now() - lap, label]); lap = Date.now();
     if (ok) passed++; else failed++;
-    log.push(`${ok ? 'PASS' : 'FAIL'} ${label}${ok || info === undefined ? '' : '  → ' + JSON.stringify(info)}`);
+    if (ok) { explain.passed(); log.push('PASS ' + label); } else log.push(explain.failed(label, info)); // 예상값과 실제값
     return !!ok;
   };
   /**
@@ -62,7 +62,8 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
   const fact = (line) => {
     const k = line.indexOf(': '), label = line.slice(0, k), now = steady(line.slice(k + 2));
     seen[label] = now;
-    if (!accept) check(label, now === known[label], { 기준: known[label], 지금: now });
+    if (accept) return;
+    if (now === known[label]) { passed++; log.push('PASS ' + label); } else { failed++; log.push(explain.differs(label, known[label], now)); }
   };
   const wait = async (fn, ms = 15000) => { const t = Date.now(); for (;;) { if (await fn()) return true; if (Date.now() - t > ms) return false; await sleep(Math.min(40, 5 + (Date.now() - t) / 5)); } };
 
@@ -70,7 +71,7 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
     if (ended) return; ended = true;
     const lost = Object.keys(known).filter((k) => !(k in seen));
     if (accept && Object.keys(seen).length && !failed) fs.writeFileSync(FACTS, JSON.stringify(seen, null, 1) + '\n');
-    else if (!accept) for (const k of lost) check(k, false, '확인하지 못함');
+    else if (!accept) for (const k of lost) { failed++; log.push(explain.differs(k, known[k], '확인하지 못함')); }
     log.push(failed ? `실패 ${failed}개, 통과 ${passed}개` : `모두 통과 (${passed}개)`);
     fs.writeFileSync(path.join(OUT, 'result.txt'), log.join('\n') + '\n');
     fs.writeFileSync(path.join(OUT, 'times.txt'), times.sort((a, b) => b[0] - a[0]).map(([ms, l]) => `${String(ms).padStart(6)}ms ${l}`).join('\n') + '\n');
@@ -85,8 +86,21 @@ module.exports = function gui(name, { timeout = 150000 } = {}) {
 
   function helpers(win) {
     const wc = win.webContents;
-    const js = (c) => wc.executeJavaScript(c, true);
-    const until = (c, ms) => wait(typeof c === 'function' ? c : () => js(`!!(${c})`), ms);
+    const exec = (c) => wc.executeJavaScript(c, true);
+    /** 참·거짓을 내는 코드가 거짓이면, 그때 화면의 값이 무엇이었는지 적어 둔다 (확인이 실패했을 때 보이게) */
+    const js = async (c) => {
+      const p = explain.pageCode(c), v = await exec(p ? p.code : c);
+      if (p && !v) await exec(explain.PAGE_READ).then((rows) => explain.sawPage(p.caps, rows), () => {});
+      return v;
+    };
+    const until = async (c, ms = 15000) => {
+      const ok = await wait(typeof c === 'function' ? c : () => exec(`!!(${c})`), ms);
+      if (!ok && typeof c === 'string') {
+        const p = explain.pageCode(`!!(${c})`, true);
+        try { const now = await exec(p ? p.code : `!!(${c})`); explain.sawWait(c, ms / 1000, now, p && p.caps, p && await exec(explain.PAGE_READ)); } catch (_) {}
+      }
+      return ok;
+    };
     /** 앱이 조용해질 때까지: 요청이 없고 화면이 calm ms 동안 그대로면 끝. 길어도 max 까지. fresh: 방금 키·클릭을 보냈으면 그것이 화면에 닿을 틈을 준다 */
     const quiet = async (max = 3000, calm = 25, fresh = true) => {
       const t = Date.now(), rest = () => js(`window.__timers?.size ? 10 : ${calm} - (performance.now() - (window.__changed || 0))`); // 마지막으로 바뀐 뒤 얼마나 더 기다리면 되는지

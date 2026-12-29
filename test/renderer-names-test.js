@@ -11,7 +11,7 @@ for (const f of list.filter((s) => /^[\w-]+\.js$/.test(s))) {
   }
 }
 const max = (f, n) => (new RegExp(`const ${n} = ([^;]+);`).exec(fs.readFileSync(path.join(dir, f), 'utf8')) || [])[1];
-if (!max('editor.js', 'EDITOR_MAX') || max('editor.js', 'EDITOR_MAX') !== max('../main/texteditor.js', 'MAX')) bad.push('내장 편집기 크기 한도가 화면과 메인에서 다름');
+if (!max('editor.js', 'EDITOR_MAX') || max('editor.js', 'EDITOR_MAX') !== max('../main/texteditor.js', 'MAX')) bad.push(`내장 편집기 크기 한도가 화면과 메인에서 다름\n     예상: ${max('../main/texteditor.js', 'MAX')} (src/main/texteditor.js 의 MAX)\n     실제: ${max('editor.js', 'EDITOR_MAX')} (src/renderer/editor.js 의 EDITOR_MAX)`);
 for (const b of bad) console.log('  ✘ ' + b);
 console.log(`스크립트 ${list.length}개, 전역 이름 ${seen.size}개\n통과 ${bad.length ? 0 : 1}, 실패 ${bad.length}`);
 process.exit(bad.length ? 1 : 0);

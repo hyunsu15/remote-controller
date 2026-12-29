@@ -26,7 +26,7 @@ const until = async (f, ms = 8000) => { for (const t = Date.now(); Date.now() - 
 let pass = 0, fail = 0;
 async function t(name, fn) {
   try { await fn(); pass++; console.log('  ✔', name); }
-  catch (e) { fail++; console.log('  ✘', name, '\n     ', e && e.stack ? e.stack.split('\n').slice(0, 5).join('\n      ') : e); }
+  catch (e) { fail++; console.log('  ✘', name, '\n     ', e && e.stack ? e.stack.split('\n').slice(0, 14).join('\n      ') : e); }
 }
 
 /** 복사 하나를 끝까지. during(tm, job): 도는 동안 할 일 */

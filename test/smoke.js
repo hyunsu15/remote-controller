@@ -19,7 +19,8 @@ fs.writeFileSync(path.join(root, '서버 파일.txt'), '받기 확인');
 fs.writeFileSync(path.join(local, '내 파일.txt'), '올리기 확인');
 
 let failed = 0;
-const check = (name, ok, info) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : '  → ' + JSON.stringify(info)}`); };
+const { failed: explain, passed } = require('./lib/explain');
+const check = (name, ok, info) => { if (!ok) failed++; console.log(ok ? (passed(), 'PASS ' + name) : explain(name, info)); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const J = JSON.stringify;
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
