@@ -117,9 +117,10 @@ function placeToasts() {
 
 /**
  * 오류는 읽을 시간이 있게 적어도 8초 보이고, 마우스를 올려 두면 그대로 있다. 복사하거나 바로 닫을 수 있고 지난 알림(notices.js)에 남는다.
+ * noted: 지난 알림에 이미 적은 오류 (전송 실패는 파일마다 적는다)
  * 오류의 ⧉ ✕ 는 글자가 아니라 CSS 로 그린다 (알림의 글에 섞이지 않게)
  */
-function toast(text, type = 'info', ms) {
+function toast(text, type = 'info', ms, noted) {
   const err = type === 'error', t = el('div.toast.' + type, { role: err ? 'alert' : 'status' }, text);
   ms = err ? Math.max(ms || 0, 8000) : ms || 3500;
   let timer;
@@ -128,7 +129,7 @@ function toast(text, type = 'info', ms) {
     const c = t.cloneNode(true);
     $$('.toast-btns', c).forEach((x) => x.remove());
     const said = c.textContent;
-    Notices.add(said);
+    if (!noted) Notices.add(said);
     // 같은 오류가 겹겹이 쌓이지 않게
     const old = $$('#toasts > .toast.error');
     old.filter((x) => x.said === said).forEach((x) => x.remove());
@@ -141,8 +142,8 @@ function toast(text, type = 'info', ms) {
     t.addEventListener('mouseleave', () => leave(3000));
   }
   $('#toasts').append(t);
-  leave(ms);
   placeToasts();
+  leave(ms);
   t.leave = leave;
   return t;
 }
@@ -152,8 +153,8 @@ function toastAct(text, label, fn, type = 'ok', ms = 10000) {
   return toastActs(text, [[label, fn]], type, ms);
 }
 /** 버튼이 여럿인 알림. acts: [[이름, 할 일, keep]]. keep: 눌러도 나머지 버튼은 남겨 둔다 */
-function toastActs(text, acts, type = 'ok', ms = 10000) {
-  const t = toast([text, el('div.toast-btns', acts.map(([label, fn, keep]) => el('button.btn.small', { type: 'button', onclick: (e) => { if (keep) { e.currentTarget.remove(); t.leave(ms); } else t.remove(); fn(); } }, label)))], type, ms);
+function toastActs(text, acts, type = 'ok', ms = 10000, noted) {
+  const t = toast([text, el('div.toast-btns', acts.map(([label, fn, keep]) => el('button.btn.small', { type: 'button', onclick: (e) => { if (keep) { e.currentTarget.remove(); t.leave(ms); } else t.remove(); fn(); } }, label)))], type, ms, noted);
   return t;
 }
 

@@ -713,7 +713,8 @@ class Pane {
     }
     if (this.tab.onSel) this.tab.onSel(this);
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
-    if (selected.length) { this.status.textContent = `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`; return; }
+    const dirs = selected.filter((e) => e.isDir).length; // 폴더의 크기는 모른다
+    if (selected.length) { this.status.textContent = `${dirs === selected.length ? `폴더 ${dirs}개 선택` : `${selected.length}개 선택 (${dirs ? '파일 ' : ''}${fmtSize(bytes)}${dirs ? `, 폴더 ${dirs}개` : ''})`} / 전체 ${total}개`; return; }
     const hidden = this.showHidden ? 0 : this.entries.reduce((n, e) => n + (e.name[0] === '.' ? 1 : 0), 0), found = this.entries.length - total - hidden;
     this.status.replaceChildren(`${total}개 항목${found > 0 ? ` (찾기로 안 보임 ${found}개)` : ''}`,
       ...(hidden ? [` · 숨김 파일 ${hidden}개 `, el('button.linkish', { type: 'button', title: '이름이 . 으로 시작하는 파일입니다. 대개 설정 파일이라 처음에는 감춰 둡니다', onclick: () => this.toggleHidden() }, '보기')] : []));

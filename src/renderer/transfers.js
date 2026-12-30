@@ -271,10 +271,10 @@ const Transfers = {
     if (half.length) {
       const h = half[0], tab = FilesTabs.get(h.tabUid), name = h.broken.split('/').pop(), more = half.length > 1 ? ` 외 ${half.length - 1}개` : '';
       return toastActs(`✘ ${h.status === 'cancelled' ? '올리다가 멈춰' : '올리다가 실패해'} 서버의 ${name}${more} 이(가) 중간까지만 바뀌었습니다.\n${h.status === 'cancelled' ? '이전 버전에서 되돌리거나 다시 시도하세요.' : h.error.split('\n')[0]}`,
-        [['다시 시도', () => this.retry(half)], tab && ['이전 버전…', () => Backups.versions(tab, h.broken)]].filter(Boolean), 'error', 15000);
+        [['다시 시도', () => this.retry(half)], tab && ['이전 버전…', () => Backups.versions(tab, h.broken)]].filter(Boolean), 'error', 15000, true);
     }
     if (err.length) {
-      return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000);
+      return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000, true);
     }
     if (done.length) {
       const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
