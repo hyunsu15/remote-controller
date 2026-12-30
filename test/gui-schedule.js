@@ -1,13 +1,13 @@
 'use strict';
-/** GUI 점검: 스크립트 예약 — 저장한 뒤의 다음 실행, 끝난 "한 번만" 예약이 다시 켜지지 않음, 백그라운드 실행 전 확인, 명령이 실패하면 멈추기. 시험 서버(2480~2481)를 스스로 띄운다 */
+/** GUI 점검: 스크립트 예약 — 저장한 뒤의 다음 실행, 끝난 "한 번만" 예약이 다시 켜지지 않음, 백그라운드 실행 전 확인, 명령이 실패하면 멈추기. 시험 서버(2610~2611)를 스스로 띄운다 */
 const fs = require('fs'), path = require('path');
 const { startServer } = require('./sftp-server');
 const T = require('./lib/gui')('schedule');
 const cmds = [[], []];
-for (const i of [0, 1]) startServer(2480 + i, 'utf8', T.mk('root'), { onCmd: (c) => cmds[i].push(c) });
+for (const i of [0, 1]) startServer(2610 + i, 'utf8', T.mk('root'), { onCmd: (c) => cmds[i].push(c) });
 const pw = 'plain:' + Buffer.from('테스트pw').toString('base64'), pad = (n) => String(n).padStart(2, '0');
 const local = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [0, 1].map((i) => ({ id: 'w' + i, name: '운영 WAS ' + (i + 1), group: '운영', protocol: 'ssh', host: '127.0.0.1', port: 2480 + i, username: 'test', encoding: 'utf8', passwordEnc: pw, bookmarks: [] })) }));
+fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [0, 1].map((i) => ({ id: 'w' + i, name: '운영 WAS ' + (i + 1), group: '운영', protocol: 'ssh', host: '127.0.0.1', port: 2610 + i, username: 'test', encoding: 'utf8', passwordEnc: pw, bookmarks: [] })) }));
 const sc = (id, name, o) => ({ id, name, kind: 'remote', content: 'echo ' + id, useDefault: true, responders: [], targets: ['w0'], ...o });
 fs.writeFileSync(path.join(T.ud, 'scripts.json'), JSON.stringify([
   sc('once', '한 번 예약', { schedule: { enabled: true, type: 'once', at: local(Date.now() - 120000), notify: 'never' } }),

@@ -6,8 +6,8 @@ const T = require('./lib/gui')('links');
 const root = T.mk('root'), put = (p, v, ago = 0) => { const f = path.join(root, p), at = new Date(Date.now() - ago * 60000); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v); fs.utimesSync(f, at, at); };
 const src = (n) => Array.from({ length: 80 }, (_, i) => `// ${n} ${i + 1}`).join('\n') + '\n';
 put('app/src/com/a/Order.java', src('a'), 10); put('app/src/com/b/Order.java', src('b'), 5); put('app/src/com/a/Only.java', src('only'), 60 * 24 * 30); put('app/한글/주문.sh', src('sh'), 20); put('app/x.log', 'x');
-startServer(2484, 'utf8', root, {});
-fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2484, username: 'test', encoding: 'utf8', remoteDir: '/app', passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), bookmarks: [] }] }));
+startServer(2614, 'utf8', root, {});
+fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2614, username: 'test', encoding: 'utf8', remoteDir: '/app', passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), bookmarks: [] }] }));
 require('electron').dialog.showMessageBox = async () => ({ response: 0 });
 
 T.run(async ({ win, js, until, quiet, sleep, btn, title, clear, toasts, shot, press, check }) => {

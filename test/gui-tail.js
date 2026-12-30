@@ -5,8 +5,8 @@ const { startServer } = require('./sftp-server');
 const T = require('./lib/gui')('tail');
 const root = T.mk('root'), W = { ok: 0, bad: 0, clients: new Set(), size: null }, log = path.join(root, 'app.log'), put = (...l) => fs.appendFileSync(log, l.join('\n') + '\n');
 put(...Array.from({ length: 40 }, (_, i) => (i === 20 ? 'ERROR 예전 오류' : `INFO 처리 ${i}`)));
-startServer(2483, 'utf8', root, { watch: W });
-fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2483, username: 'test', encoding: 'utf8', passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), bookmarks: [] }] }));
+startServer(2613, 'utf8', root, { watch: W });
+fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2613, username: 'test', encoding: 'utf8', passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), bookmarks: [] }] }));
 require('electron').dialog.showMessageBox = async () => ({ response: 0 });
 
 T.run(async ({ win, js, until, quiet, sleep, btn, title, clear, shot, check }) => {

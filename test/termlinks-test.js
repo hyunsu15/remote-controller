@@ -11,7 +11,7 @@ yes('./run.sh: line 12: foo: command not found', ['./run.sh', 12, 0]); yes('배�
 yes('[ERROR] /app/src/A.java:[42,10] error: x', ['/app/src/A.java', 42, 10]);
 yes('nginx: [emerg] unknown directive in /etc/nginx/nginx.conf:12', ['/etc/nginx/nginx.conf', 12, 0]);
 yes('PHP Fatal error: x in /var/www/a.php on line 9', ['/var/www/a.php', 9, 0]); yes('died at ./x.pl line 3.', ['./x.pl', 3, 0]);
-yes('src/a.ts(12,5): error TS2304', ['src/a.ts', 12, 5]); yes('Syntax error at line 5, column 3, file ord.pc:', ['ord.pc', 5, 3]);
+yes('src/a.ts(12,5): error TS1005', ['src/a.ts', 12, 5]); yes('Syntax error at line 5, column 3, file ord.pc:', ['ord.pc', 5, 3]);
 yes('make: *** [Makefile:12: all] Error 2', ['Makefile', 12, 0]); yes('    at run (/app/lib/a.js:10:3)', ['/app/lib/a.js', 10, 3]);
 yes('a.c:1: x, b.h:2', ['a.c', 1, 0], ['b.h', 2, 0]);
 no('http://example.com:8080/a', 'https://cdn.x.com/lib/a.js:12:3', 'db.example.com:5432', '10.0.0.1:22', '12:30:45', '30/Dec/2026:10:00:00', '-rw-r--r-- 1 a a 10 12월 30 10:30 a.c', 'user@host:22', 'localhost:3000', 'tcp 0 0 0.0.0.0:80', '2026-12-30 10:00:01 INFO', 'a.c:0: x', 'library/nginx:1');

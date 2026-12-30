@@ -6,8 +6,8 @@ const T = require('./lib/gui')('keep');
 const root = T.mk('root'), pc = T.mk('local'), W = { ok: 0, bad: 0, clients: new Set(), size: null }, put = (d, n, v, day) => { const f = path.join(d, n); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v); if (day) { const t = new Date(`2026-05-0${day}T00:00:00Z`); fs.utimesSync(f, t, t); } }, get = (d, n) => { try { return fs.readFileSync(path.join(d, n), 'utf8'); } catch (_) { return null; } };
 for (const [n, a] of [['keep.conf', 3], ['b.txt', 3], ['c.txt', 3]]) { put(pc, n, 'pc-' + n, a); put(root, n, 'server-' + n, 1); }
 put(root, 'only.log', 'x', 1);
-startServer(2482, 'utf8', root, { watch: W });
-fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2482, username: 'test', encoding: 'utf8', localDir: pc, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), bookmarks: [] }] }));
+startServer(2612, 'utf8', root, { watch: W });
+fs.writeFileSync(path.join(T.ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2612, username: 'test', encoding: 'utf8', localDir: pc, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64'), bookmarks: [] }] }));
 require('electron').dialog.showMessageBox = async () => ({ response: 0 });
 
 T.run(async ({ win, js, until, quiet, sleep, btn, title, body, toasts, clear, shot, press, check }) => {
