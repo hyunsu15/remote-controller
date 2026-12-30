@@ -104,8 +104,15 @@ function hasWord(text, w) {
 /* ---------------- 토스트 ---------------- */
 /** 늘 전송 줄(과 보이는 배포 진행 상황) 위에: "같은 이름이 있으면" 이나 오류 줄의 ⟳, 되돌리기 버튼을 가리지 않게 */
 function placeToasts() {
-  const h = [$('#xferPanel'), ...$$('.dep-panel')].reduce((n, x) => n + x.offsetHeight, 0);
-  document.body.style.setProperty('--toast-bottom', h + 10 + 'px');
+  const box = $('#toasts'), h = box.offsetHeight || 50, left = window.innerWidth - 16 - (box.offsetWidth || 460), H = window.innerHeight;
+  let at = [$('#xferPanel'), ...$$('.dep-panel')].reduce((n, x) => n + x.offsetHeight, 0) + 10;
+  // 떠 있는 창: 그 아래에 자리가 있으면 거기, 없으면 창의 버튼을 가리지 않게 맨 위로
+  const top = $$('#modalRoot .modal').pop(), m = top && top.getBoundingClientRect();
+  document.body.classList.toggle('toast-up', !!m && m.right > left && H - m.bottom < h + 16);
+  if (m) at = 10;
+  // 화면 아래쪽에 붙은 버튼 줄 (스크립트의 실행·저장·삭제)
+  else for (const r of $$('.tabview.active .sc-actions').map((x) => x.getBoundingClientRect())) if (r.height && r.bottom > H - at - h && r.top < H - at) at = H - r.top + 8;
+  document.body.style.setProperty('--toast-bottom', at + 'px');
 }
 
 /**
@@ -133,9 +140,9 @@ function toast(text, type = 'info', ms) {
     t.addEventListener('mouseenter', () => { clearTimeout(timer); t.classList.remove('out'); });
     t.addEventListener('mouseleave', () => leave(3000));
   }
-  placeToasts();
   $('#toasts').append(t);
   leave(ms);
+  placeToasts();
   t.leave = leave;
   return t;
 }

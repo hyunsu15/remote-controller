@@ -778,3 +778,6 @@ async function init() {
 init();
 Procs.start();
 AutoRefresh.start();
+// 창이 열리고 닫힐 때, 창 크기가 바뀔 때 떠 있는 알림의 자리를 다시 잡는다
+new MutationObserver(placeToasts).observe($('#modalRoot'), { childList: true });
+window.addEventListener('resize', placeToasts);

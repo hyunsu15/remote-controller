@@ -586,7 +586,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .ctx-item.has-sub.open .ctx-key { color: #fff; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 #toasts { position: fixed; right: 16px; bottom: var(--toast-bottom, 16px); display: flex; flex-direction: column; gap: 6px; z-index: 300; pointer-events: none; }
-body:has(#modalRoot > *) #toasts { top: 16px; bottom: auto; } /* 창이 떠 있으면 그 창의 버튼(오른쪽 아래)을 가리지 않게 위로 */
+body.toast-up #toasts { top: 16px; bottom: auto; } /* 떠 있는 창의 버튼(오른쪽 아래)을 가리지 않게 위로 (placeToasts) */
 .toast { background: var(--toast); color: var(--fg); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 8px 14px; border-radius: 5px; box-shadow: 0 4px 16px var(--shadow); max-width: 460px; transition: opacity .35s, transform .35s; white-space: pre-wrap; word-break: break-all; }
 .toast-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; pointer-events: auto; }
 .toast.ok { border-left-color: var(--ok); }
