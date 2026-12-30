@@ -563,6 +563,7 @@ src/main/sync.js        폴더 비교 (읽기만)
 src/main/texteditor.js  내장 편집기의 읽기·저장 (인코딩·줄바꿈 지키기)
 src/main/drafts.js      편집기에서 저장하지 않은 내용의 임시 보관 (암호화) · editrun.js 편집기에서 서버 명령 실행
 src/main/backups.js     서버 파일의 이전 버전 보관 (암호화, 30일) · backup-ipc.js 화면과 연결
+src/main/leftovers.js   끊기거나 꺼져서 남은 임시 파일을 적어 두었다가 지우기
 src/main/deploysteps.js 배포 지시어 문법 · deploy.js 배포 실행, 기록, 되돌리기
 src/renderer/tabsave.js 지난번 탭 다시 열기
 src/renderer/notices.js 지난 알림 (일주일치 오류)
@@ -585,6 +586,7 @@ src/renderer/termlight.js  터미널이 CPU 를 덜 쓰게 (가려진 탭, 커�
 src/renderer/autorefresh.js  저절로 새로 고침 (src/main/localwatch.js 가 내 PC 폴더를 봄)
 src/renderer/editor.js  내장 편집기 탭 · diffview.js 두 내용 비교 창 · compare.js 파일·폴더 비교
 src/renderer/editassist.js 편집기의 편한 기능 · editlang.js 언어별 규칙 · editrun.js 실행 칸 · drafts.js 임시 보관 · everywhere.js 통합 검색
+src/renderer/serverpick.js 여러 서버 고르기 (일괄 명령, 스크립트)
 src/renderer/backups.js 이전 버전·삭제한 파일 창 · deploy.js 배포 도우미
 src/renderer/*          화면 (서버·비밀번호 목록, 설정, 터미널, 파일 관리자, 파일 찾기, 전송, 일괄 명령, 스크립트, 비밀번호 변경, 로그 보기)
 ```
