@@ -115,7 +115,7 @@ T.run(async ({ win, js, until, quiet, shot }) => {
   // 일괄 명령
   await js(`App.openBatch(); true`);
   await wait(500);
-  await js(`(() => { const t = App.active; t.setAll(true); t.cmd.value = 'df -h'; t.run(); })(); true`);
+  await js(`(() => { const t = App.active; t.hosts.allBtn.click(); t.cmd.value = 'df -h'; t.run(); })(); true`);
   await wait(600);
   await js(`[...document.querySelectorAll('.modal-btns button')].find(b=>/서버에서 실행$/.test(b.textContent)).click(); true`);
   await wait(2500);

@@ -28,7 +28,6 @@ class BatchTab {
   }
 
   build() {
-    this.hostList = el('div.batch-hosts');
     this.cmd = el('textarea.input.mono.batch-cmd', {
       placeholder: '실행할 명령 (Ctrl+Enter 실행)\n예) df -h; free -m; uptime',
       rows: 3,
@@ -41,12 +40,9 @@ class BatchTab {
     this.histSel = el('select.input.hist', { onchange: () => { if (this.histSel.value) this.cmd.value = this.histSel.value; this.histSel.value = ''; this.cmd.focus(); } });
     this.runBtn = el('button.btn.primary', { onclick: () => this.run() }, '▶ 실행');
     this.results = el('div.batch-results');
+    this.hosts = new ServerPick({ picked: this.checked, cls: 'batch-hosts', onChange: () => { this.save(); this.drawRun(); } });
     this.el = el('div.tabview.batch-view',
-      el('div.batch-left',
-        el('div.batch-left-head', el('b', '대상 서버 (SSH)'), el('span.spacer'),
-          el('button.btn.small', { onclick: () => this.setAll(true) }, '전체'),
-          el('button.btn.small', { onclick: () => this.setAll(false) }, '해제')),
-        this.hostList),
+      el('div.batch-left', el('div.batch-left-head', el('b', '대상 서버 (SSH)')), this.hosts.bar, this.hosts.list),
       el('div.batch-right',
         el('div.batch-cmdbar', this.cmd,
           el('div.batch-cmdside',
@@ -55,26 +51,7 @@ class BatchTab {
             this.histSel)),
         el('div.hint', '⚠ 고른 모든 서버에서 바로 실행됩니다. 지우거나 끄는 명령은 조심하세요. 저장해 두고 되풀이할 명령은 왼쪽 아래 📜 스크립트에 만드세요.'),
         this.results));
-    this.renderHosts();
     this.renderHist();
-  }
-
-  renderHosts() {
-    this.hostList.innerHTML = '';
-    const ssh = State.profiles.filter((p) => Profiles.isSSH(p));
-    this.runBtn.disabled = !ssh.length || !!this.running;
-    if (!ssh.length) this.hostList.append(noServers(() => this.renderHosts()));
-    for (const [g, list] of Profiles.grouped(ssh)) {
-      const gcb = el('input', { type: 'checkbox', checked: list.every((p) => this.checked.has(p.id)) });
-      gcb.addEventListener('change', () => { list.forEach((p) => (gcb.checked ? this.checked.add(p.id) : this.checked.delete(p.id))); this.save(); this.renderHosts(); });
-      this.hostList.append(el('label.batch-group', gcb, ' ', g || '(그룹 없음)'));
-      for (const p of list) {
-        const cb = el('input', { type: 'checkbox', checked: this.checked.has(p.id) });
-        cb.addEventListener('change', () => { cb.checked ? this.checked.add(p.id) : this.checked.delete(p.id); this.save(); });
-        this.hostList.append(el('label.batch-host', cb, el('span.dot', { style: { background: p.color || '#5b8def' } }),
-          el('span', p.name || p.host), el('span.muted.small', ' ' + Profiles.addrOf(p))));
-      }
-    }
   }
 
   renderHist() {
@@ -88,12 +65,18 @@ class BatchTab {
     this.cmd.value = this.hi >= 0 ? this.history[this.hi] : '';
   }
 
+  /** 버튼에 몇 대에서 돌릴지 보인다 */
+  drawRun() {
+    const n = this.hosts ? this.hosts.chosen().length : 0;
+    this.runBtn.textContent = this.running ? '실행 중…' : n ? `▶ ${n}개 서버에서 실행` : '▶ 실행';
+    this.runBtn.disabled = !!this.running || !State.profiles.some((p) => Profiles.isSSH(p));
+  }
+
   save() { localStorage.setItem('batchChecked', JSON.stringify([...this.checked])); }
-  setAll(v) { State.profiles.filter((p) => Profiles.isSSH(p)).forEach((p) => (v ? this.checked.add(p.id) : this.checked.delete(p.id))); this.save(); this.renderHosts(); }
 
   async run() {
     const command = this.cmd.value.trim();
-    const ids = State.profiles.filter((p) => Profiles.isSSH(p) && this.checked.has(p.id)).map((p) => p.id);
+    const ids = this.hosts.chosen().map((p) => p.id);
     if (!command) { this.cmd.focus(); return toast('명령을 입력하세요.', 'error'); }
     if (!ids.length) return toast('대상 서버를 선택하세요.', 'error');
     const noPw = ids.map((id) => Profiles.byId(id)).filter((p) => !p.has_password && !p.keyPath && !Profiles.usesList(p));
@@ -121,10 +104,10 @@ class BatchTab {
       this.results.append(card.root);
     }
     this.running = true;
-    this.runBtn.disabled = true;
+    this.drawRun();
     let done;
     try { done = await api.call('batch:run', runId, ids, command, parseInt(this.timeout.value, 10) || 60); }
-    finally { this.running = false; this.runBtn.disabled = false; }
+    finally { this.running = false; this.drawRun(); }
     const ok = done.filter(Boolean).length; // 화면의 카드는 결과가 조금 늦게 도착할 수 있어 세지 않는다
     toast(`일괄 실행 완료: 성공 ${ok} / ${done.length}`, ok === done.length ? 'ok' : 'error');
   }
@@ -149,7 +132,7 @@ class BatchTab {
     if (!r.stdout && !r.stderr) c.out.append(el('span.muted', '(출력 없음)'));
   }
 
-  onShow() { this.renderHosts(); setTimeout(() => this.cmd.focus(), 0); }
+  onShow() { this.hosts.draw(); this.drawRun(); setTimeout(() => this.cmd.focus(), 0); }
   async onClose() { return true; }
 }
 

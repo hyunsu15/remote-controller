@@ -618,8 +618,20 @@ body:has(#modalRoot > *) #toasts { top: 16px; bottom: auto; } /* 창이 떠 있�
 .batch-left { width: 260px; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--bg2); }
 .batch-left-head { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .batch-hosts { flex: 1; overflow-y: auto; padding: 6px 10px; }
-.batch-group { display: block; font-weight: 700; color: var(--fg2); margin: 8px 0 4px; cursor: pointer; }
+.batch-group { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--fg2); margin: 8px 0 4px; cursor: pointer; }
+.batch-group:first-child { margin-top: 0; }
 .batch-host { display: flex; align-items: center; gap: 6px; padding: 3px 0 3px 14px; cursor: pointer; }
+.batch-host input, .batch-host .dot, .batch-group input { flex: none; }
+/* 서버 고르기 (serverpick.js) */
+.sp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 10px; }
+.sp-bar .sp-filter { flex: 1 1 100%; width: auto; }
+.sp-count { flex: 1; min-width: 0; color: var(--fg2); font-size: .92rem; }
+.sp-count.on { color: var(--fg); font-weight: 600; }
+.sp-name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-addr { flex: 0 1000 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-none { padding: 6px 0; }
+.sc-editor .sp-bar { padding: 0 0 6px; }
+.sc-editor .sp-bar .sp-filter { flex: 0 1 260px; }
 .batch-right { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 10px; gap: 6px; }
 .batch-cmdbar { display: flex; gap: 8px; }
 .batch-cmd { flex: 1; min-height: 64px; }
@@ -653,13 +665,13 @@ body:has(#modalRoot > *) #toasts { top: 16px; bottom: auto; } /* 창이 떠 있�
 .sc-editor { padding: 10px 14px; overflow-y: auto; flex: 1 1 55%; min-height: 0; }
 .sc-editor .form-label { width: 96px; }
 .sc-actions { position: sticky; bottom: -10px; z-index: 2; margin: 10px -14px -10px; padding: 8px 14px 10px; background: var(--bg); border-top: 1px solid var(--line); } /* 스크롤해도 [실행]·[저장] 은 늘 보이게 */
-.sc-content { min-height: 180px; height: 260px; font-size: .96rem; }
+.sc-content { min-height: 180px; height: clamp(180px, calc(100vh - 550px), 260px); font-size: .96rem; }
 .sc-run-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--bg2); }
 .sc-out { flex: 1 1 45%; min-height: 120px; background: var(--term-bg); padding: 4px 0 0 6px; }
 .resp-table { width: 100%; border-collapse: collapse; }
 .resp-table td { padding: 2px 3px; }
 .resp-table .input { padding: .2rem .45rem; font-family: var(--mono); }
-.target-list { max-height: 120px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; background: var(--input); }
+.target-list { max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; background: var(--input); }
 .target-list label { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
 .pick-list { max-height: 42vh; min-height: 120px; }
 .pick-list .pick-group { margin-top: 6px; }

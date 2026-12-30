@@ -332,9 +332,8 @@ class ScriptsTab {
 
     // 대상 프로파일
     const targets = new Set(sc.targets || []);
-    const listProfs = () => Profiles.grouped(State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p))).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
-    const profs = listProfs();
-    const tlist = el('div.target-list');
+    const profs = Profiles.grouped(State.profiles).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
+    let pick = null;
     const runBtn = el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행');
     // 한 서버씩: 직접 고르지 않았으면 배포 단계가 있을 때만 켜진다. 서버를 둘 이상 골랐을 때만 보인다
     let one = sc.oneByOne;
@@ -349,18 +348,11 @@ class ScriptsTab {
         profs.map((p) => el('option', { value: p.id }, `${p.group ? p.group + ' / ' : ''}${p.name || p.host}  (${p.username || ''}@${p.host})`)));
       f.target.value = sc.target || '';
     } else {
-      const drawTargets = () => {
-        const ps = listProfs();
-        tlist.replaceChildren();
-        runBtn.disabled = !ps.length;
-        if (!ps.length) tlist.append(noServers(drawTargets));
-        for (const p of ps) {
-          const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
-          cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); syncOne(); });
-          tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ' ' + Profiles.addrOf(p))));
-        }
-      };
-      drawTargets();
+      pick = new ServerPick({ picked: targets, cls: 'target-list', few: 5, onChange: (n) => {
+        runBtn.disabled = !State.profiles.some((p) => Profiles.isSSH(p));
+        runBtn.textContent = n ? `▶ ${n}개 서버에서 실행` : '▶ 대상 서버에서 실행';
+        syncOne();
+      } });
     }
 
     // 자동 응답 표
@@ -419,7 +411,7 @@ class ScriptsTab {
       parts.push(
         row('명령', f.content),
         row('', el('div.sc-under', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP + DEPLOY_HELP)), el('button.btn.small', { type: 'button', title: '파일 올리기, 로그 확인 같은 배포 단계를 골라 커서 자리에 넣습니다', onclick: () => Deploy.addStep(f.content) }, '＋ 배포 단계 추가'))),
-        row('대상 서버', el('div', tlist, oneRow), '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
+        row('대상 서버', el('div', pick.bar, pick.list, oneRow), '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
         fold('자동 응답', autoState, autoUsed,
           row('', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable))));
     }

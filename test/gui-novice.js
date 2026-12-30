@@ -21,7 +21,7 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, men
   check('첫 화면: 버튼이 설명보다 위', await js(`document.querySelector('#btnWelcomeAdd').getBoundingClientRect().bottom < document.querySelector('.welcome .steps').getBoundingClientRect().top`));
   check('파란 버튼은 하나만', await js(`[...document.querySelectorAll('#app .btn.primary')].filter((b) => b.offsetParent).length`) === 1);
   await shot('01-welcome');
-  await js(`App.openBatch(); true`); check('서버가 없으면 일괄 명령에서 바로 추가할 수 있고 실행은 꺼짐', await js(`!!App.active.hostList.querySelector('.no-servers button') && App.active.runBtn.disabled`));
+  await js(`App.openBatch(); true`); check('서버가 없으면 일괄 명령에서 바로 추가할 수 있고 실행은 꺼짐', await js(`!!App.active.hosts.list.querySelector('.no-servers button') && App.active.runBtn.disabled`));
   await click('.no-servers button'); check('추가 창이 열림', /서버 추가/.test(await title())); await btn('취소');
   await js(`App.openScripts(); true`); check('스크립트에서도 바로 추가', await until(`App.active.el.querySelector('.no-servers button')`));
   await js(`(async () => { for (const t of [...App.tabs]) await App.closeTab(t, { noConfirm: true }); return true; })()`);
@@ -150,7 +150,7 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, men
   await open(); check('다시 열면 마지막에 본 내 PC 폴더', await js(`${F}.local.cwd`) === other, await js(`${F}.local.cwd`));
 
   /* ---------- 여러 서버에서 실행 ---------- */
-  await click('#btnBatch'); await js(`App.active.setAll(true); App.active.cmd.value = 'uptime'; App.active.run(); true`); await until(`document.querySelector('.modal-back')`);
+  await click('#btnBatch'); await js(`App.active.hosts.allBtn.click(); App.active.cmd.value = 'uptime'; App.active.run(); true`); await until(`document.querySelector('.modal-back')`);
   check('어느 서버에서 실행하는지 이름을 보임', /개발 서버/.test(await body()) && /운영 웹/.test(await body()) && /uptime/.test(await body()), await body());
   check('처음 초점은 취소', await until(`document.activeElement.textContent === '취소'`)); await shot('05-batch');
   await press('Return'); check('Enter 만으로는 실행되지 않음', await until(`!document.querySelector('.modal-back')`) && !(await js(`App.active.results.childElementCount`)));
