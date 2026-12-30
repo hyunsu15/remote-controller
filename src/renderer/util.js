@@ -136,6 +136,7 @@ function toast(text, type = 'info', ms) {
   placeToasts();
   $('#toasts').append(t);
   leave(ms);
+  t.leave = leave;
   return t;
 }
 
@@ -143,9 +144,9 @@ function toast(text, type = 'info', ms) {
 function toastAct(text, label, fn, type = 'ok', ms = 10000) {
   return toastActs(text, [[label, fn]], type, ms);
 }
-/** 버튼이 여럿인 알림. acts: [[이름, 할 일]] */
+/** 버튼이 여럿인 알림. acts: [[이름, 할 일, keep]]. keep: 눌러도 나머지 버튼은 남겨 둔다 */
 function toastActs(text, acts, type = 'ok', ms = 10000) {
-  const t = toast([text, el('div.toast-btns', acts.map(([label, fn]) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label)))], type, ms);
+  const t = toast([text, el('div.toast-btns', acts.map(([label, fn, keep]) => el('button.btn.small', { type: 'button', onclick: (e) => { if (keep) { e.currentTarget.remove(); t.leave(ms); } else t.remove(); fn(); } }, label)))], type, ms);
   return t;
 }
 

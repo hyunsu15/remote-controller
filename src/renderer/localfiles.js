@@ -26,7 +26,7 @@ const LocalOps = {
       });
       const what = items.length === 1 ? `"${items[0].name}"` : `${items.length}개`;
       const dname = destDir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || destDir;
-      tab.lastOp = { ids, move, destDir, text: `${what} ${move ? '이동' : '복사'} → ${dname}` };
+      tab.lastOp = { n: ++undoSeq, ids, move, destDir, text: `${what} ${move ? '이동' : '복사'} → ${dname}` };
       if (tab.drawButtons) tab.drawButtons();
       this.tell(tab); // 작은 파일은 벌써 끝났을 수 있다
       return true;

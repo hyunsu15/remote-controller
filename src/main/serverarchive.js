@@ -12,7 +12,8 @@ const { RM_TREE, unquoteC } = require('./remotefs');
 const { zipList } = require('./localarchive');
 
 const NEED = { gz: 'gzip', bz2: 'bzip2', xz: 'xz', zst: 'zstd' };
-const VIA_PC = '\n→ 파일을 내려받아 내 PC 쪽에서 우클릭 → 압축 풀기를 한 뒤 다시 올려 주세요.';
+/** 내려받으면 내 PC 에서 풀 수 있을 만한 오류 (화면이 그 버튼을 붙인다) */
+const viaPc = (e) => Object.assign(typeof e === 'string' ? new Error(e) : e, { viaPc: true });
 
 /** 파이썬으로 풀기: 한글 이름을 모르는 unzip 만 있는 서버에서. 폴더 밖을 가리키는 이름은 파이썬이 안으로 고친다 */
 // 작은따옴표를 쓰지 않는다 (sh 의 작은따옴표 안에 들어간다)
@@ -39,11 +40,11 @@ const PROBE = 'for x in tar gzip bzip2 xz zstd unzip zip 7z 7zz 7za 7zr; do comm
   + 'tar --version 2>&1 | grep -qi -e gnu -e bsdtar -e busybox && echo "T tarsafe"; echo RMOK';
 
 /** 서버에 있는 프로그램들 (연결마다 한 번만 알아본다) */
-async function tools(fs) {
+async function tools(fs, what = '압축할') {
   if (fs.arcTools) return fs.arcTools;
   let out = '';
   try { out = (await fs._sh(PROBE, [], { timeout: 15000 })).out; } catch (e) { if (fs.closed) throw e; }
-  if (!/^RMOK$/m.test(out)) throw new Error('이 계정으로는 서버에서 명령을 실행할 수 없어 서버 안에서 압축할 수 없습니다.');
+  if (!/^RMOK$/m.test(out)) throw Object.assign(new Error(`이 계정으로는 서버에서 명령을 실행할 수 없어 서버 안에서 ${what} 수 없습니다.`), { viaPc: what === '풀' });
   return (fs.arcTools = new Set([...out.matchAll(/^T (\S+)$/mg)].map((m) => m[1])));
 }
 
@@ -58,10 +59,10 @@ const HEAD = '[ -d "$t" ] || { echo RMNOPE; exit 0; }; exec 3<&0 4>&1; ';
 const TAIL = ' p=$!; (read x <&3; kill $p) >/dev/null 2>&1 & w=$!; wait $p; c=$?; kill $w 2>/dev/null; if [ $c -gt 128 ]; then cd /; ' + RM_TREE + '; fi; echo "RMEND $c"';
 
 /** 명령 하나를 끝까지. return { code: 마지막 명령, pre: 앞 명령, err } */
-async function exec(fs, body, args, job) {
+async function exec(fs, body, args, job, what = '압축할') {
   const r = await fs._sh(localeFor(fs) + body + TAIL, args, { hold: job.hold });
   if (job.stopped()) throw new Error('cancelled');
-  if (/^RMNOPE$/m.test(r.out)) throw new Error('이 계정은 명령을 실행하는 곳과 파일이 보이는 곳이 달라 서버 안에서 압축할 수 없습니다.');
+  if (/^RMNOPE$/m.test(r.out)) throw Object.assign(new Error(`이 계정은 명령을 실행하는 곳과 파일이 보이는 곳이 달라 서버 안에서 ${what} 수 없습니다.`), { viaPc: what === '풀' });
   if (/^RMNOREAD$/m.test(r.out)) throw new Error('권한이 없어 압축 파일을 읽을 수 없습니다.');
   if (/^RMBAD$/m.test(r.out)) throw new Error('폴더 밖에 쓰려는 이름이 들어 있어 풀지 않았습니다.');
   const m = /^RMEND (\d+)$/m.exec(r.out), p = /^RMPRE (\d+)$/m.exec(r.out);
@@ -69,14 +70,19 @@ async function exec(fs, body, args, job) {
   return { code: +m[1], pre: p ? +p[1] : 0, err: r.err };
 }
 
-/** 서버가 내놓은 오류를 알아듣게 */
-function why(fs, err, what) {
-  const lines = fs.fromRaw(unquoteC(err)).split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !/^(Archive:|tar: Exiting|gzip: stdout: Broken pipe)/.test(x));
+/** 서버가 내놓은 오류를 알아듣게. file: 풀던 압축 파일의 이름 (없으면 압축하던 것) */
+function why(fs, err, file) {
+  let lines = fs.fromRaw(unquoteC(err)).split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !/^(Archive:|tar: Exiting|gzip: stdout: Broken pipe)/.test(x));
   if (/^Traceback/.test(lines[0])) lines.splice(0, lines.length - 1); // 파이썬은 마지막 줄이 까닭이다
-  const head = /No space left|disk full/i.test(err) ? '서버의 디스크 공간이 부족합니다' : /quota/i.test(err) ? '서버에서 쓸 수 있는 용량을 넘었습니다'
-    : /password|encrypt/i.test(err) ? '암호가 걸려 있어 서버에서는 풀 수 없습니다' : /Permission denied|Cannot open: Permission|not permitted/i.test(err) ? `권한이 없어 ${what === '압축' ? '읽지 못한' : '쓰지 못한'} 것이 있습니다`
-      : what === '압축' ? '서버에서 압축하지 못했습니다' : '압축 파일이 깨졌거나 형식이 맞지 않습니다';
-  return new Error(`${head}${lines.length ? ` — ${lines[0]}${lines.length > 1 ? ` 외 ${lines.length - 1}건` : ''}` : ''}${/암호가/.test(head) ? VIA_PC : ''}`);
+  if (file) lines = lines.map((x) => x.replace(/^\[?\.\.\/s\.(zip|7z)\]?[:,]?\s*/, '').replace(/\.\.\/s\.(zip|7z)/g, file)).filter(Boolean); // 우리가 붙인 이름
+  const say = (head, raw = true) => new Error(head + (raw && lines.length ? `\n서버의 답: ${lines[0].slice(0, 200)}` : ''));
+  if (/No space left|disk full/i.test(err)) return say('서버의 디스크 공간이 부족합니다.', false);
+  if (/quota/i.test(err)) return say('서버에서 쓸 수 있는 용량을 넘었습니다.', false);
+  if (/password|encrypt/i.test(err)) return say('암호가 걸려 있어 서버에서는 풀 수 없습니다.', false);
+  if (/Permission denied|Cannot open: Permission|not permitted/i.test(err)) return say(`권한이 없어 ${file ? '쓰지' : '읽지'} 못한 것이 있습니다.`);
+  if (!file) return say('서버에서 압축하지 못했습니다.');
+  if (/unexpected (end|eof)|End-of-central-directory|truncated|premature end/i.test(err)) return say('압축 파일이 중간에 끊겨 있습니다. 끝까지 받지 못한 파일일 수 있습니다.', false);
+  return say('압축 파일이 깨졌거나 형식이 맞지 않습니다.');
 }
 
 /** 임시 폴더를 만들고, 쓰고, 지운다 */
@@ -139,25 +145,25 @@ async function peek(fs, file) {
 async function extract(fs, o, job) {
   const name = posix.basename(o.file), k = kindOf(name);
   if (!k) throw new Error('압축 파일이 아닙니다.');
-  const T = await tools(fs), miss = (x) => { throw new Error(`서버에 ${x} 프로그램이 없어 서버에서는 풀 수 없습니다.${VIA_PC}`); };
+  const T = await tools(fs, '풀'), miss = (x) => { throw viaPc(`서버에 ${x} 프로그램이 없어 서버에서는 풀 수 없습니다.`); };
   if (k.z && !T.has(NEED[k.z])) miss(NEED[k.z]);
   if (k.type === 'tar' && !T.has('tar')) miss('tar');
   if (k.type === 'zip' && !T.has('unzip') && !T.has('python3')) miss('unzip');
   if (k.type === '7z' && !['7z', '7zz', '7za', '7zr'].some((x) => T.has(x))) miss('7z');
   const list = k.type === 'zip' ? await peek(fs, o.file) : null;
-  if (list && list.some((e) => e.locked)) throw new Error('암호가 걸린 zip 은 서버에서 풀 수 없습니다.' + VIA_PC);
+  if (list && list.some((e) => e.locked)) throw viaPc('암호가 걸린 zip 은 서버에서 풀 수 없습니다.');
   const total = list ? list.reduce((a, e) => a + e.size, 0) : 0, odd = list && list.find((e) => /[^\x00-\x7f]/.test(e.name) && !e.name.includes('..'));
   const py = k.type === 'zip' && T.has('python3') && (!T.has('unzip') || (!!odd && !T.has('unzipO')));
   return withTemp(fs, o.dest, async (temp) => {
     const x = posix.join(temp, 'x'), off = watch(fs, x, job, total);
     const near = k.type === 'zip' || k.type === '7z' ? `s=../s.${k.type}; ln -s "$a" $s 2>/dev/null || ln "$a" $s 2>/dev/null || cp "$a" $s; ` : '';
     let r;
-    try { r = await exec(fs, `a=$1; t=$2; ${HEAD}[ -r "$a" ] || { echo RMNOREAD; exit 0; }; mkdir "$t/x" && cd "$t/x" || exit 1; ${near}${UNPACK[k.type](k.z, T, py)}`, [fs.toRaw(o.file), fs.toRaw(temp)], job); } finally { off(); }
+    try { r = await exec(fs, `a=$1; t=$2; ${HEAD}[ -r "$a" ] || { echo RMNOREAD; exit 0; }; mkdir "$t/x" && cd "$t/x" || exit 1; ${near}${UNPACK[k.type](k.z, T, py)}`, [fs.toRaw(o.file), fs.toRaw(temp)], job, '풀'); } finally { off(); }
     // unzip 의 1 은 풀기는 했다는 경고. 앞 명령의 141 은 tar 가 끝 표시까지만 읽고 닫은 것
     const warned = k.type === 'zip' && !py && r.code === 1;
-    if ((r.code && !warned) || (r.pre && r.pre <= 128)) throw why(fs, r.err, '풀기');
+    if ((r.code && !warned) || (r.pre && r.pre <= 128)) throw viaPc(why(fs, r.err, name));
     const tops = await fs.list(x);
-    if (warned && !tops.length) throw why(fs, r.err, '풀기');
+    if (warned && !tops.length) throw viaPc(why(fs, r.err, name));
     // 한글 이름을 모르는 unzip 은 말없이 이름을 깨뜨린다 → 하나를 찾아보고 알린다
     const garbled = !!odd && !py && !(await fs.statFile(posix.join(x, odd.name)).then((s) => !!s, () => false));
     const paths = [], all = () => moveIn(fs, x, o.dest, baseOf(name), true);
@@ -192,7 +198,7 @@ async function compress(fs, o, job) {
     let r;
     try { r = await exec(fs, pre + body, [fs.toRaw(dir), fs.toRaw(temp), ...args], job); } finally { off(); }
     const c = k.z ? r.pre : r.code, changed = k.type === 'tar' && c === 1 && /changed as we read it|removed before we read/i.test(r.err); // 쓰이고 있는 로그 등: 읽은 데까지 들어 있다
-    if ((k.z && r.code) || (c && !changed)) throw why(fs, r.err, '압축');
+    if ((k.z && r.code) || (c && !changed)) throw why(fs, r.err);
     const size = ((await fs.list(temp)).find((x) => x.name === out) || {}).size;
     return { paths: [await moveIn(fs, posix.join(temp, out), o.dest, o.name, false)], size, changed, lost: 0 };
   });

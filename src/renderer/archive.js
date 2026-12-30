@@ -113,8 +113,9 @@ const Archive = {
         if (r.needPassword) { password = await this.askPassword(e.name, r.wrong && !(first && list.indexOf(e))); if (password) continue; return; }
         // 되돌리거나 지워도 그전에 푼 것을 잊지 않게 쌓아 둔다 (마지막에 푼 것이 앞)
         if (!here) this.made.set(this.key(pane, e), [...new Set([...r.paths, ...(this.made.get(this.key(pane, e)) || [])])].slice(0, 20));
-        const names = r.paths.map((p) => p.split(pane.sep).pop());
-        this.done(pane, dir, r, `${names.length === 1 ? names[0] : `${names.length}개`} 풀었음`, '풀지', true);
+        const names = r.paths.map((p) => p.split(pane.sep).pop()), rec = { n: ++undoSeq, dir, paths: r.paths, mark: r.mark };
+        pane.unpacked = [...(pane.unpacked || []), rec].slice(-20); // Ctrl+Z
+        this.done(pane, dir, r, `${names.length === 1 ? names[0] : `${names.length}개`} 풀었음`, '풀지', rec, e);
         break;
       }
     }
@@ -148,17 +149,44 @@ const Archive = {
     row.classList.add('busy');
     try {
       const r = await api.call('arc:run', token, { ...spec, side: pane.isRemote ? pane.tab.fsId : 'pc' });
-      if (!r.cancelled) return r;
-      toast('멈췄습니다. 만들던 것은 지웠습니다.', 'info', 2500);
-    } catch (e) { toast(`${spec.op === 'pack' ? '압축하지' : '풀지'} 못했습니다: ${e.message}`, 'error', 9000); } finally { this.jobs.delete(token); row.remove(); }
+      if (r.failed) this.failed(pane, spec, r);
+      else if (!r.cancelled) return r;
+      else toast('멈췄습니다. 만들던 것은 지웠습니다.', 'info', 2500);
+    } catch (e) { this.failed(pane, spec, { failed: e.message }); } finally { this.jobs.delete(token); row.remove(); }
     return null;
   },
 
-  /** undo: 푼 것이면 [폴더 열기] 와 [되돌리기] 를 붙인다 */
-  async done(pane, dir, r, text, verb, undo) {
+  /** r.viaPc: 서버에서는 못 해도 내려받으면 풀 수 있을 만한 것 */
+  failed(pane, spec, r) {
+    if (spec.op === 'pack') return toast(`압축하지 못했습니다: ${r.failed}`, 'error', 9000);
+    const name = spec.file.split(pane.sep).pop(), msg = `${name} 을(를) 풀지 못했습니다.\n${r.failed}`;
+    if (r.viaPc) toastActs(msg, [this.byPc(pane, { name, path: spec.file })], 'error', 15000); else toast(msg, 'error', 9000);
+  },
+
+  /** 알림의 버튼: 내려받아 서버 화면의 내 PC 쪽에서 푼다 */
+  byPc(pane, e) { return ['◀ 내려받아 내 PC 에서 풀기', () => this.viaPc(pane, e)]; },
+  async viaPc(pane, e) {
+    const tab = pane.tab, local = tab.local;
+    if (!tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
+    const it = pane.entries.find((x) => x.path === e.path) || (await api.call('fs:list', tab.fsId, posixDir(e.path)).catch(() => [])).find((x) => x.path === e.path);
+    if (!it) return toast(`서버에 ${e.name} 이(가) 없습니다.`, 'error');
+    const dest = await Settings.downloadTarget(local.cwd);
+    if (!dest) return;
+    const ids = await tab.transfer('down', [it], dest);
+    if (!ids) return;
+    let j;
+    do { await new Promise((r) => setTimeout(r, 200)); j = Transfers.jobs.get(ids[0]); } while (j && ['queued', 'running'].includes(j.status));
+    if (!j || j.status !== 'done') return; // 까닭은 전송이 알린다
+    const path = j.out || local.join(dest, j.savedAs || it.name);
+    if (!local.samePath(local.cwd, dest) && !(await local.go(dest))) return;
+    await this.unpack(local, [{ name: path.split(local.sep).pop(), path, isDir: false }]);
+  },
+
+  /** rec: 푼 것이면 그 기록. [폴더 열기] 와 [되돌리기] 를 붙인다 */
+  async done(pane, dir, r, text, verb, rec, file) {
     const same = () => pane.samePath(pane.cwd, dir), warn = [];
     if (r.lost) warn.push(`${r.lost}개는 ${verb} 못했습니다${r.skipped && r.skipped.length ? ': ' + r.skipped.slice(0, 3).join(', ') : ''}`);
-    if (r.garbled) warn.push('이 서버의 unzip 이 한글을 몰라 한글 이름이 깨졌습니다. 내려받아 내 PC 에서 푼 뒤 올리면 제대로 됩니다.');
+    if (r.garbled) warn.push('이 서버의 unzip 이 한글을 몰라 한글 이름이 깨졌습니다. 내려받아 내 PC 에서 풀면 제대로 됩니다.');
     if (r.changed) warn.push('압축하는 동안 바뀐 파일이 있습니다 (쓰이고 있는 로그 등). 그때까지의 내용이 들어 있습니다.');
     if (same()) {
       await pane.refresh();
@@ -166,20 +194,43 @@ const Archive = {
       if (same()) { pane.sel = new Set(pane.entries.filter((e) => now.has(e.path)).map((e) => e.path)); pane.paintSel(); }
     }
     const msg = `${warn.length ? '⚠' : '✔'} ${text}${same() ? '' : `\n→ ${dir}`}${warn.length ? '\n' + warn.join('\n') : ''}`;
-    const one = same() && undo && r.paths.length === 1 && pane.entries.find((e) => e.path === r.paths[0]), acts = [];
-    if (!same()) acts.push(['그 폴더 열기', () => pane.go(dir)]); else if (one && one.isDir) acts.push(['폴더 열기', () => pane.go(one.path)]);
-    if (undo) acts.push(['↶ 되돌리기', () => this.undo(pane, dir, r.paths)]);
+    const one = same() && rec && r.paths.length === 1 && pane.entries.find((e) => e.path === r.paths[0]), acts = [];
+    if (!same()) acts.push(['그 폴더 열기', () => pane.go(dir), !!rec]); else if (one && one.isDir) acts.push(['폴더 열기', () => pane.go(one.path), true]);
+    if (r.garbled && file) acts.push(this.byPc(pane, file));
+    if (rec) acts.push(['↶ 되돌리기', () => this.undo(pane, rec)]);
     if (acts.length) toastActs(msg, acts, warn.length ? 'error' : 'ok'); else toast(msg, warn.length ? 'error' : 'ok', warn.length ? 9000 : 3000);
   },
 
-  /** 방금 풀어 새로 만든 것만 치운다. 압축 파일과 있던 것은 그대로. 내 PC 는 휴지통으로, 휴지통이 없는 곳은 바로 지운다 */
-  async undo(pane, dir, paths) {
+  /**
+   * 풀어서 새로 만든 것만 치운다. 압축 파일과 있던 것은 그대로. 내 PC 는 휴지통으로, 휴지통이 없는 곳은 바로 지운다
+   * 푼 뒤에 고치거나 넣은 것이 있으면 묻는다. ask: 늘 묻는다 (Ctrl+Z: 무엇을 되돌리는지 보이지 않으므로)
+   */
+  async undo(pane, rec, ask) {
     if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않아 되돌리지 못했습니다.', 'error');
+    const { dir } = rec, forget = () => { rec.gone = true; pane.unpacked = (pane.unpacked || []).filter((x) => x !== rec); };
+    let paths = rec.paths, net = false;
+    if (!rec.gone) {
+      try {
+        const now = new Set((await (pane.isRemote ? api.call('fs:list', pane.tab.fsId, dir) : api.call('local:list', dir))).map((e) => e.path));
+        paths = paths.filter((p) => now.has(p));
+      } catch (e) { return toast('되돌리지 못했습니다: ' + e.message, 'error', 8000); }
+    }
+    if (rec.gone || !paths.length) { forget(); return toast('푼 것이 이미 없습니다. 지웠거나 이름을 바꾼 것 같습니다.', 'info', 3500); }
+    net = !pane.isRemote && await api.call('local:isNetwork', dir).catch(() => false);
+    const mark = await api.call('arc:mark', pane.isRemote ? pane.tab.fsId : 'pc', rec.paths).catch(() => null), same = !!mark && mark === rec.mark;
+    if (ask || !same) {
+      const what = paths.length === 1 ? paths[0].split(pane.sep).pop() : `${paths[0].split(pane.sep).pop()} 외 ${paths.length - 1}개`;
+      const ok = await confirmBox('압축 풀기 되돌리기', [
+        `압축을 풀어 만든 ${what} 을(를) ${pane.isRemote ? '서버에서 지웁니다' : net ? '지웁니다' : '휴지통으로 옮깁니다'}. 압축 파일은 그대로 둡니다.`,
+        same ? '' : `\n${hot(mark && rec.mark ? '푼 뒤에 고치거나 넣은 것이 있습니다' : '푼 뒤에 바뀐 것이 있는지 확인하지 못했습니다')}. ${pane.isRemote || net ? '함께 지워지고 되살릴 수 없습니다.' : '함께 휴지통으로 갑니다.'}`,
+      ].join('\n').trim(), { ok: '되돌리기', danger: !same, server: pane.isRemote ? pane.tab.profile : undefined });
+      if (!ok) return;
+    }
+    forget();
     const inside = paths.some((p) => pane.samePath(pane.cwd, p) || pane.cwd.startsWith(p + pane.sep));
     try {
       if (inside) await pane.go(dir); // 지울 폴더 안을 보고 있으면 먼저 나온다
       pane.setBusy('되돌리는 중…');
-      const net = !pane.isRemote && await api.call('local:isNetwork', dir).catch(() => false);
       if (pane.isRemote) {
         const now = (await api.call('fs:list', pane.tab.fsId, dir)).filter((e) => paths.includes(e.path));
         await api.call('fs:remove', pane.tab.fsId, now.map((e) => ({ path: e.path, isDir: e.isDir, isLink: e.isLink, mode: e.mode })), { noBackup: true });

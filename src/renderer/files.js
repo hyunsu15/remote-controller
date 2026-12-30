@@ -5,6 +5,7 @@ const FilesRegistry = new Map(); // fsId → FilesTab
 const FilesTabs = new Map(); // uid → FilesTab (탭·터미널에 붙은 패널 모두, 서버 간 전송에서 보내는 쪽 찾기)
 const DND_TYPE = 'application/x-remotemanager';
 let tabUidSeq = 0;
+let undoSeq = 0; // Ctrl+Z 가 나중에 한 것부터 되돌리게 매기는 번호
 
 /**
  * 파일 끌어 놓기 공통: 끄는 중인 패널, 놓일 곳 강조(언제나 한 군데만), 커서 옆 목적지 안내.
@@ -1010,7 +1011,7 @@ class Pane {
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
     if (!to) return;
-    this.renamed = { from: e.path, to, after: this.lastOp() };
+    this.renamed = { from: e.path, to, n: ++undoSeq };
     await this.refresh();
     this.selectByPath(to);
   }
@@ -1018,10 +1019,11 @@ class Pane {
   /** 마지막으로 옮긴 것 (내 PC 쪽은 복사도). 되돌릴 것이 없으면 null */
   lastOp() { return (this.isRemote ? this.lastMove : this.tab.lastOp) || null; }
 
-  /** Ctrl+Z: 이름 바꾸기와 옮기기 가운데 나중에 한 것부터 되돌린다 */
+  /** Ctrl+Z: 이름 바꾸기, 옮기기, 압축 풀기 가운데 나중에 한 것부터 되돌린다 */
   async undoKey() {
-    const r = this.renamed, op = this.lastOp();
-    if (op && !(r && r.after === op)) return this.isRemote ? this.undoMove() : LocalOps.undo(this.tab);
+    const r = this.renamed, op = this.lastOp(), arc = (this.unpacked || []).slice(-1)[0], last = Math.max(...[r, op, arc].map((x) => (x && x.n) || 0));
+    if (arc && arc.n === last) return Archive.undo(this, arc, true);
+    if (op && op.n === last) return this.isRemote ? this.undoMove() : LocalOps.undo(this.tab);
     if (!r) return toast(this.isRemote ? '되돌릴 것이 없습니다. 서버 파일은 우클릭 → 이전 버전…, 삭제한 파일은 ⋯ 파일 더보기 → 삭제한 파일 · 이전 버전… 에서 되돌립니다.' : '되돌릴 것이 없습니다. 이 PC 에서 삭제한 파일은 휴지통에 있습니다.', 'info', 3500);
     this.renamed = null;
     try { await this.renameTo(r.to, r.from); } catch (e) { return toast('이름을 되돌리지 못했습니다: ' + e.message, 'error', 6000); }
@@ -1302,7 +1304,7 @@ class Pane {
       return { moved: [], cancelled: false };
     }
     // 덮어쓴 것이 있으면 제자리로 옮겨도 예전 파일은 돌아오지 않으므로 되돌리기를 내놓지 않는다 (우클릭 → 이전 버전 에서 되찾는다)
-    if (done.length) this.lastMove = overs ? null : done;
+    if (done.length) { this.lastMove = overs ? null : done; done.n = ++undoSeq; }
     await this.refresh();
     if (this.cwd === destDir) { const now = new Set(done.map((x) => x[1])); this.sel = new Set(this.entries.filter((e) => now.has(e.path)).map((e) => e.path)); this.paintSel(); }
     this.tellMoved(done, errs, destDir);
@@ -1706,7 +1708,7 @@ class FilesTab {
   async setEncoding(v) {
     this.encoding = v;
     Clip.clear(this.remote); // 이름을 읽는 법이 바뀌면 담아 둔 경로도 달라진다
-    this.remote.lastMove = null;
+    this.remote.lastMove = this.remote.unpacked = null;
     if (this.remote.encSel) this.remote.encSel.setDetected(null);
     if (this.fsId) {
       await api.call('fs:setEncoding', this.fsId, v);
@@ -1718,7 +1720,7 @@ class FilesTab {
   /** 자동 감지가 파일명 인코딩을 바꿨을 때 */
   onAutoEncoding(e) {
     Clip.clear(this.remote);
-    this.remote.lastMove = null;
+    this.remote.lastMove = this.remote.unpacked = null;
     if (this.remote.encSel) this.remote.encSel.setDetected(e);
     toast(`이 서버의 한글 이름은 주로 ${encLabel(e)} 입니다.\n자동 감지는 이름마다 따로 읽으므로 UTF-8·EUC-KR 이 섞여 있어도 모두 제대로 보이고, 새로 만드는 이름은 그 폴더의 인코딩을 따릅니다.`, 'info', 6000);
   }
@@ -1747,7 +1749,7 @@ class FilesTab {
     items = items.filter((x) => x.name && x.name !== '..');
     if (!items.length) return;
     try {
-      await api.call('xfer:enqueue', {
+      return await api.call('xfer:enqueue', {
         sessId: this.fsId, label: this.profile.name || this.profile.host, tabUid: this.uid,
         direction, items, destDir,
         convert: this.convertOpt(),
