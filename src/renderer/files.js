@@ -660,7 +660,7 @@ class Pane {
     const row = el('div.frow' + (e.isDir ? '.dir' : '') + (e.badName ? '.bad' : ''), {
       dataset: { path: e.path }, draggable: this.cwd !== '::drives',
       onmousedown: (ev) => this.onRowDown(ev, e),
-      ondblclick: () => this.open(e),
+      ondblclick: () => this.enter(e),
       oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = e.path; this.paintSel(); } this.menu(ev); },
       ondragstart: (ev) => this.onDragStart(ev, e),
       ondragend: (ev) => { this.droppedOutside(ev); FileDrag.end(); }, // 끄는 사이에 목록이 바뀌어 이 줄이 빠졌으면 document 까지 올라가지 않는다
@@ -775,7 +775,7 @@ class Pane {
       } else { this._shiftBase = null; this.sel = new Set([p]); this.anchor = p; }
       this.paintSel();
       this.reveal(p);
-    } else if (k === 'Enter') { const c = this.current(); if (c) this.open(c); }
+    } else if (k === 'Enter') { const c = this.current(); if (c) this.enter(c); }
     else {
       const M = (id) => Keys.match(e, id);
       const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
@@ -804,6 +804,9 @@ class Pane {
     }
   }
 
+  /** 더블클릭 · Enter: 압축 파일은 여는 대신 바로 푼다 */
+  enter(e) { return Archive.byOpen(this, e) ? Archive.open(this, e) : this.open(e); }
+
   /** opener: 지정하지 않으면 설정(파일별 > 확장자별 > 기본 편집 프로그램)에 따라 */
   async open(e, opener) {
     if (e.isDir) return this.go(e.compact ? e.compact.path : e.path);
@@ -827,7 +830,7 @@ class Pane {
     // 서버: 파일을 고르면 그 파일에 할 일만(드문 것은 더보기 ▸), 빈 곳이면 지금 폴더에 할 일
     const items = this.isRemote ? (s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
-      one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.tab.editRemote(one) },
+      one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: Archive.byOpen(this, one) ? '' : 'Enter', action: () => this.tab.editRemote(one) },
       one && !one.isDir && this.tab.isSSH && { label: '📜 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
@@ -871,7 +874,7 @@ class Pane {
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ]) : s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
-      one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
+      one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: Archive.byOpen(this, one) ? '' : 'Enter', action: () => this.open(one) },
       ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [{ label: '서버로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
       '-',
       ...Archive.menu(this, s),
