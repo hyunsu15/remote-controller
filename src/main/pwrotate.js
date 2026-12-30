@@ -14,6 +14,7 @@ class PwRotate {
     this.refused = new Map(); // 프로파일 id → 서버가 거절한 목록 항목 id 들 (바꾸는 데 성공하면 잊는다)
     this.busy = new Map();    // 프로파일 id → 터미널에서 바꾸는 중 (끝나면 풀리는 Promise)
     this.changed = new Map(); // 프로파일 id → 바꾼 때
+    this.times = new Map();   // 프로파일 id → 바꾼 횟수
     this.login = new Map();   // 프로파일 id → 로그인하면서 바꾸는 중 { entry, tried, over, end }
   }
 
@@ -29,8 +30,10 @@ class PwRotate {
   async inShell(t, onStatus) {
     const id = t.profile.id;
     // 같은 서버의 탭 두 개가 함께 만료를 만남: 앞의 것이 바꾸면 뒤의 것은 할 일이 없다
+    const times = this.times.get(id);
     while (this.busy.has(id)) await this.busy.get(id);
-    if ((this.changed.get(id) || 0) > (t.openedAt || 0)) return { result: 'already', tried: [] };
+    // 기다리는 사이에 바뀌었는지는 횟수로 본다 (시각은 PC 시계가 맞춰지면 거꾸로 갈 수 있다)
+    if (this.times.get(id) !== times || (this.changed.get(id) || 0) > (t.openedAt || 0)) return { result: 'already', tried: [] };
     let free;
     this.busy.set(id, new Promise((r) => { free = r; }));
     try { return await this._inShell(t, id, onStatus); } finally { this.busy.delete(id); free(); }
@@ -66,7 +69,7 @@ class PwRotate {
     if (r.result === 'fail' && cur) this.store.finishPwChange(id, false);
     return { result: r.result, message: r.message, label: cur ? cur.label : '', tried };
   }
-  done(id) { this.refused.delete(id); this.changed.set(id, Date.now()); }
+  done(id) { this.refused.delete(id); this.changed.set(id, Date.now()); this.times.set(id, (this.times.get(id) || 0) + 1); }
 
   /* ---------- 로그인하는 도중에 새 비밀번호를 묻는 경우 ---------- */
   /** ask(다음에 쓸 것 { label } | null) → 사람의 답, 또는 { auto: true } (목록에 있는 것으로 하라) */

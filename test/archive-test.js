@@ -38,6 +38,9 @@ function rawZip(list, { over } = {}) {
 }
 const rawTar = (list) => Buffer.concat([...list.flatMap(({ name, body = '', isDir, link }) => { const b = Buffer.from(body); return [T.header({ name, isDir, link, size: b.length, mtime: 1.6e12, mode: 0o644 }), b, Buffer.alloc(T.pad(b.length))]; }), T.END]);
 
+/** Windows 의 tar 는 그 윈도우의 글자표(한국어 949)에 있는 이름만 안다. GitHub 의 영어 윈도우에서는 한글 이름을 못 읽는다 */
+const KO = !WIN || /^(949|65001)$/.test((/ACP\s+REG_SZ\s+(\S+)/.exec(String(require('child_process').execFileSync('reg', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage', '/v', 'ACP']))) || [])[1]);
+
 (async () => {
   await t('이름 규칙', async () => {
     assert.deepEqual(['a.zip', 'a.tar.gz', 'a.TGZ', 'b.tar.xz', 'c.gz', 'd.xz', 'e.7z', 'f.txt', '.zip', 'zip'].map((x) => { const k = N.kindOf(x); return k && [k.type, k.z, k.server].filter(Boolean).join(); }), ['zip', 'tar,gz', 'tar,gz', 'tar,xz', 'one,gz', 'one,xz,true', '7z', null, null, null]);
@@ -58,7 +61,7 @@ const rawTar = (list) => Buffer.concat([...list.flatMap(({ name, body = '', isDi
     if (!WIN) return; const c = dir(), s = { ...SRC }; delete s['app/' + LONG + '끝.txt']; const d3 = put(dir(), s), w3 = tree(d3); await pk(d3, ['app'], 'a.tar');
     run(Z7, ['x', '-y', '-bd', path.join(d3, 'a.tar')], c); fs.rmSync(path.join(c, 'PaxHeader')); assert.deepEqual(tree(c), w3); // 시험에 쓰는 2016년판은 260자가 넘는 경로를 못 만들고, pax 머리를 파일로 꺼낸다
   });
-  if (WIN) await t('만든 tar.gz · zip 을 Windows 기본 tar 로: 한글 이름이 안 깨짐', async () => {
+  if (WIN && KO) await t('만든 tar.gz · zip 을 Windows 기본 tar 로: 한글 이름이 안 깨짐', async () => {
     const ko = { 'app/보고서.txt': '가나다', ['app/' + LONG + '끝.txt']: 'deep' }, d = put(dir(), ko); await pk(d, ['app'], 'a.tar.gz'); await pk(d, ['app'], 'a.zip');
     for (const f of ['a.tar.gz', 'a.zip']) { const c = dir(); run(WTAR, ['-xf', path.join(d, f)], c); assert.deepEqual(tree(c), tree(put(dir(), ko)), f); }
   });
@@ -83,14 +86,19 @@ const rawTar = (list) => Buffer.concat([...list.flatMap(({ name, body = '', isDi
     fs.writeFileSync(path.join(d, 'o.tar'), h); await ex(path.join(d, 'o.tar')); assert(fs.existsSync(path.join(d, '가')), fs.readdirSync(d).join());
   });
   if (WIN) await t('7z · tar.xz · tar.bz2 · 단일 gz · zst', async () => {
-    const ko = { 'app/보고서.txt': '가나다', 'app/a.bin': big }, k = tree(put(dir(), ko)), d = put(dir(), ko); run(Z7, ['a', '-bd', '한글 😀.7z', 'app'], d); let d2 = dir(); await ex(path.join(d, '한글 😀.7z'), { dest: d2 }); assert.deepEqual(tree(d2), k); assert.deepEqual(left(d2), []);
+    const ko = { [KO ? 'app/보고서.txt' : 'app/report.txt']: '가나다', 'app/a.bin': big }, k = tree(put(dir(), ko)), d = put(dir(), ko); run(Z7, ['a', '-bd', '한글 😀.7z', 'app'], d); let d2 = dir(); await ex(path.join(d, '한글 😀.7z'), { dest: d2 }); assert.deepEqual(tree(d2), k); assert.deepEqual(left(d2), []);
     const e = put(dir(), SRC); run(Z7, ['a', '-ttar', '-bd', 'a.tar', 'app'], e); run(Z7, ['a', '-txz', '-bd', 'a.tar.xz', 'a.tar'], e); run(Z7, ['a', '-tbzip2', '-bd', 'a.tar.bz2', 'a.tar'], e); fs.writeFileSync(path.join(e, 'a.tar.zst'), zlib.zstdCompressSync(fs.readFileSync(path.join(e, 'a.tar'))));
     for (const x of ['a.tar', 'a.tar.xz', 'a.tar.bz2', 'a.tar.zst']) { d2 = dir(); await ex(path.join(e, x), { dest: d2 }); assert.deepEqual(tree(d2), want, x); }
     fs.writeFileSync(path.join(e, '로그.log.gz'), zlib.gzipSync('로그')); assert.deepEqual((await ex(path.join(e, '로그.log.gz'))).paths, [path.join(e, '로그.log')]);
   });
   if (WIN) await t('7z 에 이모지 이름이 있으면 빠진 것을 알림, 암호 7z 는 안내', async () => {
-    const d = put(dir(), { 'app/a.txt': '1', 'app/😀.txt': '2', 'app/한글.txt': '3' }); run(Z7, ['a', '-bd', 'a.7z', 'app'], d); const d2 = dir(), r = await ex(path.join(d, 'a.7z'), { dest: d2 }); assert(r.lost >= 1, JSON.stringify(r)); assert.deepEqual(Object.keys(tree(d2)), ['app/', 'app/a.txt', 'app/한글.txt']);
+    const d = put(dir(), { 'app/a.txt': '1', 'app/😀.txt': '2', 'app/한글.txt': '3' }); run(Z7, ['a', '-bd', 'a.7z', 'app'], d); const d2 = dir(), r = await ex(path.join(d, 'a.7z'), { dest: d2 }); assert(r.lost >= (KO ? 1 : 2), JSON.stringify(r)); assert.deepEqual(Object.keys(tree(d2)), ['app/', 'app/a.txt', ...(KO ? ['app/한글.txt'] : [])]);
     for (const m of ['on', 'off']) { run(Z7, ['a', '-bd', '-pabc', '-mhe=' + m, `p${m}.7z`, 'app'], d); await fails(ex(path.join(d, `p${m}.7z`)), /암호가 걸린 7z/); }
+  });
+  if (WIN) await t('윈도우가 못 읽는 이름뿐이면 깨졌다고 하지 않는다 (7z · pax tar.xz)', async () => {
+    const d = put(dir(), { 'app/😀.txt': '1' }); run(Z7, ['a', '-bd', 'a.7z', 'app'], d); await pk(d, ['app'], 'a.tar'); run(Z7, ['a', '-txz', '-bd', 'a.tar.xz', 'a.tar'], d); const d2 = dir();
+    for (const x of ['a.7z', 'a.tar.xz']) await fails(ex(path.join(d, x), { dest: d2 }), /읽지 못하는 이름/); assert.deepEqual(fs.readdirSync(d2), []);
+    fs.writeFileSync(path.join(d, 'cut.tar.xz'), fs.readFileSync(path.join(d, 'a.tar.xz')).subarray(0, 100)); await fails(ex(path.join(d, 'cut.tar.xz'), { dest: d2 }), /깨졌/);
   });
   await t('덮어쓰지 않음: 같은 이름이 있으면 (1)', async () => {
     const d = put(dir(), { 'app/a.txt': '새것' }); await pk(d, ['app'], 'a.zip'); fs.writeFileSync(path.join(d, 'app/a.txt'), '고친 것');

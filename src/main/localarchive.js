@@ -164,6 +164,9 @@ async function unzip(file, sink, job, password) {
 const SYS = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : process.platform === 'darwin' ? '/usr/bin/tar' : null;
 const envC = () => (WIN ? process.env : { ...process.env, LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' });
 
+/** 압축은 멀쩡한데 Windows 의 tar 가 못 읽는 이름이 든 것 (이모지, 한글 윈도우가 아니면 한글도) */
+const badNames = () => new Error('압축 파일 안에 이 윈도우가 읽지 못하는 이름(이모지 등)이 있어 풀 수 없습니다. 반디집이나 7-Zip 으로 풀어 주세요.');
+
 /** 도우미 프로그램. return { p, end: 끝날 때까지 (끝 번호, 오류 글) } */
 function helper(cmd, args, job, opt) {
   const p = spawn(cmd, args, { windowsHide: true, env: envC(), ...opt });
@@ -199,7 +202,8 @@ async function* inflate(file, z, job) {
       yield* h.p.stdout;
       const r = await h.end;
       stop(job);
-      if (r.code) throw tar.BAD();
+      // 못 읽는 이름을 만나면 Windows 의 tar 는 알리거나, 그대로 죽는다 (0xC0000005)
+      if (r.code) throw WIN && (r.code > 255 || /convert|unreadable filename/i.test(r.err)) ? badNames() : tar.BAD();
     } finally { h.p.kill(); }
   } finally { src.destroy(); }
 }
@@ -229,7 +233,8 @@ async function un7z(file, temp, sink, job) {
   if (/encrypt|password/i.test(err) || (!sink.files && /\(null\)/.test(err))) throw new Error('암호가 걸린 7z 는 여기서 풀 수 없습니다. 반디집이나 7-Zip 으로 풀어 주세요.');
   if (/No space|not enough space/i.test(err)) throw spaceError();
   const bad = err.split(/\r?\n/).filter((x) => /pathname|Can't|Invalid|empty or unreadable/i.test(x));
-  if (!sink.files || !bad.length || /truncated|damaged|CRC|Error reading|Unrecognized/i.test(err)) throw tar.BAD();
+  if (!bad.length || /truncated|damaged|CRC|Error reading|Unrecognized/i.test(err)) throw tar.BAD();
+  if (!sink.files) throw badNames();
   sink.partial = bad.length;
 }
 
