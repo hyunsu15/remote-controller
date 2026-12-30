@@ -141,7 +141,11 @@ function toast(text, type = 'info', ms) {
 
 /** 버튼이 하나 붙은 알림: 방금 한 일을 되돌릴 때 */
 function toastAct(text, label, fn, type = 'ok', ms = 10000) {
-  const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label))], type, ms);
+  return toastActs(text, [[label, fn]], type, ms);
+}
+/** 버튼이 여럿인 알림. acts: [[이름, 할 일]] */
+function toastActs(text, acts, type = 'ok', ms = 10000) {
+  const t = toast([text, el('div.toast-btns', acts.map(([label, fn]) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label)))], type, ms);
   return t;
 }
 
