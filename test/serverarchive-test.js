@@ -63,7 +63,7 @@ const hid = (d) => fs.readdirSync(d).filter((x) => x.startsWith('.rm-arc'));
     h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x5a21, 12); h.writeUInt32LE(zlib.crc32('1'), 14); h.writeUInt32LE(1, 18); h.writeUInt32LE(1, 22); h.writeUInt16LE(nb.length, 26); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); h.copy(c, 8, 6, 28); c.writeUInt16LE(nb.length, 28);
     e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 8); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + nb.length, 12); e.writeUInt32LE(31 + nb.length, 16); fs.writeFileSync(path.join(d, 'o.zip'), Buffer.concat([h, nb, Buffer.from('1'), c, nb, e]));
     const r = await S.extract(f, { file: '/z/o.zip', dest: '/z' }, job()); assert.deepEqual([r.paths, r.garbled], [['/z/옛 문서'], false]); assert.deepEqual(tree(path.join(d, '옛 문서')), { '똠방.txt': '1' });
-    if (f.arcTools.has('unzipO')) return; f.arcTools.delete('python3'); const g = await S.extract(f, { file: '/z/o.zip', dest: '/z' }, job()); f.arcTools.add('python3'); assert.equal(g.garbled, true);
+    if (f.arcTools.has('unzipO') || !f.arcTools.has('unzip')) return; f.arcTools.delete('python3'); const g = await S.extract(f, { file: '/z/o.zip', dest: '/z' }, job()); f.arcTools.add('python3'); assert.equal(g.garbled, true);
   });
   await t('취소하면 서버의 명령도 멈추고 아무것도 남지 않음', async () => {
     const d = path.join(root, 'c'); fs.mkdirSync(d); const fd = fs.openSync(path.join(d, 'big'), 'w'), b = require('crypto').randomBytes(1e7); for (let i = 0; i < 15; i++) fs.writeSync(fd, b); fs.closeSync(fd);

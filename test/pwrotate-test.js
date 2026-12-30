@@ -55,7 +55,7 @@ const [A, B, C, D] = ['Aaaa#1111', 'Bbbb#2222', 'Cccc#3333', 'Dddd#4444'];
     assert.deepEqual([r.result, r.stage, w.log.length, w.tries.length, w.pending], ['fail', undefined, 2, 0, null]);
   });
   await t('같은 서버의 탭 둘: 한 번만 바꾼다', async () => {
-    const w = make({ expire: 'shell' }, [A, B, C]), [s, s2] = [await w.shell(), await w.shell()], r = await Promise.all([w.rot.inShell(s), w.rot.inShell(s2)]);
+    const w = make({ expire: 'shell' }, [A, B, C]), [s, s2] = [await w.shell(), await w.shell()]; s2.openedAt = Date.now() + 60000; /* PC 시계가 뒤로 맞춰진 것처럼 */ const r = await Promise.all([w.rot.inShell(s), w.rot.inShell(s2)]);
     assert.deepEqual(r.map((x) => x.result), ['ok', 'already']); assert(await w.works(B));
   });
   await t('로그인하는 도중에 물어도 다음 것으로, 거절하면 그다음 것', async () => {
