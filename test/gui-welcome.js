@@ -46,7 +46,7 @@ T.run(async ({ win, js, until, check, quiet, btn, title, toasts, clear, shot }) 
   await btn('저장하고 연결');
 
   // 포트가 틀림 → 어디가 안 됐는지, 고치기가 먼저
-  check('어느 포트가 안 됐는지와 확인할 순서', await until(`/2690번 포트에 연결하지 못했습니다/.test(document.querySelector('.conn-fail')?.textContent)`) && /1\. .*22번이고, 지금은 2690번[^]*2\. .*VPN/.test(await js(`(() => { const b = App.active.dock.term.term.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true) + (b.getLine(i + 1)?.isWrapped ? '' : '\\n'); return s; })()`)));
+  check('어느 포트가 안 됐는지와 확인할 순서', await until(`/2690번 포트에 연결하지 못했습니다/.test(document.querySelector('.conn-fail')?.textContent)`) && /22번이고, 지금은 2690번[^]*VPN/.test(await js(`document.querySelector('.conn-fail-steps').innerText`)));
   check('처음 연결하는 서버면 고치기를 권함', /서버 정보 고치기/.test(await js(`document.querySelector('.conn-fail .primary').textContent`))); await shot('02-fail');
   await pressB('오류 내용 복사'); await quiet(); const rep = require('electron').clipboard.readText(); check('담당자에게 보낼 내용에 사용자 이름은 없음', /^서버: 127\.0\.0\.1:2690[^]*오류: .*ECONNREFUSED/.test(rep) && !/test/.test(rep), rep);
   await js(`document.querySelector('.conn-fail .primary').click(); true`); await until(top); await js(`(() => { const i = ${top}.querySelector('input.port'); i.value = '2691'; return true; })()`); check('키로 저장된 서버는 키가 골라져 있음', await shows('키 파일') && !(await js(`${top}.querySelector('details.adv').open`))); await btn('저장');

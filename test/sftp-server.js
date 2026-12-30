@@ -62,6 +62,7 @@ do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey
 /**
  * opts.expire: 'shell' = 로그인하면 셸에서 비밀번호 변경을 강제 (passwd 흉내, 바꾸면 연결 끊김)
  *              'kbd'   = keyboard-interactive 인증 중에 새 비밀번호를 물음
+ * opts.used: 최근에 썼다고 거절할 비밀번호들, opts.oneTry: 한 번 거절하면 passwd 를 끝냄 (아니면 세 번까지 다시 물음)
  * opts.warn: 만료 예고 일수 (로그인 배너에 "will expire in N days")
  * opts.noShell: 'reject' = 셸 요청 거부, 'exit' = 안내만 찍고 바로 종료 (SFTP 전용 계정)
  * opts.onCmd(cmd): 셸에 친 명령을 시험 쪽에 알려 준다
@@ -75,7 +76,8 @@ function startServer(port, enc, root, opts = {}) {
   fs.mkdirSync(root, { recursive: true });
   const st = { pass: opts.pass || PASS, expired: !!opts.expire };
   const ruleCheck = (np) => (np.length < 8 ? 'BAD PASSWORD: The password is shorter than 8 characters'
-    : np === st.pass ? 'BAD PASSWORD: The password is the same as the old one' : null);
+    : np === st.pass ? 'BAD PASSWORD: The password is the same as the old one'
+    : (opts.used || []).includes(np) ? 'Password has been already used. Choose another.' : null);
   // mixed: 한 서버에 UTF-8 이름과 EUC-KR 이름이 섞인 경우 흉내 ('옛' 으로 시작하는 이름만 EUC-KR 바이트)
   const mixed = enc === 'mixed';
   const cenc = mixed ? 'utf8' : enc; // 파일 내용·명령 출력 인코딩
@@ -119,11 +121,14 @@ function startServer(port, enc, root, opts = {}) {
           if (ctx.username !== USER || answers[0] !== st.pass) return rejectPw(ctx);
           if (opts.expire !== 'kbd' || !st.expired) return ctx.accept();
           // 만료: 같은 인증 안에서 새 비밀번호를 물음 (PAM 의 chauthtok 흉내)
-          ctx.prompt([{ prompt: 'New password: ', echo: false }, { prompt: 'Retype new password: ', echo: false }],
-            'Password change', 'You are required to change your password immediately (password expired)', (a) => {
-              if (a[0] !== a[1] || ruleCheck(a[0] || '')) return ctx.reject();
+          let left = opts.oneTry ? 1 : 3;
+          const askNew = (why) => ctx.prompt([{ prompt: 'New password: ', echo: false }, { prompt: 'Retype new password: ', echo: false }],
+            'Password change', why, (a) => {
+              const bad = a[0] !== a[1] || ruleCheck(a[0] || '');
+              if (bad) return --left > 0 && opts.used ? askNew(String(bad)) : ctx.reject();
               st.pass = a[0]; st.expired = false; ctx.accept();
             });
+          askNew('You are required to change your password immediately (password expired)');
         });
       }
       if (ctx.method === 'publickey' && opts.key) {
@@ -276,6 +281,7 @@ function startServer(port, enc, root, opts = {}) {
               const bad = ruleCheck(x);
               if (bad) {
                 w(bad + '\r\n');
+                if (opts.oneTry) { w('passwd: Authentication token manipulation error\r\npasswd: password unchanged\r\n'); return endPw(false); }
                 if (++pw.tries >= 3) { w('passwd: Have exhausted maximum number of retries for service\r\npasswd: password unchanged\r\n'); return endPw(false); }
                 w('New password: '); return;
               }

@@ -1,0 +1,139 @@
+'use strict';
+/**
+ * 압축하기 · 압축 풀기 (서버, 내 PC). 우클릭 메뉴에서 시작하고, 하는 동안 목록 위에 한 줄로 보인다.
+ * 있던 파일은 덮어쓰지 않는다: 같은 이름이 있으면 "이름 (1)" 로 만든다 (main/archivename.js 와 같은 규칙)
+ */
+const Archive = {
+  RE: /(\.tar\.(?:gz|bz2|xz|zst)|\.(?:zip|jar|war|ear|tar|tgz|tbz2?|txz|tzst|7z|gz|bz2|xz|zst))$/i,
+  seq: 0,
+  jobs: new Map(),
+
+  /** 이 패널에서 풀 수 있는 압축 파일인지 */
+  can(pane, e) { return !e.isDir && this.RE.test(e.name) && (pane.isRemote || !/\.(bz2|xz)$/i.test(e.name) || /\.tar\.(bz2|xz)$/i.test(e.name)); },
+  works(pane) { return pane.cwd && pane.cwd !== '::drives' && (!pane.isRemote || pane.tab.isSSH); },
+
+  /** 우클릭 메뉴 */
+  menu(pane, s) {
+    if (!s.length || !this.works(pane)) return [];
+    const zips = s.filter((e) => this.can(pane, e));
+    return [
+      zips.length === s.length && { label: s.length > 1 ? `📦 압축 풀기 (${s.length}개)` : '📦 압축 풀기', action: () => this.unpack(pane, s) },
+      { label: '🗜 압축하기…', action: () => this.pack(pane, s) },
+    ];
+  },
+  menuMore(pane, s) { return s.length === 1 && this.works(pane) && this.can(pane, s[0]) ? [{ label: '📦 지금 폴더에 바로 풀기 (새 폴더 없이)', action: () => this.unpack(pane, s, true) }] : []; },
+
+  free(name, ext, have) { let n = name + ext, i = 0; while (have.has(n.toLowerCase())) n = `${name} (${++i})${ext}`; return i ? `${name} (${i})` : name; },
+
+  async pack(pane, s) {
+    if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
+    const dir = pane.cwd, have = new Set(pane.entries.map((e) => e.name.toLowerCase())), KEY = 'arcFmt_' + (pane.isRemote ? 'server' : 'pc');
+    const one = s.length === 1 ? s[0] : null, dot = one && !one.isDir ? one.name.lastIndexOf('.') : -1;
+    const base = (one ? (dot > 0 ? one.name.slice(0, dot) : one.name) : pane.dirName().replace(/[\\/:]/g, '')) || '압축';
+    let fmt = localStorage.getItem(KEY) || (pane.isRemote ? '.tar.gz' : '.zip'), typed = false;
+    const input = el('input.input', { spellcheck: false, 'aria-label': '만들 파일 이름', oninput: () => { typed = true; } }), tail = el('b.arc-ext');
+    const pw = el('input.input', { type: 'password', placeholder: '걸지 않으려면 비워 두세요', autocomplete: 'off' });
+    const pwRow = pane.isRemote ? null : el('div.arc-pw', el('div.field-label', '암호 (선택)'), pwField(pw), el('div.hint', '탐색기에서는 열리지 않습니다. 이 앱이나 반디집·7-Zip 으로 여세요. 암호를 잊으면 되찾을 수 없습니다.'));
+    const seg = el('div.seg.arc-fmt', [['.zip', '윈도우에서 바로 열림'], ['.tar.gz', '리눅스 서버에서 주로 씀']].map(([x, tip]) => el('button', { type: 'button', title: tip, dataset: { x }, onclick: () => { fmt = x; draw(); } }, x.slice(1))));
+    const hint = el('div.hint');
+    const draw = () => {
+      [...seg.children].forEach((b) => b.classList.toggle('on', b.dataset.x === fmt));
+      tail.textContent = fmt;
+      if (!typed) input.value = this.free(base, fmt, have);
+      if (pwRow) pwRow.classList.toggle('hidden', fmt !== '.zip');
+    };
+    hint.textContent = `지금 폴더에 만듭니다. 원본은 그대로 둡니다.`;
+    draw();
+    if (pane.isRemote) api.call('arc:canZip', pane.tab.fsId).then((ok) => {
+      if (ok) return;
+      const b = seg.children[0]; b.disabled = true; b.title = '이 서버에는 zip 프로그램이 없습니다'; if (fmt === '.zip') { fmt = '.tar.gz'; draw(); }
+      hint.textContent += ' 이 서버에는 zip 프로그램이 없어 tar.gz 로만 만들 수 있습니다.';
+    }, () => { /* 까닭은 압축을 시작할 때 알린다 */ });
+    const check = () => {
+      let n = input.value.trim();
+      if (n.toLowerCase().endsWith(fmt)) n = n.slice(0, -fmt.length);
+      if (!n) return fieldError(input, '이름을 입력하세요.');
+      const bad = (pane.posix ? /[\\/]/ : /[\\/:*?"<>|]/).exec(n);
+      if (bad) return fieldError(input, `이름에 ${bad[0]} 를 쓸 수 없습니다.`);
+      if (have.has((n + fmt).toLowerCase())) return fieldError(input, '같은 이름이 이미 있습니다.');
+      input.value = n;
+      return true;
+    };
+    const ok = await modal({
+      title: `압축하기 — ${one ? one.name : `${s.length}개`}`,
+      body: el('div', el('div.field-label', '형식'), seg, el('div.field-label', '이름'), el('div.form-input', el('div.inline', input, tail)), pwRow, hint),
+      buttons: [{ label: '취소', value: false }, { label: '압축하기', value: true, primary: true, validate: check }],
+      onOpen: () => setTimeout(() => { input.focus(); input.select(); }, 10),
+    });
+    if (!ok) return;
+    localStorage.setItem(KEY, fmt);
+    const name = input.value + fmt, r = await this.run(pane, dir, `${name} 만드는 중`, { op: 'pack', items: s.map((x) => x.path), dest: dir, name, password: (fmt === '.zip' && pw.value) || undefined });
+    if (r) this.done(pane, dir, r, `${r.paths[0].split(pane.sep).pop()} 만듦${r.size ? ` (${fmtSize(r.size)})` : ''}`, '넣지');
+  },
+
+  /** here: 새 폴더 없이 지금 폴더에 바로 */
+  async unpack(pane, list, here) {
+    if (pane.isRemote && !pane.tab.fsId) return toast('서버에 연결되어 있지 않습니다.', 'error');
+    const dir = pane.cwd;
+    let password;
+    for (const e of list) {
+      for (let first = true; ; first = false) {
+        const r = await this.run(pane, dir, `${e.name} 푸는 중`, { op: 'unpack', file: e.path, dest: dir, here: !!here, password });
+        if (!r) return;
+        if (r.needPassword) { password = await this.askPassword(e.name, r.wrong && !(first && list.indexOf(e))); if (password) continue; return; }
+        const names = r.paths.map((p) => p.split(pane.sep).pop());
+        this.done(pane, dir, r, `${names.length === 1 ? names[0] : `${names.length}개`} 풀었음`, '풀지');
+        break;
+      }
+    }
+  },
+
+  async askPassword(name, wrong) {
+    const pw = el('input.input', { type: 'password', autocomplete: 'off' });
+    const ok = await modal({
+      title: '암호가 걸린 압축 파일', first: pw,
+      body: el('div', el('div.field-label', name + ' 의 암호'), pwField(pw)),
+      buttons: [{ label: '취소', value: false }, { label: '풀기', value: true, primary: true, validate: () => !!pw.value || fieldError(pw, '암호를 입력하세요.') }],
+      onOpen: () => { if (wrong) fieldError(pw, '암호가 맞지 않습니다.'); },
+    });
+    return ok ? pw.value : null;
+  },
+
+  /** 한 가지 일을 하고, 하는 동안 패널에 한 줄로 보인다. 실패·취소면 알리고 null */
+  async run(pane, dir, label, spec) {
+    const token = 'a' + ++this.seq, bar = el('i'), num = el('span.muted.clip-note');
+    let stopping = false;
+    const stop = el('button.btn.small', { type: 'button', onclick: () => { stopping = true; stop.disabled = true; num.textContent = '멈추는 중…'; api.call('arc:cancel', token); } }, '취소');
+    const row = el('div.clip-bar.arc-bar', { title: dir }, el('span.clip-what', '📦 ' + label), num, el('span.spacer'), stop, el('div.arc-prog', bar));
+    pane.el.insertBefore(row, pane.tableEl);
+    this.jobs.set(token, (p) => {
+      if (stopping) return;
+      const pct = p.total ? Math.min(100, Math.floor(p.done / p.total * 100)) : null;
+      num.textContent = pct == null ? (p.done ? fmtSize(p.done) : '') : `${pct}%`;
+      bar.style.width = (pct || 0) + '%';
+      row.classList.toggle('busy', pct == null);
+    });
+    row.classList.add('busy');
+    try {
+      const r = await api.call('arc:run', token, { ...spec, side: pane.isRemote ? pane.tab.fsId : 'pc' });
+      if (!r.cancelled) return r;
+      toast('멈췄습니다. 만들던 것은 지웠습니다.', 'info', 2500);
+    } catch (e) { toast(`${spec.op === 'pack' ? '압축하지' : '풀지'} 못했습니다: ${e.message}`, 'error', 9000); } finally { this.jobs.delete(token); row.remove(); }
+    return null;
+  },
+
+  async done(pane, dir, r, text, verb) {
+    const same = () => pane.samePath(pane.cwd, dir), warn = [];
+    if (r.lost) warn.push(`${r.lost}개는 ${verb} 못했습니다${r.skipped && r.skipped.length ? ': ' + r.skipped.slice(0, 3).join(', ') : ''}`);
+    if (r.garbled) warn.push('이 서버의 unzip 이 한글을 몰라 한글 이름이 깨졌습니다. 내려받아 내 PC 에서 푼 뒤 올리면 제대로 됩니다.');
+    if (r.changed) warn.push('압축하는 동안 바뀐 파일이 있습니다 (쓰이고 있는 로그 등). 그때까지의 내용이 들어 있습니다.');
+    if (same()) {
+      await pane.refresh();
+      const now = new Set(r.paths);
+      if (same()) { pane.sel = new Set(pane.entries.filter((e) => now.has(e.path)).map((e) => e.path)); pane.paintSel(); }
+    }
+    const msg = `${warn.length ? '⚠' : '✔'} ${text}${same() ? '' : `\n→ ${dir}`}${warn.length ? '\n' + warn.join('\n') : ''}`;
+    if (same()) toast(msg, warn.length ? 'error' : 'ok', warn.length ? 9000 : 3000); else toastAct(msg, '그 폴더 열기', () => pane.go(dir), warn.length ? 'error' : 'ok');
+  },
+};
+if (typeof api !== 'undefined') api.on('arc:progress', (t, p) => { const f = Archive.jobs.get(t); if (f) f(p); });

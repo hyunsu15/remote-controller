@@ -156,7 +156,7 @@ class Dock {
 
   /** 닫은 탭 다시 열기용: 지금 모양 */
   view() {
-    return { [this.kind]: this.shown, hostHidden: this.hostHidden, filesDir: this.files && this.files.lastRemote };
+    return { [this.kind]: this.shown, hostHidden: this.hostHidden, filesDir: this.files ? this.files.lastRemote || this.files.initialRemote : undefined };
   }
 
   /** kind 쪽을 켜거나 끈다. 마지막 남은 하나를 끄면 다른 쪽이 대신 보인다 */

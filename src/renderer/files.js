@@ -342,6 +342,7 @@ class Pane {
   /** 지금 폴더를 기억하고 터미널·옆 칸에 알린다 (끌면서 잠깐 열어 본 폴더는 알리지 않는다) */
   noteCwd() {
     const p = this.cwd;
+    TabSave.touch();
     if (this.isRemote) {
       if (this.tab.lastRemote !== p) this.tab.onRemoteCwd(p);
       this.tab.lastRemote = p;
@@ -811,7 +812,10 @@ class Pane {
     try { await api.call('local:open', e.path, opener || OpenWith.resolve(this, e).opener); } catch (err) { toast('열기 실패: ' + err.message, 'error', 6000); }
   }
 
-  menu(ev) {
+  menu(ev) { showMenu(ev.clientX, ev.clientY, this.menuItems()); }
+
+  /** 우클릭 메뉴. 기능 찾기(everywhere.js)에서도 쓴다 */
+  menuItems() {
     const s = this.selected();
     const one = s.length === 1 ? s[0] : null;
     const dir = one && one.isDir ? one.path : this.cwd;
@@ -823,6 +827,8 @@ class Pane {
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       '-',
+      ...Archive.menu(this, s),
+      '-',
       ...Clip.menu(this, s),
       '-',
       one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
@@ -833,6 +839,7 @@ class Pane {
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
       { label: '더보기', sub: [
+        ...Archive.menuMore(this, s),
         one && !one.isDir && OpenWith.otherItem(this, one),
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
         { label: '◀ 다른 위치로 다운로드…', action: () => this.transferSelected(true) },
@@ -862,6 +869,8 @@ class Pane {
       one && { label: one.isDir ? '열기' : `열기 — ${OpenWith.menuName(this, one)}`, key: 'Enter', action: () => this.open(one) },
       ...(this.tab.paneMenu ? this.tab.paneMenu(this, s, one) : [{ label: '서버로 업로드 ▶', key: Keys.label('files.transfer'), action: () => this.transferSelected() }]),
       '-',
+      ...Archive.menu(this, s),
+      '-',
       ...Clip.menu(this, s),
       '-',
       one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
@@ -869,6 +878,7 @@ class Pane {
       '-',
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       { label: '더보기', sub: [
+        ...Archive.menuMore(this, s),
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
         { label: PC.files + '에서 보기', action: () => api.call('local:reveal', one ? one.path : this.cwd) },
         ...(this.tab.paneMenuMore ? this.tab.paneMenuMore(s, this) : []),
@@ -889,7 +899,7 @@ class Pane {
       { label: PC.files + '에서 보기', action: () => api.call('local:reveal', this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ];
-    showMenu(ev.clientX, ev.clientY, tidyMenu(items));
+    return tidyMenu(items);
   }
 
   mkdir() { return this.create('dir'); }

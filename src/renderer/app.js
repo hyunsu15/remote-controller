@@ -37,6 +37,7 @@ const App = {
 
   /** 제목이 같은 탭은 두 번째부터 2, 3 … 을 붙여 구분한다. 번호는 열려 있는 동안 바뀌지 않고, 하나만 남으면 없앤다 */
   numberTabs() {
+    TabSave.touch();
     for (const t of this.tabs) if (t.noFor !== t.title) { t.no = 0; t.noFor = t.title; }
     for (const t of this.tabs) {
       const same = this.tabs.filter((x) => x !== t && x.title === t.title);
@@ -239,8 +240,13 @@ const App = {
   async renameTab(tab) {
     const v = await promptText('탭 이름 바꾸기', '이름 (비우면 원래 이름)', tab.title);
     if (v == null) return;
+    this.setTitle(tab, v.trim());
+  },
+  /** 비우면 원래 이름으로 */
+  setTitle(tab, name) {
     if (!tab.origTitle) tab.origTitle = tab.title;
-    tab.title = v.trim() || tab.origTitle;
+    tab.title = name || tab.origTitle;
+    if (!name) tab.origTitle = null;
     tab.titleEl.textContent = tab.title;
     this.numberTabs();
   },
@@ -270,20 +276,42 @@ const App = {
 
   /** 닫은 탭 정보 저장 (다시 열기용) */
   rememberClosed(tab) {
-    let info = null;
-    if ((tab.kind === 'term' || tab.kind === 'files') && tab.profile) {
-      info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote : undefined, view: tab.lastView };
-    } else if (tab.kind === 'tail' && tab.profile) {
-      info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^📜 /, '') } };
-    } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title, view: tab.lastView };
+    const info = this.describe(tab, tab.lastView);
     if (!info) return;
     this.closedStack.push(info);
     if (this.closedStack.length > 20) this.closedStack.shift();
   },
 
+  /** 나중에 같은 모양으로 다시 열 수 있게 적은 것 (편집기처럼 다시 열 수 없는 탭은 null). view: dock.view() */
+  describe(tab, view) {
+    let info = null;
+    if ((tab.kind === 'term' || tab.kind === 'files') && tab.profile) {
+      info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote || tab.initialRemote : undefined, cwd: tab.kind === 'term' ? tab.cwd || tab.startCwd : undefined, view };
+    } else if (tab.kind === 'tail' && tab.profile) {
+      info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^📜 /, '') } };
+    } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title, view };
+    if (info && tab.origTitle) info.renamed = tab.title;
+    if (info && tab.pinned) info.pinned = true;
+    return info;
+  },
+
   reopenClosed() {
     const info = this.closedStack.pop();
     if (!info) return toast('다시 열 탭이 없습니다.', 'info', 1500);
+    if (info.profile && !(info.profile = info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id))) return toast('서버 목록에서 삭제되어 다시 열 수 없습니다.', 'error');
+    return this.reopen(info);
+  },
+
+  /** describe() 로 적은 탭을 다시 연다 */
+  reopen(info) {
+    const tab = this.reopenTab(info);
+    if (!tab) return tab;
+    if (info.renamed) this.setTitle(tab, info.renamed);
+    if (info.pinned && !tab.pinned) this.togglePin(tab);
+    return tab;
+  },
+
+  reopenTab(info) {
     if (info.kind === 'scripts') return this.openScripts();
     if (info.kind === 'batch') return this.openBatch();
     if (info.kind === 'local') {
@@ -292,19 +320,19 @@ const App = {
       if (lv.term) t.whenReady.then(() => { t.dock.toggle(true); if (lv.hostHidden) t.dock.setHost(false); });
       return t;
     }
-    const p = (info.profile.temp ? Profiles.temps.get(info.profile.id) || info.profile : Profiles.byId(info.profile.id));
-    if (!p) return toast('서버 목록에서 삭제되어 다시 열 수 없습니다.', 'error');
+    const p = info.profile;
     if (info.kind === 'tail') return this.openTail({ ...info.src, profile: p });
     // 닫을 때 보이던 파일/터미널 모양 그대로
     const v = info.view || {};
     let tab;
     if (info.kind === 'term') {
-      tab = v.files ? this.openBoth(p, { remoteDir: v.filesDir }) : this.openTerminal(p);
+      tab = v.files ? this.openBoth(p, { remoteDir: v.filesDir, cwd: info.cwd }) : this.openTerminal(p, info.cwd);
     } else {
       tab = this.openFiles(p, { remoteDir: info.remoteDir });
       if (v.term) tab.dock.toggle(true);
     }
     if (v.hostHidden) tab.dock.setHost(false);
+    return tab;
   },
 
   tabList(e) {
@@ -318,6 +346,7 @@ const App = {
       })),
       '-',
       { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), disabled: !this.closedStack.length, action: () => this.reopenClosed() },
+      ...(TabSave.last ? [{ label: `지난번에 열어 둔 탭 ${TabSave.last.tabs.length}개 다시 열기`, action: () => TabSave.restore() }] : []),
       { label: '모두 닫기', action: () => this.closeTabs([...this.tabs]) },
     ]);
   },
@@ -331,6 +360,7 @@ const App = {
       if (this.active === this.split.left) this.split.left = tab; else this.split.right = tab;
     }
     this.active = tab;
+    TabSave.touch();
     this.layout();
     this.showBtn();
     $('#welcome').style.display = 'none';
@@ -346,6 +376,7 @@ const App = {
     tab.dotEl.className = 'tab-dot ' + (['scripts', 'batch', 'edit'].includes(tab.kind) ? 'hidden' : tab.state || '');
     if (tab.dock) tab.dock.syncView();
     Profiles.syncConn();
+    TabSave.touch();
   },
 
   async closeTab(tab, { noConfirm = false } = {}) {
@@ -468,16 +499,16 @@ const App = {
   },
 
   /** 한 탭에 터미널 + 파일. 터미널이 먼저 접속하고 파일은 이어서 (비밀번호를 한 번만 묻고, 틀린 비밀번호를 두 번 보내지 않게) */
-  openBoth(profile, { remoteDir } = {}) {
-    const t = this.addTab(new TerminalTab(profile));
+  openBoth(profile, { remoteDir, cwd } = {}) {
+    const t = this.addTab(new TerminalTab(profile, { cwd }));
     t.dock.startDir = remoteDir;
     t.dock.toggle(true);
     t.focusMain();
     return t;
   },
 
-  openTerminal(profile) {
-    return this.addTab(new TerminalTab(profile));
+  openTerminal(profile, cwd) {
+    return this.addTab(new TerminalTab(profile, { cwd }));
   },
 
   /** 원격 로그 실시간 보기 */
@@ -499,13 +530,33 @@ const App = {
   openScripts() {
     const ex = this.tabs.find((t) => t.kind === 'scripts');
     if (ex) return this.activate(ex);
-    this.addTab(new ScriptsTab());
+    return this.addTab(new ScriptsTab());
   },
 
   openBatch() {
     const ex = this.tabs.find((t) => t.kind === 'batch');
     if (ex) return this.activate(ex);
-    this.addTab(new BatchTab());
+    return this.addTab(new BatchTab());
+  },
+
+  /** 왼쪽 위 ⋯ 메뉴 */
+  menuItems() {
+    return [
+      { label: '서버 추가', key: Keys.label('app.newServer'), action: () => Profiles.edit(null) },
+      { label: '도움말 / 단축키', key: Keys.label('app.help'), action: () => Help.open() },
+      '-',
+      { label: '📥 다른 프로그램에서 가져오기 (PuTTY · WinSCP · FileZilla)…', action: () => Profiles.importApps() },
+      { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
+      { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
+      '-',
+      { label: '기억한 서버 확인 정보…', action: () => Profiles.knownHosts() },
+      { label: '⚙ 환경 설정', action: () => Settings.open() },
+      { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
+      State.info.canRemove && '-',
+      State.info.canRemove && { label: 'RemoteManager 제거…', danger: true, action: async () => {
+        if (await confirmBox('RemoteManager 제거', '프로그램을 끄고 제거 창을 엽니다. 아직 지워지는 것은 없습니다.\n\n저장한 서버 목록까지 지울지는 그 창에서 고릅니다.\n내 PC 와 서버에 있는 파일은 지우지 않습니다.', { ok: '끄고 제거 창 열기', careful: true })) await api.call('app:remove');
+      } },
+    ];
   },
 
   cycle(d) {
@@ -584,6 +635,7 @@ async function init() {
   $('#btnWelcomeLocal').addEventListener('click', () => App.openLocal());
   $('#btnScripts').addEventListener('click', () => App.openScripts());
   $('#btnSettings').addEventListener('click', () => Settings.open());
+  $('#btnFind').addEventListener('click', () => Everywhere.open('acts'));
   $('#btnTabList').addEventListener('click', (e) => App.tabList(e));
   makeSplitter($('#splitHandle'), {
     cursor: 'col-resize',
@@ -615,22 +667,7 @@ async function init() {
   $('#btnHelp').addEventListener('click', () => Help.open());
   $('#btnProfileMenu').addEventListener('click', (e) => {
     const r = e.target.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 2, [
-      { label: '서버 추가', key: Keys.label('app.newServer'), action: () => Profiles.edit(null) },
-      { label: '도움말 / 단축키', key: Keys.label('app.help'), action: () => Help.open() },
-      '-',
-      { label: '📥 다른 프로그램에서 가져오기 (PuTTY · WinSCP · FileZilla)…', action: () => Profiles.importApps() },
-      { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
-      { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
-      '-',
-      { label: '기억한 서버 확인 정보…', action: () => Profiles.knownHosts() },
-      { label: '⚙ 환경 설정', action: () => Settings.open() },
-      { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
-      State.info.canRemove && '-',
-      State.info.canRemove && { label: 'RemoteManager 제거…', danger: true, action: async () => {
-        if (await confirmBox('RemoteManager 제거', '프로그램을 끄고 제거 창을 엽니다. 아직 지워지는 것은 없습니다.\n\n저장한 서버 목록까지 지울지는 그 창에서 고릅니다.\n내 PC 와 서버에 있는 파일은 지우지 않습니다.', { ok: '끄고 제거 창 열기', careful: true })) await api.call('app:remove');
-      } },
-    ]);
+    showMenu(r.left, r.bottom + 2, App.menuItems());
   });
 
   // 사이드바 폭 조절
@@ -715,6 +752,7 @@ async function init() {
     toast(n.text, n.type === 'error' ? 'error' : 'ok', n.ms || 4000);
     if (n.refreshFs) { const t = FilesRegistry.get(n.refreshFs); if (t) t.remote.refresh(); }
   });
+  TabSave.start();
 }
 
 init();

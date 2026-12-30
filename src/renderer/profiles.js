@@ -70,6 +70,8 @@ const Profiles = {
       list.append(el('div.empty', '등록된 서버가 없습니다.', el('br'),
         el('button.btn.small', { style: { marginTop: '8px' }, onclick: () => this.edit(null) }, '＋ 서버 추가')));
     } else if (q && !list.childElementCount) {
+      const act = Everywhere.has(raw); // 서버 칸에 기능 이름을 친 것
+      if (act) list.append(el('button.btn.small.find-acts', { type: 'button', onclick: () => { $('#profileSearch').value = ''; this.render(); Everywhere.open('acts', raw); } }, `🔍 기능에서 "${raw}" 찾기`));
       list.append(el('div.empty', '맞는 서버가 없습니다.', el('div.small', { style: { marginTop: '6px' } }, '바로 연결하려면 사용자@주소 로 입력하세요.', el('br'), '예) root@192.168.0.10')));
     }
     // 고른 서버는 [연결] 버튼이 늘 보인다. 고른 적이 없으면 맨 위 서버
@@ -84,6 +86,7 @@ const Profiles = {
     this.syncConn();
     const n = State.profiles.length;
     for (const id of ['#btnWelcomeAdd', '#btnWelcomeImport', '#welcomeStepAdd']) $(id).style.display = n ? 'none' : '';
+    for (const id of ['#btnBatch', '#btnScripts']) $(id).classList.toggle('hidden', !n); // 서버가 있어야 쓸 수 있는 것
     this.renderHome();
   },
 
@@ -137,7 +140,7 @@ const Profiles = {
     $('#welcomeServers').replaceChildren(...list.map((p, i) => el('div.home-srv', { dataset: { id: p.id }, ondblclick: () => this.connectDefault(p) },
       el('span.dot', { style: { background: p.color || '#5b8def' } }),
       el('div.pinfo', el('div.pname', p.name || p.host), el('div.psub', this.addrOf(p))),
-      el('button.btn' + (i ? '' : '.primary'), { type: 'button', onclick: () => this.connectDefault(p), ondblclick: (e) => e.stopPropagation() }, '연결'))));
+      el('button.btn' + (i || TabSave.last ? '' : '.primary'), { type: 'button', onclick: () => this.connectDefault(p), ondblclick: (e) => e.stopPropagation() }, '연결'))));
   },
   recent() { try { return JSON.parse(localStorage.getItem('recentServers')) || []; } catch (_) { return []; } },
   /** 서버를 열 때마다 맨 앞에 기억 */

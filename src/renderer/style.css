@@ -217,6 +217,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #tabstrip { display: flex; background: var(--bg2); flex: none; min-width: 0; }
 #tabbar { display: flex; background: var(--bg2); min-height: 2.6rem; overflow-x: auto; overflow-y: hidden; flex: 1; min-width: 0; }
+#btnFind { flex: none; align-self: center; margin-left: 6px; white-space: nowrap; }
 #btnTabList { flex: none; align-self: center; margin: 0 4px; }
 .tab-pin { display: none; font-size: .75rem; }
 .tab.here { animation: tab-here .45s 2; }
@@ -266,6 +267,12 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .welcome-have:empty { display: none; }
 #welcomeServers { width: min(420px, 100%); margin-bottom: 10px; }
 #welcomeServers:empty { display: none; }
+#welcomeTabs { width: min(420px, 100%); margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--accent2); border-radius: 8px; background: var(--bg2); text-align: left; }
+#welcomeTabs:empty { display: none; }
+.wt-text b { color: var(--fg); }
+.wt-names { margin: 3px 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.find-acts { display: block; margin: 12px auto 0; max-width: 92%; overflow: hidden; text-overflow: ellipsis; }
 .home-srv { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 16px; margin-bottom: 6px; text-align: left; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .home-srv .dot { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; height: auto; border-radius: 0; margin: 0; }
 .home-srv .pinfo { flex: 1; min-width: 0; }
@@ -1140,6 +1147,14 @@ li.CodeMirror-hint-active { background: var(--sel-focus); color: var(--fg); }
 .clip-bar .btn { flex: none; }
 .clip-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-weight: 600; }
 .clip-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 압축하기·풀기: 진행 줄과 창 (archive.js) */
+.arc-bar { position: relative; }
+.arc-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; }
+.arc-prog i { display: block; width: 0; height: 100%; background: var(--accent); }
+.arc-bar.busy .arc-prog i { width: 25% !important; animation: arc-run 1.2s linear infinite; }
+@keyframes arc-run { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+.arc-ext { flex: none; color: var(--fg2); }
+.arc-pw.hidden { display: none; }
 .frow.cut > * { opacity: .45; }
 /* 끌다가 폴더 위에 멈춤: 다 차면 그 폴더가 열린다 (FileDrag.SPRING) */
 .springing { background-image: linear-gradient(color-mix(in srgb, var(--accent) 45%, transparent), color-mix(in srgb, var(--accent) 45%, transparent)) !important; background-repeat: no-repeat !important; background-size: 0 100%; animation: springing .65s .15s linear both; }

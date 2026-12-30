@@ -38,6 +38,7 @@
     <main id="main">
       <div id="tabstrip">
         <div id="tabbar"></div>
+        <button class="btn small" id="btnFind" title="하고 싶은 일을 치면 찾아서 바로 실행합니다 (비교, 인코딩, 비밀번호 …)&#10;Shift 를 두 번 눌러도 열립니다">🔍 기능 찾기</button>
         <button class="icon-btn" id="btnTabList" title="열린 탭 목록 / 닫은 탭 다시 열기 / 모두 닫기">⌄</button>
       </div>
       <div id="tabviews">
@@ -45,6 +46,7 @@
         <div id="welcome" class="welcome">
           <h1>RemoteManager</h1>
           <p>서버에 접속해 명령을 실행하고 파일을 주고받습니다. <span class="muted">SSH · SFTP · FTP · S3 · WebDAV</span></p>
+          <div id="welcomeTabs"></div>
           <p id="welcomeHave" class="welcome-have"></p>
           <div id="welcomeServers"></div>
           <div class="welcome-btns">
@@ -139,6 +141,7 @@
   <script src="terminal.js"></script>
   <script src="pathcomplete.js"></script>
   <script src="sendto.js"></script>
+  <script src="archive.js"></script>
   <script src="match.js"></script>
   <script src="files.js"></script>
   <script src="backups.js"></script>
@@ -165,6 +168,7 @@
   <script src="bookmarks.js"></script>
   <script src="deploy.js"></script>
   <script src="scripts.js"></script>
+  <script src="tabsave.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

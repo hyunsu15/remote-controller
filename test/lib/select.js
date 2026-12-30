@@ -9,17 +9,19 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const SRC = {
   'renderer/batch.js': ['polish', 'novice'], 'renderer/address.js': ['cloud', 'edit', 'ux'], 'renderer/bookmarks.js': ['main', 'local'],
   'renderer/dock.js': ['open', 'main', 'ux', 'sync'], 'renderer/files.js': ['welcome', 'daily', 'novice', 'cloud', 'edit', 'editor', 'backups', 'open', 'xfer', 'safe', 'main', 'sync', 'local', 'ux'],
-  'renderer/editor.js': ['editor', 'editassist'], 'renderer/editassist.js': ['editor'], 'renderer/editlang.js': ['editassist', 'editor'], 'renderer/editrun.js': ['editassist'], 'renderer/drafts.js': ['editassist', 'editor'], 'renderer/everywhere.js': ['editassist'], 'renderer/diffview.js': ['editor', 'backups', 'compare'], 'renderer/compare.js': ['compare'], 'renderer/sendto.js': ['move', 'movepc', 'local'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['novice', 'backups', 'xfer', 'sync'],
+  'renderer/editor.js': ['editor', 'editassist'], 'renderer/editassist.js': ['editor'], 'renderer/editlang.js': ['editassist', 'editor'], 'renderer/editrun.js': ['editassist'], 'renderer/drafts.js': ['editassist', 'editor'], 'renderer/everywhere.js': ['tabsave', 'editassist'], 'renderer/diffview.js': ['editor', 'backups', 'compare'], 'renderer/compare.js': ['compare'], 'renderer/sendto.js': ['move', 'movepc', 'local'], 'renderer/deploy.js': ['deploy'], 'renderer/backups.js': ['novice', 'backups', 'xfer', 'sync'],
   'renderer/keys.js': ['editassist', 'daily', 'novice', 'term', 'first', 'safe', 'localterms'], 'renderer/localfiles.js': ['local', 'localterms', 'main', 'movepc', 'compare'], 'renderer/localterm.js': ['local', 'localterms'],
   'renderer/openwith.js': ['edit', 'editor', 'main'], 'renderer/pathcomplete.js': ['main'], 'renderer/preview.js': ['polish', 'main'],
-  'renderer/profiles.js': ['welcome', 'novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['connect', 'main', 'term'],
+  'renderer/profiles.js': ['welcome', 'novice', 'cloud', 'connect', 'dialog', 'ux', 'safe', 'polish', 'first', 'sync', 'main'], 'renderer/pwchange.js': ['autopw', 'connect', 'open', 'main', 'term'],
   'renderer/quickopen.js': ['main', 'editassist'], 'renderer/match.js': ['daily', 'editassist'], 'renderer/procs.js': ['procs'], 'main/procs.js': ['procs'], 'renderer/autorefresh.js': ['autorefresh', 'local', 'daily'], 'main/localwatch.js': ['autorefresh'], 'renderer/scripts.js': ['novice', 'deploy', 'safe', 'connect', 'main'], 'renderer/search.js': ['main', 'editassist'],
   'renderer/settings.js': ['editassist', 'novice', 'light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['welcome', 'daily', 'light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'], 'main/taskbar.js': ['xfer'],
+  'renderer/archive.js': ['archive'], 'main/archive.js': ['archive'], 'main/localarchive.js': ['archive'], 'main/serverarchive.js': ['archive'],
+  'renderer/tabsave.js': ['tabsave', 'open', 'main'],
   'renderer/transfers.js': ['daily', 'backups', 'xfer', 'connect', 'first'],
   'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor', 'editassist'], 'main/drafts.js': ['editassist', 'editor'], 'main/editrun.js': ['editassist'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
   'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/s3fs.js': ['cloud'], 'main/webdavfs.js': ['cloud'], 'main/cloudhttp.js': ['cloud'], 'main/sigv4.js': ['cloud'], 'main/xml.js': ['cloud'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],
-  'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['connect', 'main', 'term'], 'main/scheduler.js': ['deploy', 'main'], 'main/scripts.js': ['deploy', 'safe', 'main'],
+  'main/opener.js': ['main', 'edit'], 'main/pwchange.js': ['autopw', 'connect', 'main', 'term'], 'main/pwrotate.js': ['autopw'], 'main/scheduler.js': ['deploy', 'main'], 'main/scripts.js': ['deploy', 'safe', 'main'],
   'main/search.js': ['main'], 'main/sync.js': ['sync', 'compare'], 'main/localcompare.js': ['compare'], 'main/tail.js': ['main'], 'main/transfer.js': ['move', 'backups', 'deploy', 'xfer', 'sync', 'main', 'connect'],
 };
 

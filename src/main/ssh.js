@@ -42,8 +42,8 @@ function letGo(conn) { conn.rmUsers = (conn.rmUsers || 1) - 1; if (conn.rmUsers 
  * 연결을 끊으면 남은 후보로 다시 접속한다. 성공한 후보는 conn.authCandidate 에 기록되고 ctx.onAuth 로 알린다.
  * @param profile  비밀값 포함 프로파일 (getFull 결과)
  * @param ctx      { knownHosts, askHostKey(info) => Promise<boolean>, onAuth?(profile, candidate),
- *                   askPwChange?({profile, text}) => Promise<{next, current?}|null>  (서버가 로그인 중에 비밀번호 변경을 요구할 때),
- *                   onPwChanged?(profile, answer) }
+ *                   askPwChange?({profile, text, current, again: 앞의 답이 거절됨}) => Promise<{next, current?}|{error}|null>  (서버가 로그인 중에 비밀번호 변경을 요구할 때),
+ *                   onPwChanged?(profile, answer), onPwChangeFailed?(profile, answer) }
  */
 async function connectSSH(profile, ctx) {
   if (profile.protocol && profile.protocol !== 'ssh') throw new Error('SSH 서버가 아니라 명령을 실행할 수 없습니다.');
@@ -92,10 +92,12 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
     let keyPending = !!privateKey;
     let authPhase = false;
     let changeAns = null;     // 로그인 중 비밀번호 변경 답 (새 비밀번호)
+    let gaveNew = false;      // 그 답을 '새 비밀번호' 질문에 이미 냈는지
     const done = (r) => {
       if (settled) return;
       settled = true;
       if (!r.conn) { try { conn.end(); } catch (_) {} }
+      if (!r.conn && changeAns && ctx.onPwChangeFailed) { try { ctx.onPwChangeFailed(profile, changeAns); } catch (_) {} }
       resolve({ ...r, next: idx, authPhase });
     };
 
@@ -112,13 +114,16 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
         if (k === 'current' && ans.current) return ans.current;
         return pw;
       }));
-      if (changeAns) return answer(changeAns); // 새 비밀번호와 확인을 따로 묻는 서버
+      const asksNew = prompts.some((p) => pwc.classifyPrompt(p.prompt) === 'new');
+      if (changeAns && !(asksNew && gaveNew)) { gaveNew = gaveNew || asksNew; return answer(changeAns); } // 새 비밀번호와 확인을 따로 묻는 서버
+      const again = !!changeAns; // 새 비밀번호를 또 물음 = 앞에서 낸 것이 거절됨
       if (!ctx.askPwChange) return finish(prompts.map(() => '')); // 예약 실행 등: 물어볼 사람이 없음 → 실패
       clearTimeout(conn._readyTimeout); // 사람이 입력하는 동안 접속 시간 초과(20초)로 끊기지 않게
       const text = [name, instructions, ...prompts.map((p) => p.prompt)].filter(Boolean).join('\n');
-      ctx.askPwChange({ profile, text, kind: 'kbd' }).then((ans) => {
-        if (!ans || !ans.next) { done({ error: new Error('인증 실패: 서버가 비밀번호 변경을 요구했지만 취소했습니다.') }); return finish(prompts.map(() => '')); }
+      ctx.askPwChange({ profile, text, kind: 'kbd', current: pw, again }).then((ans) => {
+        if (!ans || !ans.next) { done({ error: new Error((ans && ans.error) || '인증 실패: 서버가 비밀번호 변경을 요구했지만 취소했습니다.') }); return finish(prompts.map(() => '')); }
         changeAns = ans;
+        gaveNew = asksNew;
         answer(ans);
       }, () => finish(prompts.map(() => '')));
     };
@@ -127,8 +132,8 @@ function connectOnce(profile, ctx, cands, startIdx, privateKey) {
     conn.on('change password', (prompt, change) => {
       if (!ctx.askPwChange || !current) { done({ error: new Error('인증 실패: 서버가 비밀번호 변경을 요구합니다. (' + (prompt || '') + ')') }); return; }
       clearTimeout(conn._readyTimeout);
-      ctx.askPwChange({ profile, text: prompt || 'Password change requested', kind: 'passwd-req' }).then((ans) => {
-        if (!ans || !ans.next) { done({ error: new Error('인증 실패: 서버가 비밀번호 변경을 요구했지만 취소했습니다.') }); return; }
+      ctx.askPwChange({ profile, text: prompt || 'Password change requested', kind: 'passwd-req', current: current.password, again: !!changeAns }).then((ans) => {
+        if (!ans || !ans.next) { done({ error: new Error((ans && ans.error) || '인증 실패: 서버가 비밀번호 변경을 요구했지만 취소했습니다.') }); return; }
         changeAns = ans;
         conn.config.username = profile.username || '';
         conn.config.password = ans.current || current.password; // ssh2 가 이 값을 예전 비밀번호로 보낸다
@@ -325,8 +330,8 @@ class TerminalSession {
   }
 
   /** 이 셸에 떠 있는 passwd 대화(로그인 직후 강제 변경)에 자동 응답 */
-  async changePassword({ current, next, onStatus }) {
-    const ch = new pwc.PwChanger({ current, next, onStatus, write: (x) => this.write(x) });
+  async changePassword({ current, next, more, onStatus }) {
+    const ch = new pwc.PwChanger({ current, next, more, onStatus, write: (x) => this.write(x) });
     this.pwText = '';
     await this.runAutomation(ch);
     return ch.result;
