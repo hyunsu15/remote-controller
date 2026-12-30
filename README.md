@@ -297,6 +297,11 @@ git push origin main v1.5.0-beta.1
 - 다른 계정이 실행한 것은 보기만 합니다. ⚙ 설정 → 연결 · 터미널에서 **sudo 사용**을 켜면 멈추거나 출력을 볼 수 있습니다 (기본은 꺼짐). sudo 비밀번호는 접속해 있는 동안만 기억합니다
 
 ### 📜 로그 실시간 보기 (tail -f)
+### 🕒 최근 바뀐 파일
+- 서버 폴더의 빈 곳이나 폴더를 우클릭(**더보기**) → **최근 바뀐 파일…**, 또는 **⋯ 파일 더보기**: 하위 폴더까지 뒤져 **1시간 / 오늘 / 어제부터 / 7일** 안에 바뀐 파일을 새것부터 시각·크기·소유자와 함께 보여 줍니다 (SSH). 누르면 그 파일로 이동합니다
+- 로그(`*.log`, `*.log.*`)와 `.git`·`node_modules` 는 뺍니다 (로그는 켤 수 있음). 500개까지, 25초까지만 찾고 다 찾지 못했으면 알립니다. 다른 디스크로 이어진 폴더는 보지 않습니다
+- 수정 시각으로 찾으므로, 압축을 풀거나 복사하면서 예전 시각을 그대로 가져온 파일은 나오지 않습니다
+
 - 서버 파일 우클릭 / 미리보기 → **"📜 실시간 보기"**: 새 탭에서 `tail -F`로 새로 쌓이는 줄을 바로 보여 줍니다 (SSH)
 - **필터**(일치하는 줄만, `/ERROR|WARN/` 정규식), **강조 단어**(쉼표로 여러 개), ERROR/WARN 줄 색, **⏸ 일시정지**(그동안 온 줄 수 표시, `Space`)
 - 위로 스크롤하면 자동 스크롤을 멈추고 **▼ 새 줄 N개** 버튼이 뜹니다 (`End`로 맨 아래)
@@ -593,6 +598,8 @@ src/renderer/autorefresh.js  저절로 새로 고침 (src/main/localwatch.js 가
 src/renderer/editor.js  내장 편집기 탭 · diffview.js 두 내용 비교 창 · compare.js 파일·폴더 비교
 src/renderer/editassist.js 편집기의 편한 기능 · editlang.js 언어별 규칙 · editrun.js 실행 칸 · drafts.js 임시 보관 · everywhere.js 통합 검색
 src/renderer/serverpick.js 여러 서버 고르기 (일괄 명령, 스크립트)
+src/renderer/termlinks.js 터미널의 파일:줄 을 Ctrl+클릭으로 편집기에서 열기
+src/renderer/recent.js  최근 바뀐 파일 찾기 (서버 폴더 아래)
 src/renderer/backups.js 이전 버전·삭제한 파일 창 · deploy.js 배포 도우미
 src/renderer/*          화면 (서버·비밀번호 목록, 설정, 터미널, 파일 관리자, 파일 찾기, 전송, 일괄 명령, 스크립트, 비밀번호 변경, 로그 보기)
 ```

@@ -544,6 +544,7 @@ function registerIpc() {
   });
   handle('fs:setEncoding', (id, e) => { const f = getFs(id); f.setEncoding(e); return f.encInfo(); });
   handle('fs:index', (id, dir) => getFs(id).index(dir));
+  handle('fs:recent', (id, dir, opts) => getFs(id).recent(dir, opts));
   /** 폴더 비교 (읽기만). token 으로 진행 상황을 보내고 멈춘다 */
   const syncStop = new Set();
   const syncTell = (token) => { let last = 0; return (p) => { if (Date.now() - last < 150) return; last = Date.now(); send('sync:progress', token, p); }; };

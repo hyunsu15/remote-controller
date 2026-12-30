@@ -858,6 +858,7 @@ class Pane {
         this.tab.canChmod !== false && { label: '권한 변경 (chmod)', action: () => this.chmod() },
         one && one.isDir && { label: '🕘 이 폴더의 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this.tab, dir) },
         one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, dir) },
+        one && one.isDir && this.tab.isSSH && { label: '🕒 이 폴더에서 최근 바뀐 파일…', action: () => Recent.open(this, dir) },
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
     ] : [
@@ -865,6 +866,7 @@ class Pane {
       '-',
       { label: '🔍 이름으로 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
       this.tab.isSSH && { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
+      this.tab.isSSH && { label: '🕒 최근 바뀐 파일…', action: () => Recent.open(this, this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
@@ -1471,6 +1473,7 @@ class FilesTab {
     const items = L ? L.menuItems('files') : [];
     return [
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      this.isSSH && { label: '🕒 서버에서 최근 바뀐 파일…', action: () => Recent.open(this.remote, this.remote.cwd) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
       ...(this.isSSH ? [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },

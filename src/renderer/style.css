@@ -568,6 +568,11 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .qo-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
 .qo-item.active { background: var(--sel-focus); }
 .qo-item .qo-name { font-weight: 600; }
+.rc-item > .rc-at { flex: none; font-family: var(--mono); font-size: .85rem; }
+.rc-item > .rc-size { flex: none; width: 5.2rem; text-align: right; font-size: .85rem; color: var(--fg2); }
+.rc-item > .rc-own { flex: none; min-width: 4.5rem; font-size: .85rem; color: var(--fg2); }
+.rc-item > .qo-path { flex: 1; }
+.rc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .qo-item .qo-path { color: var(--fg2); font-size: .88rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
 
 /* ---------- 컨텍스트 메뉴 / 토스트 ---------- */
@@ -1027,15 +1032,15 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .tail-out .tl.warn { color: #e3b341; }
 .tail-out .tl.mark { color: var(--muted, #888); font-style: italic; }
 .tail-out mark { background: #f2cc60; color: #000; border-radius: 2px; padding: 0; line-height: 1; }
+.tail-out .tl.near { opacity: .62; }
+.tail-out .tl.gap { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 3px; }
+.tail-out .tl.bell { box-shadow: -4px 0 0 #f2cc60; }
+.tail-bell { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tail-new { position: absolute; right: 22px; bottom: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
 .tail-new.hidden { display: none; }
 .tail-foot { flex: none; display: flex; gap: 16px; padding: 2px 10px; border-top: 1px solid var(--line); background: var(--bg2); }
 .xfer-route { margin: 8px 0; font-size: 1.02rem; }
 .relay-list { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; max-height: 16em; overflow: auto; }
-.tail-out .tl.near { opacity: .62; }
-.tail-out .tl.gap { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 3px; }
-.tail-out .tl.bell { box-shadow: -4px 0 0 #f2cc60; }
-.tail-bell { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relay-pick { margin-top: 2px; padding: 4px 6px; border-radius: 4px; }
 .relay-pick:hover { background: var(--bg2); }
 .tab.spring { outline: 2px dashed var(--accent); outline-offset: -2px; }
