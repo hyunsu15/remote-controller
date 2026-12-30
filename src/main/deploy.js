@@ -524,7 +524,8 @@ class DeployRuns {
       }
     }
     const locals = steps.map((s, i) => ({ cmd: s.arg, once: i < prep, local: s.t === 'local' })).filter((x) => x.local && !cdTarget(x.cmd)).map(({ cmd, once }) => ({ cmd, once }));
-    return { deploy: isDeploy(steps), oneByOne: oneByOne(script, steps), uploads: [...uploads.values()], locals, asks: asksOf(script) };
+    return { deploy: isDeploy(steps), oneByOne: oneByOne(script, steps), uploads: [...uploads.values()], locals, asks: asksOf(script),
+      blind: !script.failStop && steps.some((s) => s.t === 'cmd') }; // 명령이 실패해도 모르고 지나간다
   }
 
   /** 서버 여러 곳의 실행을 시작한다고 적어 둔다. 서버마다 target() 으로 실행하고, 다 끝나면 finish() */

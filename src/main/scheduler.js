@@ -34,6 +34,7 @@ function nextRun(sch, from = Date.now()) {
   if (sch.type === 'once') {
     const t = Date.parse(sch.at);
     if (isNaN(t) || (sch.lastRun && sch.lastRun >= t)) return null;
+    if (sch.since && sch.since > t + 60000) return null; // 저장할 때 이미 지난 시각
     return t;
   }
   const hm = parseHM(sch.time);

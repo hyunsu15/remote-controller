@@ -202,9 +202,9 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
       const [id] = tm.enqueue(su, { sessId: 's', direction: 'down', items: [{ path: '/it3', name: 'it3', isDir: true }], destDir: dst });
       tm._firstId = id;
     });
-    // 첫 실행은 skip 정책 → 받다 만 big.bin 도 건너뜀. 실패한 것처럼 표시하고 다시 하기
+    // 첫 실행은 skip 정책 → 아무것도 받지 않음. 실패한 것처럼 표시하고 다시 하기
     const first = done.jobs.get(done._firstId);
-    first.status = 'error';
+    first.status = 'error'; const half = path.join(dst, 'it3', 'big.bin'); first.sent.delete(half); done.half.add(done.fileKey(first, half)); // big.bin 을 받다가 끊긴 것으로
     const fin = new Promise((resolve) => { done.send = (ch) => { if (ch === 'xfer:finished') resolve(done.list()[0]); }; });
     done.retry(done._firstId, su, 's');
     const j = await fin;
@@ -223,6 +223,8 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
     assert.strictEqual(nextRun({ enabled: true, type: 'interval', every: 30, since: base - 45 * 60000 }, base), base + 15 * 60000);
     assert.strictEqual(nextRun({ enabled: true, type: 'once', at: '2026-12-17T12:00' }, base), new Date(2026, 11, 17, 12, 0).getTime());
     assert.strictEqual(nextRun({ enabled: true, type: 'once', at: '2026-12-17T12:00', lastRun: base + 999999999 }, base), null);
+    assert.strictEqual(nextRun({ enabled: true, type: 'once', at: '2026-12-17T09:00', since: base }, base), null); // 저장할 때 이미 지난 시각
+    assert.strictEqual(nextRun({ enabled: true, type: 'once', at: '' }, base), null);
     assert.strictEqual(nextRun({ enabled: false, type: 'daily', time: '09:00' }, base), null);
     assert.strictEqual(nextRun({ enabled: true, type: 'weekly', time: '09:00', days: [] }, base), null);
   });
@@ -257,6 +259,11 @@ for (let i = 0; i < BIG; i++) bigBuf[i] = (i * 31 + (i >> 9)) & 0xff;
     assert.ok(ran && ran[1].status === 'ok', JSON.stringify(ran));
     assert.strictEqual(items[0].schedule.enabled, false);
     assert.ok(!sc.next.has('s2'));
+  });
+  await t('명령이 실패하면 멈추기: 켜면 종료 코드를 보고, 끄면 전처럼 지나감', async () => {
+    const it = (o) => ({ id: 'f', name: '재시작', kind: 'remote', content: 'uptime\nfail 3\nwhoami', useDefault: true, responders: [], targets: ['a'], ...o });
+    const { sc } = mkSched([], { a: P(S.port(2222), 'ssh', 'utf8') }), off = await sc.run(it({}), 'manual'), on = await sc.run(it({ failStop: true }), 'manual'), ok = await sc.run(it({ failStop: true, content: 'uptime\nwhoami' }), 'manual');
+    assert.deepStrictEqual([off.status, on.status, ok.status], ['ok', 'error', 'ok']); assert.strictEqual(on.runs[0].message, '명령이 실패했습니다 (종료 코드 3): fail 3'); assert.ok(!/명령: whoami/.test(on.runs[0].output)); assert.ok(/명령: whoami/.test(ok.runs[0].output));
   });
   await t('1시간 넘게 놓친 예약은 건너뜀', async () => {
     const items = [{ id: 's3', name: '놓침', kind: 'remote', content: 'x', targets: ['a'], schedule: { enabled: true, type: 'daily', time: '00:00' } }];

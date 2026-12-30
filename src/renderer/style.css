@@ -665,7 +665,7 @@ body.toast-up #toasts { top: 16px; bottom: auto; } /* 떠 있는 창의 버튼(�
 .sc-editor { padding: 10px 14px; overflow-y: auto; flex: 1 1 55%; min-height: 0; }
 .sc-editor .form-label { width: 96px; }
 .sc-actions { position: sticky; bottom: -10px; z-index: 2; margin: 10px -14px -10px; padding: 8px 14px 10px; background: var(--bg); border-top: 1px solid var(--line); } /* 스크롤해도 [실행]·[저장] 은 늘 보이게 */
-.sc-content { min-height: 180px; height: clamp(180px, calc(100vh - 550px), 260px); font-size: .96rem; }
+.sc-content { min-height: 180px; height: clamp(180px, calc(100vh - 576px), 260px); font-size: .96rem; }
 .sc-run-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--bg2); }
 .sc-out { flex: 1 1 45%; min-height: 120px; background: var(--term-bg); padding: 4px 0 0 6px; }
 .resp-table { width: 100%; border-collapse: collapse; }
