@@ -4,7 +4,7 @@
 const LIVE = ['queued', 'running'];
 
 const NOBAK_TIP = '이전 내용을 보관하지 못한 파일을 보관하지 않고 덮어쓰거나 지웁니다. 그 파일은 되돌릴 수 없습니다';
-const RETRY_TIP = '받다 만 파일은 이어서 받고, 다 받은 파일은 건너뜁니다. 서버 연결이 끊겼으면 먼저 다시 연결합니다';
+const RETRY_TIP = '끝낸 파일은 건너뛰고, 보내다 만 파일은 이어서 보냅니다. 나머지는 처음에 고른 대로 하고, 고르지 않았으면 다시 묻습니다. 서버 연결이 끊겼으면 먼저 다시 연결합니다';
 
 /** 새 이름으로 저장했으면 "todo.txt → todo (1).txt" */
 const jobName = (j) => (j.savedAs ? `${j.name} → ${j.savedAs}` : j.name);
@@ -198,9 +198,10 @@ const Transfers = {
         el('div.xsub.muted', j.status === 'error' ? el('span.err', { title: j.error }, j.error) :
           j.status === 'running' && j.current ? j.current : `→ ${j.destDir}`)),
       el('div.xprog', el('div.bar', el('div.fill', { style: { width: pct.toFixed(1) + '%' } })),
-        el('div.xnums.muted', (j.direction === 'scopy' && !j.totalBytes ? fmtSize(j.doneBytes) : `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}`) +
+        el('div.xnums.muted', { onmouseenter: (e) => { e.currentTarget.title = e.currentTarget.textContent; } }, (j.direction === 'scopy' && !j.totalBytes ? fmtSize(j.doneBytes) : `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}`) +
           ((j.files > 1 || j.isDir) && !(j.direction === 'scopy' && !j.viaPc) ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
-          (j.skipped ? `  ·  건너뜀 ${j.skipped}` : '') +
+          (j.already ? `  ·  전에 보냄 ${j.already}` : '') +
+          (this.left(j) ? `  ·  건너뜀 ${this.left(j)}` : '') +
           (j.renamed && !j.savedAs ? `  ·  새 이름으로 ${j.renamed}` : '') +
           (j.deleted ? `  ·  삭제 ${j.deleted}` : '') +
           (j.changed ? `  ·  비교 뒤 바뀌어 그대로 둠 ${j.changed}` : '') +
@@ -252,6 +253,9 @@ const Transfers = {
     ]));
   },
 
+  /** 같은 이름이 있어 건너뛴 파일 수 (다시 시도할 때 이미 보내 둔 것과, 비교한 뒤 바뀐 것은 빼고) */
+  left(j) { return Math.max(0, (j.skipped || 0) - (j.already || 0) - (/^폴더 동기화/.test(j.name) ? j.changed || 0 : 0)); },
+
   /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 알리지 않는다 */
   tellDone(j) {
     const key = [j.tabUid, j.direction, j.destDir].join('|');
@@ -277,22 +281,41 @@ const Transfers = {
       return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000, true);
     }
     if (done.length) {
-      const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
+      const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? this.syncName(done[0]) : `${jobName(done[0])} ${what}`;
       const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs, binned = done.reduce((n, x) => n + (x.binned || 0), 0);
-      const text = `✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}${binned ? `\n${done.length === 1 && !done[0].isDir ? '있던 파일은' : `있던 파일 ${binned}개는`} 휴지통에 있습니다.` : ''}`;
+      const inner = done.reduce((n, x) => n + this.left(x), 0), moved = done.reduce((n, x) => n + (x.changed || 0), 0); // 폴더 안에서 건너뛴 것, 비교한 뒤 바뀐 것
+      const kept = [skip.length && `${skip.length}개 건너뜀`, inner && `${skip.length ? '폴더 안의 ' : ''}파일 ${inner}개 건너뜀 (같은 이름이 있음)`, moved && `${moved}개는 비교한 뒤 바뀌어 그대로 둠`].filter(Boolean);
+      const type = moved ? 'info' : 'ok', slow = inner || moved ? 9000 : 0;
+      const text = `${moved ? '⚠' : '✔'} ${name} 완료${kept.length ? ` · ${kept.join(' · ')}` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}${binned ? `\n${done.length === 1 && !done[0].isDir ? '있던 파일은' : `있던 파일 ${binned}개는`} 휴지통에 있습니다.` : ''}`;
       if (done[0].out) {
         const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label);
-        const t = toast([text, el('div.toast-btns', B('폴더 열기', () => this.reveal(done[0])), done.length === 1 && !done[0].isDir && done[0].out !== done[0].destDir ? B('파일 열기', () => this.openFile(done[0])) : null)], 'ok', 7000);
+        const t = toast([text, el('div.toast-btns', B('폴더 열기', () => this.reveal(done[0])), done.length === 1 && !done[0].isDir && done[0].out !== done[0].destDir ? B('파일 열기', () => this.openFile(done[0])) : null)], type, slow || 7000);
         return t;
       }
       const pane = j.direction === 'scopy' && (FilesTabs.get(j.tabUid) || {}).remote;
-      if (!pane || pane.cwd === j.destDir) return toast(text, 'ok', renamed ? 5000 : 2500);
-      const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); pane.go(j.destDir); } }, '그 폴더 열기'))], 'ok', 7000);
+      if (!pane || pane.cwd === j.destDir) return toast(text, type, slow || (renamed ? 5000 : 2500));
+      const t = toast([text, el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => { t.remove(); pane.go(j.destDir); } }, '그 폴더 열기'))], type, slow || 7000);
       return t;
     }
     const not = { up: '올리지', down: '받지', scopy: '복사하지' }[j.direction] || '보내지';
+    if (skip.length === 1 && skip[0].changed) return toast(`⚠ ${skip[0].changed}개는 비교한 뒤 바뀌어 ${not} 않았습니다. 다시 비교해 보세요.`, 'info', 9000);
     if (skip.length) toast(`${skip.length > 1 ? `${skip.length}개는` : `${jobName(skip[0])} ${skip[0].isDir ? '폴더는' : '파일은'}`} ${not} 않았습니다. 같은 이름이 이미 있습니다.`, 'info', 6000);
   },
+
+  /** 동기화한 것: 하려던 수가 아니라 실제로 한 수 */
+  syncName(j) {
+    const did = [j.filesDone && `${j.direction === 'up' ? '업로드' : '다운로드'} ${j.filesDone}개`, j.deleted && `삭제 ${j.deleted}개`].filter(Boolean).join(', ');
+    return did ? `폴더 동기화 — ${did}` : j.changed ? '폴더 동기화' : j.name;
+  },
+
+  /** 이 파일 화면들을 닫으면 멈추는 전송 (그 서버로 보내거나, 그 서버에서 읽는 것) */
+  of(files) { return this.activeJobs.filter((j) => !isLocalJob(j) && files.some((f) => f && (j.tabUid === f.uid || (f.fsId && j.srcSessId === f.fsId)))); },
+  stopNote(files) {
+    const a = this.of(files.filter(Boolean));
+    return a.length ? `⚠ 아직 끝나지 않은 전송 ${a.length}개가 ${hot('중간에 멈춥니다')}: ${a.slice(0, 3).map((j) => j.name).join(', ')}${a.length > 3 ? ' …' : ''}${a.some((j) => j.direction !== 'down') ? '\n서버에 앞부분만 올라간 파일이 남을 수 있습니다.' : ''}` : '';
+  },
+  /** 닫기 전에: 진행 중인 전송이 있으면 묻는다 */
+  async okToStop(files, title = '탭 닫기') { const note = this.stopNote(files); return !note || confirmBox(title, note + '\n\n그래도 닫을까요?', { ok: '멈추고 닫기', cancel: '계속 전송', danger: true }); },
 
   /** 실패·취소한 것들을 다시 (opts.noBackup: 이전 내용을 보관하지 못한 파일은 보관하지 않고). 서버 연결이 끊겼으면 연결부터 한다. 못 한 것은 그대로 남기고 이유를 한 번만 알린다 */
   async retry(jobs, opts) {

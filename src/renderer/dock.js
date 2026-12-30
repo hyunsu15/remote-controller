@@ -336,7 +336,7 @@ class Dock {
   }
 
   async close() {
-    if (!this.panel) return;
+    if (!this.panel || (this.panel instanceof FilesTab && !(await Transfers.okToStop([this.panel], '파일 연결 끊기'))) || !this.panel) return;
     const p = this.panel;
     this.panel = null;
     this.pendingCd = null;

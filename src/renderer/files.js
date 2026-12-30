@@ -1854,7 +1854,8 @@ class FilesTab {
     this.remote.setBusy(null);
   }
 
-  async onClose() {
+  async onClose(noConfirm) {
+    if (!noConfirm && !(await Transfers.okToStop([this]))) return false;
     this.retry.stop();
     if (!this.editsTold) { const note = await Edits.note([this]); if (note) toast(note, 'info', 9000); }
     FilesTabs.delete(this.uid);

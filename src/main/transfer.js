@@ -81,7 +81,7 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, redo, sending, backs, agreed, ...rest } = job;
+    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, redo, sending, backs, agreed, sent, ...rest } = job;
     rest.canUndo = !!(undo && (undo.created.length || undo.moved.length)) && !job.undone;
     return rest;
   }
@@ -90,7 +90,7 @@ class TransferManager {
   enqueueLocal(opts) {
     return this.enqueue(localAdapter(), {
       sessId: 'local:' + (opts.tabUid || ''), label: opts.label || '내 PC', tabUid: opts.tabUid,
-      direction: opts.move ? 'move' : 'copy', items: opts.items, destDir: opts.destDir, local: true, redo: opts.redo, noBackup: opts.noBackup,
+      direction: opts.move ? 'move' : 'copy', items: opts.items, destDir: opts.destDir, local: true, redo: opts.redo, noBackup: opts.noBackup, again: opts.again, sent: opts.sent, choice: opts.choice, agreed: opts.agreed,
     });
   }
 
@@ -120,6 +120,8 @@ class TransferManager {
         status: 'queued', error: null,
         totalBytes: it.isDir ? 0 : (it.size || 0), doneBytes: 0,
         files: it.plan ? it.plan.length : it.isDir ? 0 : 1, filesDone: 0, skipped: 0,
+        already: 0, // 건너뛴 것 가운데 다시 시도하기 전에 이미 보낸 것
+        sent: opts.sent || new Map(), // 끝낸 파일(받는 쪽 원래 이름) → 보낸 것 { size, mtime }. 다시 시도할 때 건너뛴다
         renamed: 0, savedAs: opts.direction === 'scopy' && it.as && it.as !== it.name ? it.as : '', // 같은 이름이 있어 새 이름으로 저장한 것
         viaPc: false, linksSkipped: 0, // 서버 안에서 복사
         changed: 0, deleted: 0, // 폴더 동기화
@@ -138,7 +140,8 @@ class TransferManager {
         local: !!opts.local,
         srcFs: opts.srcFs || null, srcSessId: opts.srcSessId || null, srcLabel: opts.srcLabel || '',
         item: it,
-        fsys, cancelled: false, sticky: opts.resume && !it.plan ? 'resume' : null,
+        fsys, cancelled: false, sticky: opts.choice || null,
+        again: !!opts.again && !it.plan, // 다시 시도하는 것: 끝낸 것은 건너뛰고, 올리거나 받다 만 것은 묻지 않고 이어서, 나머지는 처음처럼
         group,
       };
       group.jobs.push(job);
@@ -184,7 +187,7 @@ class TransferManager {
     try {
       await this.runJob(job);
       // 함께 보내던 작은 파일은 취소를 눌러도 끝까지 갈 수 있다: 다 보냈으면 완료
-      job.status = job.cancelled && job.filesDone + job.skipped < job.files ? 'cancelled' : (job.skipped && job.filesDone === 0 && job.files > 0 ? 'skipped' : 'done');
+      job.status = job.cancelled && job.filesDone + job.skipped < job.files ? 'cancelled' : (job.skipped > job.already && job.filesDone === 0 && job.files > 0 ? 'skipped' : 'done');
     } catch (e) {
       job.status = job.cancelled ? 'cancelled' : 'error';
       if (!job.cancelled) job.error = e.message || String(e);
@@ -222,7 +225,8 @@ class TransferManager {
     if (!job) throw new Error('작업이 없습니다.');
     if (['queued', 'running'].includes(job.status)) throw new Error('아직 진행 중인 작업입니다.');
     this.jobs.delete(id);
-    if (job.local) return this.enqueueLocal({ tabUid: job.tabUid, label: job.label, move: job.direction === 'move', items: [job.item], destDir: job.destDir, redo: job.redo, noBackup: opts.noBackup });
+    const more = { again: true, sent: job.sent, choice: job.sticky || job.group.sticky, redo: job.redo, agreed: job.agreed, noBackup: opts.noBackup }; // 처음에 고른 답(나머지에도 적용)도 그대로
+    if (job.local) return this.enqueueLocal({ tabUid: job.tabUid, label: job.label, move: job.direction === 'move', items: [job.item], destDir: job.destDir, ...more });
     let srcFs = null;
     if (job.direction === 'relay') {
       try { srcFs = getFs(job.srcSessId); } catch (_) { this.jobs.set(id, job); throw new Error('보내는 서버의 파일 탭이 닫혀 다시 할 수 없습니다. 그 서버 탭을 다시 열고 보내세요.'); }
@@ -234,9 +238,9 @@ class TransferManager {
     }
     return this.enqueue(fsys, {
       sessId, label: job.label, direction: job.direction, items: [item], destDir: job.destDir,
-      convert: job.convert, tabUid: job.tabUid, resume: true,
+      convert: job.convert, tabUid: job.tabUid,
       srcFs, srcSessId: job.srcSessId, srcLabel: job.srcLabel,
-      redo: job.redo, agreed: job.agreed, noBackup: opts.noBackup,
+      ...more,
     });
   }
 
@@ -303,13 +307,23 @@ class TransferManager {
       return 'skip';
     }
     if (job.redo.has(dst)) return 'overwrite'; // 덮어쓰기로 정했지만 이전 내용을 보관하지 못해 멈춘 파일 (크기가 같아도 건너뛰지 않게)
-    let pol = job.sticky || job.group.sticky || this.policy;
     const smaller = !job.local && (existing.size || 0) > 0 && existing.size < src.size;
     // 끊긴 파일인지: 필요할 때 한 번만 확인. 내용을 변환해 보내는 파일은 원본과 견줄 수 없고 어차피 처음부터 다시 보낸다
     const converts = !!job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts));
     // 클라우드 저장소는 올리던 파일에 이어 쓸 수 없다: 끊긴 것이어도 처음부터 다시 올린다
     const noAppend = job.direction !== 'down' && !!job.fsys.noAppend;
-    let partial = converts ? false : null;
+    let partial = converts ? false : null, pol = job.sticky || job.group.sticky || this.policy;
+    if (job.again) {
+      const was = job.sent.get(dst), ok = job.agreed.get(dst), mine = this.half.has(this.fileKey(job, dst));
+      if (was && was.size === src.size && was.mtime === src.mtime) { job.already++; return 'skip'; }
+      if (ok && !mine && sameFile(ok, existing)) return 'overwrite'; // 임시 파일에 올리다 끊겨 있던 것이 그대로다
+      if (mine) { // 우리가 올리거나 받다 만 파일
+        const whole = existing.size === src.size;
+        if (converts || !(whole || smaller) || !(await this.isPartial(job, src, dst, existing.size))) return 'overwrite'; // 크기가 같아도 가운데가 비었을 수 있다
+        if (whole) { job.already++; return 'skip'; }
+        return noAppend ? 'overwrite' : 'resume';
+      }
+    }
     if (pol === 'newer') {
       const differs = existing.size !== src.size || (src.mtime && existing.mtime && Math.abs(existing.mtime - src.mtime) > 2000 && src.mtime > existing.mtime);
       return differs ? 'overwrite' : 'skip';
@@ -317,8 +331,7 @@ class TransferManager {
     if (pol === 'resume' && job.local) return existing.size === src.size && Math.abs((existing.mtime || 0) - (src.mtime || 0)) < 2000 ? 'skip' : 'overwrite';
     if (pol === 'resume') {
       // 받다 만(더 작은) 파일은 이어받기, 크기가 같으면 이미 끝난 것으로 보고 건너뜀, 더 크면 덮어쓰기
-      const mine = this.half.has(this.fileKey(job, dst)), ok = job.agreed.get(dst);
-      if (ok && !mine && sameFile(ok, existing)) return 'overwrite'; // 임시 파일에 올리다 끊겨 있던 것이 그대로다
+      const mine = this.half.has(this.fileKey(job, dst));
       // 크기가 같아도 끊긴 것이면 가운데가 비었을 수 있다
       if (existing.size === src.size) return mine && (converts || !(await this.isPartial(job, src, dst, existing.size))) ? 'overwrite' : 'skip';
       if (!smaller || converts) return 'overwrite';
@@ -587,7 +600,7 @@ class TransferManager {
           held.push(() => { this.writing.delete(key); free(); });
         },
       };
-      return one(item, x).then(() => { item.done = true; }, (e) => {
+      return one(item, x).then(() => { item.done = true; job.sent.set(item.dst, { size: item.size, mtime: item.mtime }); }, (e) => {
         if (!(job.item.plan || e.backup) || job.cancelled || job.fsys.closed) { err = err || e; return; }
         failed.push([i, e.backup ? e.message : `${item.src}: ${e.message}`]);
         job.doneBytes -= sent;
@@ -1017,6 +1030,7 @@ class TransferManager {
           try { await fs.promises.unlink(item.src); } catch (e) { throw friendlyFsError(e, item.src); }
         }
       }
+      job.sent.set(item.dst, { size: item.size, mtime: item.mtime });
       if (move) undo.moved.push([item.src, dst]);
       else if (rootExisted || !isDir) { if (!ex) undo.created.push(dst); }
       job.filesDone++;
