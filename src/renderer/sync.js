@@ -174,11 +174,11 @@ const Sync = {
       const all = !res.same && !acts.some((a) => a !== 'del');
       return confirmBox('동기화 — 삭제 확인', `${onServer ? '서버' : '내 PC'}에만 있는 ${dels.length}개를 ${perm ? `영구 삭제합니다. ${onServer ? await Backups.syncNote(dels.map((r) => (r.r ? r.r.size : 0))) : hot('되돌릴 수 없습니다') + '.'}` : '휴지통으로 보냅니다.'}\n${onServer ? rdir : ldir}\n\n` +
         (all ? `⚠ ${hot('이 폴더의 파일을 모두 지우게 됩니다')}. 폴더를 맞게 골랐는지 확인하세요.\n\n` : '') +
-        dels.slice(0, 10).map((r) => '· ' + r.rel).join('\n') + (dels.length > 10 ? `\n… 외 ${dels.length - 10}개` : ''), { ok: '삭제하고 동기화', danger: true });
+        dels.slice(0, 10).map((r) => '· ' + r.rel).join('\n') + (dels.length > 10 ? `\n… 외 ${dels.length - 10}개` : ''), { ok: '삭제하고 동기화', danger: true, server: onServer ? tab.profile : undefined });
     };
 
     const go = await modal({
-      title: '🔃 폴더 비교 / 동기화', width: 1040, sticky: true,
+      title: '🔃 폴더 비교 / 동기화', width: 1040, sticky: true, server: tab.profile,
       body: el('div.sync',
         el('div.sync-paths', el('div', el('b', '내 PC'), el('span.mono', ldir)), el('div', el('b', '서버'), el('span.mono', rdir))),
         el('div.sync-opts', seg, delWrap),

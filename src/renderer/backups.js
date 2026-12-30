@@ -195,9 +195,9 @@ const Backups = {
   },
 
   /** 보관하지 못했을 때: 기본은 멈추기 */
-  goOn(text, no, yes) {
+  goOn(text, no, yes, server) {
     return modal({
-      title: '이전 내용을 보관하지 못했습니다', width: 520, sticky: true, body: el('div.pre', rich(text)),
+      title: '이전 내용을 보관하지 못했습니다', server, width: 520, sticky: true, body: el('div.pre', rich(text)),
       buttons: [{ label: no, value: false, focus: true }, { label: yes, value: true, danger: true }],
     }).then((v) => !!v);
   },
@@ -207,7 +207,7 @@ const Backups = {
     const r = await api.call('fs:rename', tab.fsId, from, to, over);
     if (r.big) toast(`파일이 커서 덮어쓰기 전 내용은 보관하지 않았습니다: ${to}`, 'info', 5000);
     if (!r.unkept) return;
-    if (!(await this.goOn(`${to}\n\n덮어쓸 파일의 지금 내용을 보관하지 못했습니다: ${r.unkept}\n보관하지 않고 덮어쓰면 ${hot('되돌릴 수 없습니다')}.`, '옮기지 않기', '보관하지 않고 덮어쓰기'))) throw new Error('옮기지 않았습니다 (덮어쓸 파일을 보관하지 못함)');
+    if (!(await this.goOn(`${to}\n\n덮어쓸 파일의 지금 내용을 보관하지 못했습니다: ${r.unkept}\n보관하지 않고 덮어쓰면 ${hot('되돌릴 수 없습니다')}.`, '옮기지 않기', '보관하지 않고 덮어쓰기', tab.profile))) throw new Error('옮기지 않았습니다 (덮어쓸 파일을 보관하지 못함)');
     await api.call('fs:rename', tab.fsId, from, to, over, true);
   },
 
@@ -255,7 +255,7 @@ const Backups = {
 
 /** 고친 파일을 올리기 전에 서버 내용을 보관하지 못함 (main/editor.js) */
 api.on('backup:ask', async (id, info) => {
-  const yes = await Backups.goOn(`${info.path}\n\n서버의 지금 내용을 보관하지 못했습니다: ${info.backup}\n그래도 올리면 고치기 전으로 ${hot('되돌릴 수 없습니다')}. 올리지 않아도 고친 내용은 편집기에 그대로 있습니다.`, '올리지 않기', '보관하지 않고 올리기');
+  const yes = await Backups.goOn(`${info.path}\n\n서버의 지금 내용을 보관하지 못했습니다: ${info.backup}\n그래도 올리면 고치기 전으로 ${hot('되돌릴 수 없습니다')}. 올리지 않아도 고친 내용은 편집기에 그대로 있습니다.`, '올리지 않기', '보관하지 않고 올리기', (FilesRegistry.get(info.fsId) || {}).profile);
   if (!yes) toast(`${info.name} 을(를) 올리지 않았습니다.`, 'info', 4000);
   await api.call('edit:answer', id, yes);
 });

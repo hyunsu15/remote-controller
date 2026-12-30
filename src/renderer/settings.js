@@ -190,6 +190,9 @@ const Settings = {
     const before = { ...this.data };
     const style0 = d.termStyle = Keys.termStyle(); // 단축키(keys)에서 읽은 값. 따로 저장하지 않는다
     const editStyle0 = d.editStyle = Keys.styleOf(EDIT_STYLES);
+    d.xferPolicy = Transfers.policy; // 전송 줄에 있는 것과 같은 값. 여기에는 따로 저장하지 않는다
+    const policy = el('select.input', { style: { width: 'auto' }, onchange: () => { d.xferPolicy = policy.value; } }, [...$('#xferPolicy').options].map((o) => el('option', { value: o.value }, o.textContent)));
+    policy.value = d.xferPolicy;
     const marks = Object.fromEntries(CHECKS().map((k) => [k, el('input', { type: 'checkbox', checked: !!d[k] })]));
     const mark = (k, text) => el('label.check', marks[k], ' ' + text);
     const ow = OpenWith.settingsSection(d);
@@ -206,6 +209,7 @@ const Settings = {
       row('다운로드 위치', seg('downloadMode', [['pane', '내 PC 패널의 현재 폴더'], ['fixed', '지정한 폴더'], ['ask', '매번 묻기']]),
         '◀ 다운로드 버튼·F6·우클릭 다운로드에 적용됩니다. 내 PC 패널로 끌어다 놓으면 놓은 곳으로 받습니다.'),
       dlRow,
+      row('같은 이름이 있으면', policy, '올리거나 받을 곳에 같은 이름의 파일이 있을 때 할 일입니다. 모든 서버에 적용됩니다.', '아래 전송 목록을 펼쳐도 바꿀 수 있습니다. "덮어쓰기"로 두면 더는 묻지 않습니다. 물어보는 창에서 Enter 를 눌러도 덮어쓰지는 않습니다.'),
       row('내 PC/서버 배치', seg('filesLayout', [['h', '좌/우'], ['v', '위/아래']]), '⋯ 파일 더보기에서도 바꿀 수 있습니다.'),
       row('폴더 한 줄로 합쳐 보기', seg('compactFolders', [['sftp', 'SFTP·내 PC'], ['all', 'FTP·클라우드 포함 모두'], ['off', '끄기']]),
         '하위 폴더가 하나뿐인 폴더를 "src/main/java/com/…" 한 줄로 보여 줍니다.', '더블클릭하면 맨 안쪽으로 바로 들어갑니다. FTP와 클라우드 저장소는 느려질 수 있습니다.'),
@@ -339,6 +343,7 @@ const Settings = {
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     this.tellMain();
+    if (d.xferPolicy !== Transfers.policy) Transfers.setPolicy(d.xferPolicy);
     if (d.termStyle !== style0) Keys.setTermStyle(d.termStyle);
     if (d.editStyle !== editStyle0) Keys.setStyle(EDIT_STYLES, d.editStyle);
     try { await bak.save(); } catch (e) { return toast('이전 버전 보관 설정을 바꾸지 못했습니다: ' + e.message, 'error', 6000); }

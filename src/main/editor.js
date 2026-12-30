@@ -128,7 +128,7 @@ class RemoteEdits {
       const now = await this.guard(on[0], this.stat(on[1], ed.remote));
       if (ed.base !== undefined && now !== undefined && differs(ed.base, now)) {
         this.alert();
-        const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, gone: !now, size: now ? now.size : 0 });
+        const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, gone: !now, size: now ? now.size : 0, fsId: on[0] });
         if (ed.dead) return;
         if (!yes) {
           ed.failed = false;
@@ -186,7 +186,7 @@ class RemoteEdits {
     } catch (e) {
       if (f.closed || this.sessions.get(id) !== f) throw e; // 보관이 아니라 연결 문제
       this.alert();
-      const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, backup: e.message });
+      const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, backup: e.message, fsId: id });
       if (ed.dead) return false;
       if (!yes) { ed.failed = false; ed.tried = sig(ed.local); return false; }
       if (f.closed || this.sessions.get(id) !== f) throw new Error('연결이 끊겼습니다'); // 묻는 동안 끊김

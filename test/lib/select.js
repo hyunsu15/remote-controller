@@ -17,7 +17,7 @@ const SRC = {
   'renderer/settings.js': ['editassist', 'novice', 'light', 'editor', 'backups', 'dialog', 'safe', 'term', 'main'], 'renderer/sync.js': ['sync', 'backups'], 'renderer/tail.js': ['main'],
   'renderer/terminal.js': ['welcome', 'daily', 'light', 'term', 'open', 'first', 'connect', 'main'], 'renderer/termfind.js': ['term'], 'renderer/termsuggest.js': ['main'], 'renderer/termlight.js': ['light', 'term', 'deploy'], 'main/startup.js': ['light'], 'main/taskbar.js': ['xfer'],
   'renderer/archive.js': ['archive'], 'main/archive.js': ['archive'], 'main/localarchive.js': ['archive'], 'main/serverarchive.js': ['archive'],
-  'renderer/tabsave.js': ['tabsave', 'open', 'main'],
+  'renderer/tabsave.js': ['tabsave', 'open', 'main'], 'renderer/notices.js': ['server', 'xfer', 'connect'],
   'renderer/transfers.js': ['daily', 'backups', 'xfer', 'connect', 'first'],
   'main/convert.js': ['main'], 'main/editor.js': ['edit', 'editor', 'backups'], 'main/texteditor.js': ['editor', 'editassist'], 'main/drafts.js': ['editassist', 'editor'], 'main/editrun.js': ['editassist'], 'main/backups.js': ['backups', 'deploy'], 'main/backup-ipc.js': ['backups'],
   'main/deploy.js': ['deploy'], 'main/deploysteps.js': ['deploy'], 'main/s3fs.js': ['cloud'], 'main/webdavfs.js': ['cloud'], 'main/cloudhttp.js': ['cloud'], 'main/sigv4.js': ['cloud'], 'main/xml.js': ['cloud'], 'main/external.js': ['ux'], 'main/localfs.js': ['local'], 'main/localterm.js': ['local', 'localterms'],

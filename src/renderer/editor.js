@@ -113,7 +113,7 @@ const Editors = {
     const v = await modal({
       title: '저장하지 않은 내용이 있습니다',
       body: el('div', el('div', `서버에 저장하지 않은 파일 ${list.length}개를 닫으려고 합니다.`),
-        el('ul.ed-list', list.slice(0, 8).map((t) => el('li', t.name, el('span.muted.small', `  ${t.path}`)))),
+        el('ul.ed-list', list.slice(0, 8).map((t) => el('li', el('span.dot', { style: { background: t.color || '#5b8def' } }), ' ', t.name, el('span.muted.small', `  ${t.profile.name || t.profile.host}: ${t.path}`)))),
         list.length > 8 ? el('div.muted.small', `그 밖에 ${list.length - 8}개`) : null),
       buttons: [{ label: '취소', value: null }, { label: '저장하지 않고 닫기', value: 'drop', danger: true }, { label: '저장하고 닫기', value: 'save', primary: true }],
       sticky: true,
@@ -145,6 +145,14 @@ class EditorTab {
     this.build();
     Editors.tabs.set(this.key, this);
     this.setDoc(doc);
+    this.checkWrite();
+  }
+
+  /** 다 고친 뒤 저장할 때에야 알지 않게, 고칠 권한이 없으면 열 때 알린다 (여는 것을 기다리게 하지 않는다) */
+  async checkWrite() {
+    const no = await api.call('editor:locked', this.key).catch(() => false);
+    this.locked.classList.toggle('hidden', !no);
+    this.cm.refresh();
   }
 
   build() {
@@ -158,6 +166,7 @@ class EditorTab {
     this.encSel = el('select.enc-select', { title: '파일 내용 인코딩. 글자가 깨져 보이면 다른 것을 골라 다시 읽으세요. 저장할 때도 이 인코딩으로 씁니다.', onchange: () => this.changeEncoding(this.encSel.value) },
       EDITOR_ENCODINGS.map(([v, label]) => el('option', { value: v }, label)));
     this.warn = el('div.ed-warn.hidden', '이 인코딩으로 읽으면 깨지는 글자가 있어 읽기만 할 수 있습니다. 위쪽에서 다른 인코딩을 골라 보세요.');
+    this.locked = el('div.ed-warn.hidden', `이 계정(${this.profile.username || '지금 계정'})은 이 파일을 고칠 권한이 없어, 고쳐도 서버에 저장되지 않습니다. 고치기 전에 권한부터 확인하세요.`);
     this.posEl = el('span.ed-pos', { title: '줄 번호로 가기 (Ctrl+G)', onclick: () => this.gotoLine() });
     this.modeEl = el('span.muted');
     this.host = el('div.ed-host');
@@ -171,7 +180,7 @@ class EditorTab {
         this.runBtn = B('▶ 실행', '저장하고 서버에서 명령을 실행한 뒤 오류 난 줄로 가기', () => this.openRun()),
         this.moreBtn = el('button.btn.small', { type: 'button', title: '이름 바꾸기, 줄 편집, 이동 같은 다른 기능', onclick: () => { const r = this.moreBtn.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, tidyMenu(this.assistMenu())); } }, '⋯ 더보기'),
         this.status, el('span.spacer'), this.encSel, this.eolEl),
-      this.buildFind(), this.warn, this.host, this.runEl = el('div.ed-run.hidden'),
+      this.buildFind(), this.warn, this.locked, this.host, this.runEl = el('div.ed-run.hidden'),
       el('div.tail-foot.ed-foot', el('span.ed-path', { title: this.path }, `${this.profile.name || this.profile.host}: ${this.path}`), el('span.spacer'), this.modeEl, this.posEl));
     this.cm = CodeMirror(this.host, {
       lineNumbers: true, theme: this.theme(), lineWrapping: localStorage.getItem('editorWrap') === '1',
@@ -274,6 +283,7 @@ class EditorTab {
       const r = await api.call('editor:save', this.key, text, rev);
       if (r.state === 'bad') { this.showBad(r.bad); return false; }
       this.onState(r);
+      if (r.state === 'sent') this.locked.classList.add('hidden');
       return r.state === 'sent';
     } catch (e) {
       toast('저장 실패: ' + e.message, 'error', 6000);
@@ -285,7 +295,7 @@ class EditorTab {
   async confirmDiff(text) {
     const noAsk = el('input', { type: 'checkbox' });
     const ok = await DiffView.show({
-      title: `서버에 저장 — ${this.name}`,
+      title: `서버에 저장 — ${this.name}`, server: this.profile,
       left: { label: `서버에 있던 내용 (${this.path})`, text: this.savedText },
       right: { label: '저장할 내용', text },
       note: el('label.check', noAsk, ' 다음부터 묻지 않기 (⚙ 설정 → 파일에서 다시 켤 수 있습니다)'),
@@ -320,13 +330,13 @@ class EditorTab {
 
   /* ---------- 다시 읽기 / 인코딩 ---------- */
   async okToDrop(what) {
-    return !this.dirty || confirmBox('고친 내용 버리기', `${this.name} 에 저장하지 않은 내용이 있습니다.\n${what} ${hot('고친 내용은 사라집니다')}.`, { ok: '버리고 다시 읽기', danger: true });
+    return !this.dirty || confirmBox('고친 내용 버리기', `${this.name} 에 저장하지 않은 내용이 있습니다.\n${what} ${hot('고친 내용은 사라집니다')}.`, { ok: '버리고 다시 읽기', danger: true, server: this.profile });
   }
 
   async reload() {
     if (this.saving || !(await this.okToDrop('서버 내용을 다시 읽으면'))) return;
     this.cm.setOption('readOnly', true);
-    try { this.setDoc(await api.call('editor:reload', this.key, false)); toast('서버 내용을 다시 읽었습니다.', 'ok', 1500); } catch (e) { this.cm.setOption('readOnly', this.lossy); toast(e.message, 'error', 5000); }
+    try { this.setDoc(await api.call('editor:reload', this.key, false)); toast('서버 내용을 다시 읽었습니다.', 'ok', 1500); this.checkWrite(); } catch (e) { this.cm.setOption('readOnly', this.lossy); toast(e.message, 'error', 5000); }
     this.cm.focus();
   }
 
