@@ -152,9 +152,14 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     await sync(); await js(`document.querySelector('.sync .seg [data-v=down]').click(); true`);
     const sumT = () => js(`document.querySelector('.sync-sum').textContent`);
     check('시각이 같고 크기만 다르면 건너뜀', (await rows())['애매.txt'] === 'skip' && /직접 고를 것 1개/.test(await sumT()) && !/덮어쓰기/.test(await sumT()), [await rows(), await sumT()]); await shot('10a-unsure');
+    await js(`[...document.querySelectorAll('.sync-list .sync-row')].find(r => r.textContent.includes('애매.txt')).querySelector('.sync-cmp').click(); true`); check('그 줄에서 내용 비교', await until(`(() => { const v = [...document.querySelectorAll('.modal .CodeMirror')].map((x) => x.CodeMirror.getValue()); return v.includes('내 PC 내용') && v.includes('서버'); })()`, 6000)); await shot('10a-compare'); await btn('닫기'); await quiet();
     await js(`(() => { const s = [...document.querySelectorAll('.sync-list .sync-row')].find(r => r.textContent.includes('애매.txt')).querySelector('select'); s.value = 'down'; s.dispatchEvent(new Event('change')); return true; })()`);
     check('고르면 덮어쓰기 개수', /내 PC 파일 덮어쓰기 1개/.test(await sumT()) && !/직접 고를 것/.test(await sumT()), await sumT()); await shot('10b-over');
-    await btn('닫기'); await quiet(); check('닫으면 그대로', read(local, '애매.txt') === '내 PC 내용'); for (const d of [local, root]) fs.rmSync(path.join(d, '애매.txt'));
+    await btn('닫기'); await quiet(); check('닫으면 그대로', read(local, '애매.txt') === '내 PC 내용');
+    for (const side of ['local', 'remote']) {
+      await js(`Promise.all([App.active.dock.files.local.refresh(), App.active.dock.files.remote.refresh()]).then(() => true)`); await ctx(side, '애매.txt'); await until(`!document.querySelector('#ctxMenu').classList.contains('hidden')`); await pick('파일과 내용 비교');
+      check(`우클릭 → 내용 비교 (${side})`, await until(`/내 PC:.*애매.txt/.test(document.querySelector('.modal .diff-label')?.textContent) && /서버: /.test([...document.querySelectorAll('.modal .diff-label')].pop().textContent)`, 6000), await js(`document.querySelector('.modal')?.textContent.slice(0, 200)`)); await btn('닫기'); await quiet();
+    } for (const d of [local, root]) fs.rmSync(path.join(d, '애매.txt'));
 
     put(local, '설정.conf', 'port=8080'); put(root, '설정.conf', 'port=9090'); await sync();
     const note = () => js(`document.querySelector('.sync-note').textContent`);

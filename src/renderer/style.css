@@ -1034,6 +1034,8 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .sync-sum { font-weight: 600; flex: 1; min-width: 0; }
 .sync-list { height: 42vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
 .sync-list > .hint { padding: 8px; }
+.sync-cmp { margin-right: 6px; }
+.cmp-open { margin-top: 6px; }
 .sync-row { display: grid; grid-template-columns: 8.5rem minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1.3fr) minmax(0, 1.2fr); gap: 8px; align-items: center; padding: 3px 8px; }
 .sync-row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .sync-list .sync-row:hover { background: var(--row-hover); }

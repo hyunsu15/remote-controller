@@ -396,6 +396,8 @@ const Transfers = {
     const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
     const job = this.jobs.get(q.jobId), running = q.direction === 'up' && job ? Procs.overNote(job.sessId, q.dst) : '';
     const at = FilesRegistry.get(job && job.sessId) || (job && FilesTabs.get(job.tabUid));
+    const both = { up: [q.from, q.dst], down: [q.dst, q.from] }[q.direction]; // [내 PC, 서버]
+    const cmp = !q.from || q.folder ? null : both ? job && job.sessId && (() => Compare.files(...both, { fsId: job.sessId })) : ['copy', 'move'].includes(q.direction) ? () => Compare.files(q.from, q.dst) : null;
     return modal({
       server: q.server || (at && at.profile),
       title: `${where}에 같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다. 어떻게 할까요?`,
@@ -405,6 +407,7 @@ const Transfers = {
         el('div.mono.small.break', q.dst),
         q.folder ? el('div.hint', '폴더는 덮어쓰거나 합치지 않습니다.') : el('div.cmp', line(mine, q.src), line(theirs, q.existing)),
         newer && !q.folder ? el('div.muted', newer) : null,
+        cmp ? Compare.button(cmp) : null,
         q.folder ? null : el('div.hint.after', rich(over.text)),
         running ? el('div.hint.warn-text', running) : null,
         q.canResume ? el('div.hint', `전송이 중간에 끊긴 파일로 보입니다. "${resume}"를 누르면 이미 있는 ${fmtSize(q.existing.size)} 뒤부터 ${verb}.`) : null,

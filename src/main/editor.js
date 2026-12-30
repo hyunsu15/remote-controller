@@ -128,7 +128,7 @@ class RemoteEdits {
       const now = await this.guard(on[0], this.stat(on[1], ed.remote));
       if (ed.base !== undefined && now !== undefined && differs(ed.base, now)) {
         this.alert();
-        const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, gone: !now, size: now ? now.size : 0, fsId: on[0] });
+        const yes = await this.ask({ name: path.posix.basename(ed.remote), path: ed.remote, gone: !now, size: now ? now.size : 0, fsId: on[0], local: ed.local });
         if (ed.dead) return;
         if (!yes) {
           ed.failed = false;

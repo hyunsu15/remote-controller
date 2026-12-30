@@ -843,6 +843,7 @@ class Pane {
       { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       one && !one.isDir && { label: '🕘 이전 버전…', action: () => Backups.versions(this.tab, one.path) },
+      Compare.menu(this, one),
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
@@ -884,6 +885,7 @@ class Pane {
       one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
       { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
+      Compare.menu(this, one),
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       { label: '더보기', sub: [
         ...Archive.menuMore(this, s),
@@ -1875,14 +1877,15 @@ const Edits = {
     const list = [...names];
     return `편집하려고 연 파일 ${list.length}개(${list.slice(0, 3).join(', ')}${list.length > 3 ? ' …' : ''})는 탭을 닫으면 저장해도 바로 올라가지 않습니다.\n이 서버를 다시 열면 이어서 올립니다.`;
   },
-  async conflict(id, { name, path, gone, size, fsId }) {
+  async conflict(id, { name, path, gone, size, fsId, local }) {
     const over = gone ? null : await Backups.overNote(true, size);
     const yes = await modal({
       title: gone ? '서버에서 없어진 파일입니다' : '서버 파일이 그사이 바뀌었습니다', server: (FilesRegistry.get(fsId) || {}).profile,
       body: el('div.pre', rich(gone
         ? `${path}\n\n이 파일을 연 뒤에 서버에서 지워졌거나 이름이 바뀌었습니다. 고친 내용으로 다시 만들까요?`
         : `${path}\n\n이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다.\n${over.text}`),
-      el('div.hint', '올리지 않아도 고친 내용은 편집기에 그대로 있습니다. 다시 저장하면 또 물어봅니다.')),
+      el('div.hint', '올리지 않아도 고친 내용은 편집기에 그대로 있습니다. 다시 저장하면 또 물어봅니다.'),
+      gone || !local ? null : Compare.button(() => Compare.files(local, path, { fsId, mine: '고친 내용' }))),
       buttons: [{ label: '올리지 않기', value: false, focus: true }, { label: gone ? '다시 만들기' : '덮어쓰기', value: true, danger: true }],
       sticky: true,
     });

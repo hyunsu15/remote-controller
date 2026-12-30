@@ -96,6 +96,10 @@ const t = async (n, fn) => { try { await fn(); pass++; console.log(`  ✔ ${n}`)
   await t('그사이 바뀌었으면 묻고, 거절하면 그대로 / 받아들이면 덮어씀', async () => {
     touch('설정.conf', '남이 고침\n'); assert.equal((await te.save(d.key, '가=5\n', ++rev)).state, 'declined'); assert.equal(asks.length, 1); assert.equal(get('설정.conf') + '', '남이 고침\n');
     answer = true; assert.equal((await te.save(d.key, '가=5\n', ++rev)).state, 'sent'); assert.equal(asks.length, 2); assert(get('설정.conf').equals(bytes('가=5\r\n', 'cp949'))); answer = false;
+    // 저장하기 전에 서버의 지금 내용을 보고 덮어쓰기로 했으면 또 묻지 않는다. 본 뒤에 또 바뀌면 묻는다
+    assert.equal(await te.peek(d.key), null); touch('설정.conf', bytes('남이 또\r\n', 'cp949')); assert.equal((await te.peek(d.key)).text, '남이 또\n');
+    assert.equal((await te.save(d.key, '가=6\n', ++rev, false, true)).state, 'sent'); assert.equal(asks.length, 2); touch('설정.conf', bytes('셋째\r\n', 'cp949')); await te.peek(d.key); touch('설정.conf', bytes('넷째 줄\r\n', 'cp949'));
+    assert.equal((await te.save(d.key, '가=7\n', ++rev, false, true)).state, 'declined'); assert.equal(asks.length, 3); asks.pop(); answer = true; await te.save(d.key, '가=5\n', ++rev); asks.pop(); answer = false;
   });
   await t('다시 읽기: 바뀌었을 때만 / 언제나, 거절한 내용은 남지 않음', async () => {
     assert.equal(await te.reload(d.key, true), null); touch('설정.conf', 'new\n');

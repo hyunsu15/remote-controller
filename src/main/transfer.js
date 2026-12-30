@@ -329,7 +329,7 @@ class TransferManager {
     const resp = await new Promise((resolve) => {
       this.asks.set(askId, { jobId: job.id, resolve });
       this.send('xfer:ask', {
-        askId, jobId: job.id, direction: job.direction, dst,
+        askId, jobId: job.id, direction: job.direction, dst, from: src.src,
         src: { size: src.size, mtime: src.mtime }, existing: { size: existing.size, mtime: existing.mtime },
         many: job.isDir || waiting > 0, waiting, // 폴더이거나 여러 개를 골랐으면 물어볼 파일이 더 있을 수 있음
         canResume: partial, newName: next(),

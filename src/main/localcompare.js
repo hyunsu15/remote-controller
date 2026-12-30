@@ -39,6 +39,29 @@ async function files(a, b, isCancelled) {
   return { kind: x.text == null || y.text == null ? 'binary' : 'text', same: p.equals(q), a: x, b: y };
 }
 
+/** 내 PC 파일(a)과 서버 파일(b). 반환은 files() 와 같다. 커서 내용을 확인할 수 없으면 same: null */
+async function withServer(f, local, remote, isCancelled = () => false) {
+  const st = await fs.promises.stat(local), far = await f.statFile(remote);
+  if (st.isDirectory()) throw new Error(`폴더입니다: ${local}`);
+  if (!far) throw new Error('서버에 파일이 없습니다. 지워졌거나 이름이 바뀌었습니다: ' + remote);
+  const x = { size: st.size, mtime: st.mtimeMs }, y = { size: far.size, mtime: far.mtime };
+  const check = () => { if (isCancelled()) throw new Error('cancelled'); };
+  if (Math.max(x.size, y.size) > TEXT_MAX) {
+    let same = x.size === y.size ? null : false;
+    if (same === null && f.hashFiles) {
+      try {
+        const [mine, all] = await Promise.all([sync.hashLocal(local, isCancelled), f.hashFiles([{ path: remote, size: y.size }], { isCancelled })]), theirs = all.get(remote);
+        if (theirs) same = mine === theirs;
+      } catch (_) { check(); /* 체크섬을 구할 수 없는 서버 */ }
+    }
+    return { kind: 'big', same, a: x, b: y };
+  }
+  const [p, { buf: q }] = await Promise.all([fs.promises.readFile(local), f.readHead(remote, TEXT_MAX + 1)]);
+  check();
+  Object.assign(x, decode(p)); Object.assign(y, decode(q));
+  return { kind: x.text == null || y.text == null ? 'binary' : 'text', same: p.equals(q), a: x, b: y };
+}
+
 /** sync.compare 에 서버 대신 넣는 내 PC 폴더 */
 const asSide = { kind: 'local', names: ['왼쪽', '오른쪽'], join: path.join, list: (d) => localfs.list(d), same: sameBytes };
 
@@ -47,4 +70,4 @@ async function folders(left, right, opts, onProgress, isCancelled) {
   return sync.compare(asSide, left, right, opts, onProgress, isCancelled);
 }
 
-module.exports = { files, folders, sameBytes };
+module.exports = { files, withServer, folders, sameBytes };

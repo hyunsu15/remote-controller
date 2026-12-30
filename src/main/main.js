@@ -558,6 +558,11 @@ function registerIpc() {
   handle('local:compareFiles', async (token, a, b) => {
     try { return await require('./localcompare').files(a, b, () => syncStop.has(token)); } finally { syncStop.delete(token); }
   });
+  /** 내 PC 파일과 서버 파일의 내용 */
+  handle('fs:compareFile', async (token, id, local, remote) => {
+    const f = getFs(id);
+    try { return await require('./localcompare').withServer(f, local, remote, () => syncStop.has(token) || !!f.closed); } finally { syncStop.delete(token); }
+  });
   handle('sync:cancel', (token) => { syncStop.add(token); });
   /** 미리보기: 앞부분만 읽어 base64 로 */
   const headMax = (m) => Math.max(1024, Math.min(parseInt(m, 10) || 1024 * 1024, 20 * 1024 * 1024));

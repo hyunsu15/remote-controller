@@ -128,7 +128,8 @@ const Sync = {
         const ch = SyncPlan.choices(r, dir, del.checked);
         const s = el('select.enc-select', { disabled: ch.length < 2, onchange: () => { acts[i] = s.value; draw(); } }, ch.map((a) => el('option', { value: a }, this.LABEL[a])));
         s.value = acts[i];
-        list.append(el('div.sync-row.' + acts[i], s, el('span.sync-name', { title: `${r.lpath}\n${r.rpath}` }, (r.isDir ? '📁 ' : '') + r.rel), info(r.l, r.newer === 'l'), info(r.r, r.newer === 'r'), el('span.muted.sync-why', { title: why(r) }, why(r))));
+        list.append(el('div.sync-row.' + acts[i], s, el('span.sync-name', { title: `${r.lpath}\n${r.rpath}` }, (r.isDir ? '📁 ' : '') + r.rel), info(r.l, r.newer === 'l'), info(r.r, r.newer === 'r'), el('span.muted.sync-why', { title: why(r) },
+          r.kind === 'diff' && !r.isDir ? el('button.btn.small.sync-cmp', { type: 'button', title: '내 PC 파일과 서버 파일의 내용을 나란히 봅니다', onclick: () => Compare.files(r.lpath, r.rpath, { fsId: tab.fsId }) }, '⇆ 비교') : null, why(r))));
       }
       if (vis.length > this.SHOW) list.append(el('div.hint', `… 외 ${vis.length - this.SHOW}개 (이름으로 거르면 볼 수 있습니다. 보이지 않는 항목도 정해진 대로 처리됩니다)`));
       const notes = [

@@ -57,6 +57,7 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, shot, check }) => 
   fs.writeFileSync(l, 'v2\n'); check('저장하면 올라감', await wait(() => read() === 'v2\n') && await until(`/업로드했습니다/.test(document.querySelector('#toasts').textContent)`, 3000) && !(await title())); await quiet();
   fs.writeFileSync(file, '다른 사람이 고침\n'); fs.writeFileSync(l, 'v3\n');
   check('그사이 바뀌었으면 물어봄', await until(`document.querySelector('.modal-back')`, 4000) && /그사이 바뀌었습니다/.test(await title()), await title()); await shot('02-conflict');
+  await js(`document.querySelector('.modal .cmp-open button').click(); true`); check('무엇이 다른지 볼 수 있음', await until(`(() => { const v = [...document.querySelectorAll('.modal .CodeMirror')].map((x) => x.CodeMirror.getValue()); return v.includes('v3\\n') && v.includes('다른 사람이 고침\\n'); })()`, 6000), await title()); await btn('닫기'); await quiet();
   await key('Return'); check('Enter 는 올리지 않기', !(await title()) && read() === '다른 사람이 고침\n', read());
   await js(`${F}.editRemote(${F}.remote.view.find(e => /config/.test(e.name))); true`); await until(`document.querySelector('.modal-back')`, 3000);
   check('다시 열면 고친 내용을 버릴지 물어봄', /올리지 않은 수정/.test(await title()) && fs.readFileSync(l, 'utf8') === 'v3\n', await title()); await btn('취소'); await quiet();
