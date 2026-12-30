@@ -36,7 +36,9 @@ class ScriptStore {
     if (s.schedule) {
       // 예약 시각을 바꾸면 기준 시각을 새로, 그대로면 마지막 실행 기록 유지
       const o = it.schedule || {};
-      const key = (x) => JSON.stringify([!!x.enabled, x.type, x.time, x.days, x.every, x.at]);
+      // 한 번 실행하고 꺼진 예약: 시각이 그대로면 (열어 둔 화면에서 다시 저장해도) 다시 켜지 않는다
+      if (s.schedule.enabled && s.schedule.type === 'once' && o.type === 'once' && !o.enabled && o.lastRun && o.at === s.schedule.at) s = { ...s, schedule: { ...s.schedule, enabled: false } };
+      const key = (x) => JSON.stringify(x.type === 'once' ? [!!x.enabled, x.type, x.at] : [!!x.enabled, x.type, x.time, x.days, x.every, x.at]);
       s = key(o) !== key(s.schedule)
         ? { ...s, schedule: { ...s.schedule, since: Date.now(), lastRun: undefined, lastSkipped: undefined } }
         : { ...s, schedule: { ...s.schedule, since: o.since, lastRun: o.lastRun, lastSkipped: o.lastSkipped } };
@@ -362,6 +364,7 @@ class Automation {
     this.timeoutMs = 120000;
     this.idleMs = script.idleMs || 400; // 테스트는 짧게 준다 (스크립트에서는 @idle)
     this.promptRe = PROMPT_RE;
+    this.failStop = !!script.failStop; // 명령의 종료 코드가 0 이 아니면 실패로 보고 멈춘다
     this.stopped = false;
     this.waiters = [];
   }
@@ -403,6 +406,18 @@ class Automation {
     return this.waitFor(() => Date.now() - this.lastData >= this.idleMs && this.promptRe.test(stripAnsi(this.tail).replace(/\r/g, '')), timeoutMs, '셸 프롬프트');
   }
 
+  /** 방금 명령의 종료 코드. 셸이 아닌 곳(sqlplus 등, 프롬프트가 > 로 끝남)이나 답을 알아볼 수 없으면 그냥 지나간다 */
+  async exitCode(s) {
+    const end = (/([$#%>])[ \t]*$/.exec(stripAnsi(this.tail).replace(/\r/g, '')) || [])[1];
+    if (!end || end === '>') return;
+    this.send(` echo "rm-exit:"${end === '%' ? '$status' : '$?'}\r`); // 입력한 줄에는 따옴표가 있어 답과 섞이지 않는다
+    await sleep(100);
+    await this.waitPrompt(Math.min(15000, this.timeoutMs));
+    const m = /rm-exit:(\d+)/.exec(stripAnsi(this.tail));
+    if (!m) this.report('info', { message: '종료 코드를 확인하지 못했습니다: ' + describe(s) });
+    else if (m[1] !== '0') throw new Error(`명령이 실패했습니다 (종료 코드 ${m[1]}): ${describe(s)}`);
+  }
+
   async run() {
     const total = this.steps.length;
     let end;
@@ -422,6 +437,7 @@ class Automation {
             this.send(this.resolve(s.arg) + '\r');
             await sleep(150);
             await this.waitPrompt(this.timeoutMs);
+            if (this.failStop) await this.exitCode(s);
             break;
           case 'send': this.send(this.resolve(s.arg) + '\r'); await sleep(200); break;
           case 'type': this.send(this.resolve(s.arg)); await sleep(100); break;

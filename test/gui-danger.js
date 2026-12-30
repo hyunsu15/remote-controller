@@ -65,7 +65,8 @@ T.run(async ({ win, js, until, quiet, btn, title, body, press, click, check, sho
   await js(`api.call('backup:setSettings', { enabled: true })`);
   o = await over({ direction: 'up' }); check('올리기, 보관 켜짐: 30일 보관을 알리고 보통 글씨', o[0] === '' && /30일 동안 보관/.test(o[1]), o); await shot('05-over-kept'); await no();
   o = await over({ direction: 'up', existing: { size: 1e12, mtime: 1e12 } }); check('너무 커서 보관하지 않는 파일', /서버 파일 바꾸기/.test(o[0]) && /넘는 파일은 보관하지/.test(o[1]), o); await no();
-  o = await over({ direction: 'down' }); check('받기: 내 PC 파일은 되돌릴 수 없음', /내 PC 파일 바꾸기/.test(o[0]) && /내 PC에 있던 내용은 되돌릴 수 없습니다/.test(o[1]), o); await shot('06-over-lost'); await read('덮어쓰기 버튼', `${top}.querySelector('.danger-text')`); await no();
+  o = await over({ direction: 'down', dst: process.cwd() + '\\가.txt' }); check('받기: 내 PC 파일은 휴지통에 남는다고 알리고 보통 글씨', o[0] === '' && /휴지통에 남습니다/.test(o[1]), o); await no();
+  o = await over({ direction: 'down', dst: '\\\\server\\share\\가.txt' }); check('받기: 휴지통이 없는 공유 폴더는 되돌릴 수 없음', /내 PC 파일 바꾸기/.test(o[0]) && /내 PC에 있던 내용은 되돌릴 수 없습니다/.test(o[1]), o); await shot('06-over-lost'); await read('덮어쓰기 버튼', `${top}.querySelector('.danger-text')`); await no();
   o = await over({ direction: 'move', onServer: true }); check('서버 안에서 옮기기도 보관', /30일/.test(o[1]), o); await no();
   o = await over({ direction: 'up', folder: true }); check('폴더는 덮어쓰지 않으니 안내도 없음', o[1] === '', o); await no();
   await js(`Edits.conflict('x', { name: '가.txt', path: '/srv/가.txt', size: 3 }); true`); await up(); await quiet(); check('편집 중 서버 파일이 바뀌었을 때도 보관을 알림', /30일 동안 보관/.test(await body()), await body()); await btn('올리지 않기'); await gone();

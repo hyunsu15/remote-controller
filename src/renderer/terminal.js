@@ -132,6 +132,7 @@ class TerminalTab {
     });
     this.suggest = new TermSuggest(this);
     this.find = new TermFind(this);
+    TermLinks.attach(this);
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
@@ -682,10 +683,10 @@ class TerminalTab {
   }
 
   async onClose(noConfirm) {
-    if (!noConfirm && this.state === 'open' && Settings.get('confirmCloseTerm')) {
-      const files = this.dock && this.dock.files;
+    const files = this.dock && this.dock.files, busy = files ? Transfers.stopNote([files]) : ''; // 전송 중이면 확인을 꺼 두었어도 묻는다
+    if (!noConfirm && ((this.state === 'open' && Settings.get('confirmCloseTerm')) || busy)) {
       const note = files ? await Edits.note([files], true) : '';
-      const ok = await confirmBox('탭 닫기', `${App.tabLabel(this)} 연결을 종료할까요?${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${note ? '\n\n' + note : ''}`, { ok: '닫기' });
+      const ok = await confirmBox('탭 닫기', `${App.tabLabel(this)} 연결을 종료할까요?${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${busy ? '\n\n' + busy : ''}${note ? '\n\n' + note : ''}`, busy ? { ok: '멈추고 닫기', cancel: '계속 전송', danger: true } : { ok: '닫기' });
       if (!ok) { if (files) files.editsTold = false; return false; }
     }
     this.retry.stop();

@@ -2,7 +2,7 @@
 /** 내 PC 안의 비교 점검 (앱 없이).  node test/localcompare-test.js */
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const iconv = require('iconv-lite');
-const { files, folders, sameBytes } = require('../src/main/localcompare');
+const { files, withServer, folders, sameBytes } = require('../src/main/localcompare');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rm-cmp-')), L = path.join(TMP, '왼쪽'), R = path.join(TMP, '오른쪽');
 const T0 = new Date('2026-01-02T03:04:05Z'), T1 = new Date('2026-02-02T03:04:05Z');
@@ -25,6 +25,18 @@ const t = async (name, fn) => { try { await fn(); pass++; console.log('  ✔', n
     r = await files(x, y); assert.deepStrictEqual([r.kind, r.same, r.a.text], ['big', true, undefined]);
     assert.strictEqual((await files(x, z)).same, false, '마지막 바이트만 다름');
     await assert.rejects(files(x, TMP), /폴더입니다/); await assert.rejects(files(x, path.join(TMP, '없음')), /ENOENT/);
+  });
+  await t('내 PC 파일과 서버 파일: 내용, 큰 파일은 체크섬(구할 수 없으면 모름), 없는 파일', async () => {
+    const srv = (hash) => ({
+      statFile: async (p) => { try { const s = fs.statSync(p); return { size: s.size, mtime: +s.mtime }; } catch (_) { return null; } },
+      readHead: async (p, max) => ({ buf: fs.readFileSync(p).subarray(0, max) }),
+      hashFiles: hash && (async ([f]) => new Map([[f.path, hash === 'fail' ? '' : require('crypto').createHash('sha256').update(fs.readFileSync(f.path)).digest('hex')]])),
+    });
+    const at = (n) => path.join(TMP, n), kind = async (h, a, b) => { const r = await withServer(srv(h), at(a), at(b)); return [r.kind, r.same]; };
+    const r = await withServer(srv(), at('a.txt'), at('d.txt')); assert.deepStrictEqual([r.kind, r.same, r.a.text, r.b.text], ['text', false, '한글\n둘\n', '한글\r\n셋\r\n']);
+    assert.deepStrictEqual([await kind(1, 'a.txt', 'b.txt'), await kind(1, 'a.bin', 'b.bin')], [['text', true], ['binary', false]]);
+    assert.deepStrictEqual([await kind(1, 'x.big', 'y.big'), await kind(1, 'x.big', 'z.big'), await kind(0, 'x.big', 'y.big'), await kind('fail', 'x.big', 'y.big'), await kind(0, 'x.big', 'a.txt')], [['big', true], ['big', false], ['big', null], ['big', null], ['big', false]]);
+    await assert.rejects(withServer(srv(), at('a.txt'), at('없음')), /서버에 파일이 없습니다/); await assert.rejects(withServer(srv(1), at('x.big'), at('y.big'), () => true), /cancelled/);
   });
   await t('딱 1MB, 빈 파일, 멈추기', async () => {
     const a = put(TMP, 'm1', Buffer.alloc(MB)), b = put(TMP, 'm2', Buffer.alloc(MB)), c = put(TMP, 'm3', Buffer.alloc(MB + 1)), e = put(TMP, 'e1', ''), f = put(TMP, 'e2', '');

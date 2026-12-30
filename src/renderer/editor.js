@@ -275,12 +275,14 @@ class EditorTab {
       const chk = await api.call('editor:save', this.key, text, 0, true);
       if (chk.state === 'bad') { this.showBad(chk.bad); return false; }
       if (!(await Procs.okToSave(this, text))) return false;
-      if ((Settings.get('editorDiff') || this.mustDiff) && text !== this.savedText && !(await this.confirmDiff(text))) return false;
+      const now = this.pending ? null : await api.call('editor:peek', this.key);
+      if (now) { if (!(await this.confirmOver(text, now))) return false; }
+      else if ((Settings.get('editorDiff') || this.mustDiff) && text !== this.savedText && !(await this.confirmDiff(text))) return false;
       this.mustDiff = false;
       const rev = ++this.rev;
       this.sent.set(rev, { gen, text });
       this.sync();
-      const r = await api.call('editor:save', this.key, text, rev);
+      const r = await api.call('editor:save', this.key, text, rev, false, !!now);
       if (r.state === 'bad') { this.showBad(r.bad); return false; }
       this.onState(r);
       if (r.state === 'sent') this.locked.classList.add('hidden');
@@ -302,6 +304,19 @@ class EditorTab {
       buttons: [{ label: '계속 고치기', value: false }, { label: '저장', value: true, primary: true, focus: true }],
     });
     if (ok && noAsk.checked) Settings.set('editorDiff', false);
+    return !!ok;
+  }
+
+  /** 연 뒤에 서버 쪽이 바뀌었다: 서버의 지금 내용과 견주어 보여 주고 덮어쓸지 묻는다 */
+  async confirmOver(text, now) {
+    const over = await Backups.overNote(true, now.size);
+    const ok = await DiffView.show({
+      title: `서버 파일이 그사이 바뀌었습니다 — ${this.name}`, server: this.profile, sticky: true,
+      left: { label: `서버의 지금 내용 (${this.path})`, text: now.text }, right: { label: '저장할 내용', text },
+      note: rich(`이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다. 덮어쓰면 왼쪽에만 있는 것은 사라집니다. ${over.text}`),
+      buttons: [{ label: '올리지 않기', value: false, focus: true }, { label: '덮어쓰기', value: true, danger: true }],
+    });
+    if (!ok) toast(`${this.name} 을(를) 올리지 않았습니다. 고친 내용은 편집기에 그대로 있습니다.`, 'info', 4000);
     return !!ok;
   }
 

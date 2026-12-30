@@ -110,13 +110,17 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   await pickAll('local', ['하나.txt']); await until(`__seen.length`); await quiet(); let ts = await toasts();
   check('업로드 하나: 이름과 받는 폴더', ts.length === 1 && ts[0] === 'ok:✔ 하나.txt 업로드 완료\n→ /', ts); check('아래 줄은 짧게', await sum() === '✔ 하나.txt', await sum()); await shot('05b-toast');
   check('알림이 아래 전송 줄을 가리지 않음', await js(`document.querySelector('#toasts').getBoundingClientRect().bottom <= document.querySelector('#xferPanel').getBoundingClientRect().top`));
+  const st = (o) => js(`(() => { const p = App.active.dock.files.local, was = p.view, sel = [...p.sel]; p.view = ${JSON.stringify(o)}.map(([n, d]) => ({ path: n, name: n, isDir: d, size: 5 })); p.sel = new Set(p.view.map((e) => e.path)); p.paintSel(); const t = p.status.textContent; p.view = was; p.sel = new Set(sel); p.paintSel(); return t.split(' /')[0]; })()`);
+  const lines = [await st([['a', true]]), await st([['a', true], ['b', false]]), await st([['b', false]])]; check('폴더를 고르면 0 B 라고 하지 않음', lines.join('|') === '폴더 1개 선택|2개 선택 (파일 5 B, 폴더 1개)|1개 선택 (5 B)', lines);
   check('파일 선택은 건드리지 않음', await js(`App.active.dock.files.remote.sel.size`) === 0);
   await clear(); await pickAll('local', ['둘.txt', '셋.txt']); await until(`__seen.length`); await quiet(); ts = await toasts();
   check('여러 개는 토스트 하나로', ts.length === 1 && /^ok:✔ 2개 업로드 완료/.test(ts[0]), ts); check('아래 줄: 끝난 개수만', /3개 완료$/.test(await sum()) && !/진행|대기/.test(await sum()), await sum());
   await clear(); await until(`App.active.dock.files.remote.view.some(e => e.name === '설정.conf')`); await pickAll('remote', ['설정.conf']); await until(`__seen.length`); ts = await toasts();
   check('다운로드: 받은 폴더', ts.length === 1 && /^ok:✔ 설정\.conf 다운로드 완료\n→ /.test(ts[0]) && ts[0].endsWith(path.basename(local) + '폴더 열기파일 열기'), ts);
+  await clear(); fs.writeFileSync(path.join(local, '설정.conf'), '내가 고친 것'); await js(`api.call('xfer:policy', 'overwrite')`); await pickAll('remote', ['설정.conf']); await until(`__seen.length`); ts = await toasts();
+  check('덮어쓰며 받으면 있던 파일은 휴지통에, 알림에도', /\n있던 파일은 휴지통에 있습니다\./.test(ts[0]) && global.TRASHED.includes('설정.conf') && !fs.readdirSync(local).some((x) => x.startsWith('.rm-')), [ts, global.TRASHED, fs.readdirSync(local)]); await js(`api.call('xfer:policy', 'ask')`);
   await clear(); await js(`(() => { const F = App.active.dock.files, it = (n) => ({ path: F.local.cwd + '\\\\' + n, name: n, isDir: false, size: 1, mtime: 0 }); F.transfer('up', [it('없는파일.txt'), it('하나2.txt'), { ...F.local.view.find(e => e.name === '하나.txt'), name: '하나3.txt' }], '/'); return true; })()`);
-  await until(`document.querySelector('.toast.error')`); await quiet(); ts = await toasts(); check('일부 실패: 몇 개 중 몇 개인지 하나로', ts.length === 1 && /^error:✘ 3개 중 2개 업로드 실패/.test(ts[0]), ts); await shot('05c-fail');
+  await until(`document.querySelector('.toast.error')`); await quiet(); ts = await toasts(); check('일부 실패: 몇 개 중 몇 개인지 하나로', ts.length === 1 && /^error:✘ 3개 중 2개 업로드 실패/.test(ts[0]), ts); const nt = await js(`Notices.all().map((x) => x.text)`); check('지난 알림에는 같은 실패가 두 번 적히지 않음', nt.filter((x) => /업로드 실패/.test(x)).length >= 1 && !nt.some((x) => /개 중/.test(x)), nt); await shot('05c-fail');
   check('실패 토스트가 전송 목록을 가리지 않음', await js(`document.querySelector('#toasts').getBoundingClientRect().bottom <= document.querySelector('#xferPanel').getBoundingClientRect().top`));
   await js(`document.querySelector('#btnXferClear').click(); Transfers.collapse(true); true`); await clear();
 

@@ -292,6 +292,7 @@ function startServer(port, enc, root, opts = {}) {
             w('passwd: all authentication tokens updated successfully.\r\n');
             endPw(true);
           };
+          let last = 0;
           const endPw = (ok) => {
             const forced = pw.forced;
             pw = null; mode = 'sh';
@@ -330,6 +331,8 @@ function startServer(port, enc, root, opts = {}) {
                 if (cmd === 'drop') { client.end(); return; }
                 const cd = /^\s*cd\s+(?:--\s+)?(.+)$/.exec(cmd);
                 if (cd) { const d = cd[1].replace(/^'(.*)'$/, '$1').replace(/^~\/'(.*)'$/, '~/$1'); prompt = `test@srv:${d}$ `; w(prompt); continue; }
+                if (/^\s*echo "rm-exit:"\$(\?|status)$/.test(cmd)) { w(`rm-exit:${last}\r\n${prompt}`); last = 0; continue; } // 종료 코드. 'fail 3' 은 3 으로 끝나는 명령
+                last = +(/^fail (\d+)/.exec(cmd) || [])[1] || 0;
                 if (opts.onCmd) opts.onCmd(cmd); // 시험이 명령의 효과(로그 쓰기 등)를 흉내 낼 때
                 if (cmd) w(`입력한 명령: ${cmd}\r\n한글 출력 테스트: 가나다라마바사 ㄱㄴㄷ 뷁\r\n`);
                 w(prompt);
@@ -416,6 +419,7 @@ function startServer(port, enc, root, opts = {}) {
           sftp.on('SETSTAT', (id, p, attrs) => {
             try {
               if (attrs.mtime) fs.utimesSync(toDisk(p), attrs.atime || attrs.mtime, attrs.mtime);
+              if (attrs.mode != null && W) (W.chmod = W.chmod || []).push([dec(p), (attrs.mode & 0o7777).toString(8)]);
               if (attrs.mode != null) fs.chmodSync(toDisk(p), attrs.mode);
               sftp.status(id, STATUS_CODE.OK);
             } catch (e) { err(id, e); }

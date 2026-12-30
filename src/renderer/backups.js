@@ -211,11 +211,12 @@ const Backups = {
     await api.call('fs:rename', tab.fsId, from, to, over, true);
   },
 
-  /** 덮어쓰기 전 안내. 서버 파일은 보관하고 있으면 되찾을 수 있고, 내 PC 파일은 되찾을 수 없다. 반환 { kept, text } */
-  async overNote(onServer, size) {
+  /** 덮어쓰기 전 안내. 서버 파일은 보관하고 있으면, 내 PC 파일은 휴지통이 있는 곳이면 되찾을 수 있다. path: 덮어쓸 내 PC 파일. 반환 { kept, text } */
+  async overNote(onServer, size, path) {
+    if (!onServer && await api.call('local:hasBin', path).catch(() => false)) return { kept: true, text: '덮어써도 내 PC 에 있던 파일은 휴지통에 남습니다.' };
     const s = onServer ? await api.call('backup:settings').catch(() => ({})) : null, where = onServer ? '서버' : '내 PC';
     if (s && s.enabled && !(size > s.maxSize)) return { kept: true, text: `덮어써도 ${where}에 있던 내용은 이 PC 에 ${s.keepDays}일 동안 보관합니다.` };
-    const why = !s ? '' : s.enabled ? ` (${fmtSize(s.maxSize)}가 넘는 파일은 보관하지 않습니다)` : ' (이전 버전 보관이 꺼져 있습니다)';
+    const why = !s ? ' (공유 폴더나 USB 처럼 휴지통이 없는 곳입니다)' : s.enabled ? ` (${fmtSize(s.maxSize)}가 넘는 파일은 보관하지 않습니다)` : ' (이전 버전 보관이 꺼져 있습니다)';
     return { kept: false, text: `덮어쓰면 ${where}에 있던 내용은 ${hot('되돌릴 수 없습니다')}.${why}` };
   },
 

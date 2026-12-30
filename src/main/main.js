@@ -20,6 +20,7 @@ const { LocalWatch } = require('./localwatch');
 const { LocalTerminal, shells: localShells } = require('./localterm');
 const { calm } = require('./calm');
 const { TransferManager } = require('./transfer');
+const { Leftovers } = require('./leftovers');
 const { Taskbar } = require('./taskbar');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
@@ -38,7 +39,7 @@ const { DeployRuns } = require('./deploy');
 const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
 
 let win = null;
-let store, rotate, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts, archives;
+let store, rotate, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts, archives, leftovers;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
@@ -522,6 +523,8 @@ function registerIpc() {
     const home = await f.open();
     f.onClose = () => { edits.onClosed(id); send('fs:closed', id); };
     fsSess.set(id, f);
+    f.leftovers = leftovers;
+    leftovers.clean(f, (p) => transfers.keeps(f, p)).catch(() => {}); // 끊겨서 남은 임시 파일
     edits.onOpened(id);
     let start = home;
     if (prof.remoteDir) {
@@ -541,6 +544,7 @@ function registerIpc() {
   });
   handle('fs:setEncoding', (id, e) => { const f = getFs(id); f.setEncoding(e); return f.encInfo(); });
   handle('fs:index', (id, dir) => getFs(id).index(dir));
+  handle('fs:recent', (id, dir, opts) => getFs(id).recent(dir, opts));
   /** 폴더 비교 (읽기만). token 으로 진행 상황을 보내고 멈춘다 */
   const syncStop = new Set();
   const syncTell = (token) => { let last = 0; return (p) => { if (Date.now() - last < 150) return; last = Date.now(); send('sync:progress', token, p); }; };
@@ -554,6 +558,11 @@ function registerIpc() {
   });
   handle('local:compareFiles', async (token, a, b) => {
     try { return await require('./localcompare').files(a, b, () => syncStop.has(token)); } finally { syncStop.delete(token); }
+  });
+  /** 내 PC 파일과 서버 파일의 내용 */
+  handle('fs:compareFile', async (token, id, local, remote) => {
+    const f = getFs(id);
+    try { return await require('./localcompare').withServer(f, local, remote, () => syncStop.has(token) || !!f.closed); } finally { syncStop.delete(token); }
   });
   handle('sync:cancel', (token) => { syncStop.add(token); });
   /** 미리보기: 앞부분만 읽어 base64 로 */
@@ -644,6 +653,7 @@ function registerIpc() {
   handle('local:netUses', () => localfs.netUses());
   handle('local:connectShare', (o) => localfs.connectShare(o));
   handle('local:isNetwork', (p) => localfs.isNetworkFresh(p));
+  handle('local:hasBin', (p) => localfs.hasBin(p));
   handle('local:rmPermanent', (paths) => localfs.removePermanent(paths));
   handle('local:places', () => {
     const out = [];
@@ -785,7 +795,9 @@ if (!gotLock) {
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
     drafts = new DraftStore({ dir: path.join(app.getPath('userData'), 'drafts'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
-    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups });
+    leftovers = new Leftovers(path.join(app.getPath('userData'), 'leftovers.json'));
+    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups, leftovers, bin: { move: (p) => shell.trashItem(p), has: localfs.hasBin } });
+    leftovers.clean(require('./leftovers').PC).catch(() => {}); // 지난번에 받다가 꺼져 남은 것
     edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
     prune();
@@ -803,6 +815,7 @@ if (!gotLock) {
   });
   app.on('window-all-closed', async () => {
     if (archives) archives.cleanup(); // 만들다 만 압축 파일을 남기지 않는다
+    if (transfers) transfers.sweepPc(true);
     if (scheduler) scheduler.stop();
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();

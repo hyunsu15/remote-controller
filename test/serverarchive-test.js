@@ -54,8 +54,8 @@ const hid = (d) => fs.readdirSync(d).filter((x) => x.startsWith('.rm-arc'));
   });
   await t('깨진 것 · 압축이 아닌 것 · 암호 zip: 알리고 아무것도 남기지 않음', async () => {
     const d = path.join(root, 'b'); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'no.tar.gz'), '그냥 글'); fs.writeFileSync(path.join(d, 'no.zip'), '그냥 글'); const g = fs.readFileSync(path.join(w, '백업.tar.gz')); fs.writeFileSync(path.join(d, 'cut.tar.gz'), g.subarray(0, 100000)); fs.writeFileSync(path.join(d, 'cut.gz'), g.subarray(0, 100000));
-    for (const x of ['no.tar.gz', 'no.zip', 'cut.tar.gz', 'cut.gz']) await fails(S.extract(f, { file: '/b/' + x, dest: '/b' }, job()), /깨졌/);
-    await L.compress({ items: [path.join(w, 'app')], dest: d, name: 'pw.zip', password: 'abc' }, job()); await fails(S.extract(f, { file: '/b/pw.zip', dest: '/b' }, job()), /암호가 걸린 zip[^]*내 PC/);
+    for (const [x, re] of [['no.tar.gz', /깨졌/], ['no.zip', /깨졌|끊겨/], ['cut.tar.gz', /끊겨/], ['cut.gz', /끊겨/]]) await S.extract(f, { file: '/b/' + x, dest: '/b' }, job()).then(() => assert.fail(x + ' 가 풀림'), (e) => { assert(re.test(e.message) && !/\.\.\/s\./.test(e.message) && e.viaPc, `${x}\n예상: ${re}, 임시 이름 없이\n실제: ${e.message}`); });
+    await L.compress({ items: [path.join(w, 'app')], dest: d, name: 'pw.zip', password: 'abc' }, job()); await fails(S.extract(f, { file: '/b/pw.zip', dest: '/b' }, job()), /암호가 걸린 zip/);
     await fails(S.extract(f, { file: '/b/없음.zip', dest: '/b' }, job()), /./); assert.deepEqual(fs.readdirSync(d).sort(), ['cut.gz', 'cut.tar.gz', 'no.tar.gz', 'no.zip', 'pw.zip']);
   });
   await t('윈도우에서 만든 옛 한글 zip: 이름이 살아 있고, 못 살리는 서버면 알림', async () => {
@@ -64,6 +64,13 @@ const hid = (d) => fs.readdirSync(d).filter((x) => x.startsWith('.rm-arc'));
     e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 8); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + nb.length, 12); e.writeUInt32LE(31 + nb.length, 16); fs.writeFileSync(path.join(d, 'o.zip'), Buffer.concat([h, nb, Buffer.from('1'), c, nb, e]));
     const r = await S.extract(f, { file: '/z/o.zip', dest: '/z' }, job()); assert.deepEqual([r.paths, r.garbled], [['/z/옛 문서'], false]); assert.deepEqual(tree(path.join(d, '옛 문서')), { '똠방.txt': '1' });
     if (f.arcTools.has('unzipO') || !f.arcTools.has('unzip')) return; f.arcTools.delete('python3'); const g = await S.extract(f, { file: '/z/o.zip', dest: '/z' }, job()); f.arcTools.add('python3'); assert.equal(g.garbled, true);
+  });
+  await t('푼 뒤에 바뀌었는지 (서버, 내 PC)', async () => {
+    const M = require('../src/main/archivemark'), d = path.join(root, 'm'); put(d, { "app/it's.txt": '1', 'app/속/b.txt': '22' });
+    for (const [side, get] of [['서버', () => M.server(f, ['/m/app'])], ['내 PC', () => M.pc([path.join(d, 'app')])]]) {
+      const a = await get(); assert(a, side); assert.equal(await get(), a, side + ': 그대로면 같음'); fs.writeFileSync(path.join(d, 'app/속/b.txt'), '333'); const b = await get(); assert.notEqual(b, a, side + ': 고침'); fs.writeFileSync(path.join(d, 'app/속/c.txt'), ''); assert.notEqual(await get(), b, side + ': 넣음'); fs.rmSync(path.join(d, 'app/속/c.txt')); fs.writeFileSync(path.join(d, 'app/속/b.txt'), '22');
+    }
+    assert.equal(await M.pc([path.join(d, '없음')]), null); assert.equal(await M.server(f, ['/m/없음']), null);
   });
   await t('취소하면 서버의 명령도 멈추고 아무것도 남지 않음', async () => {
     const d = path.join(root, 'c'); fs.mkdirSync(d); const fd = fs.openSync(path.join(d, 'big'), 'w'), b = require('crypto').randomBytes(1e7); for (let i = 0; i < 15; i++) fs.writeSync(fd, b); fs.closeSync(fd);

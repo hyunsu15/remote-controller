@@ -113,6 +113,7 @@ const Deploy = {
       title: chk.deploy ? '🚀 배포' : '스크립트 실행', width: 600,
       body: el('div',
         el('div', targets.length > 1 ? (chk.oneByOne ? `서버 ${targets.length}곳에 이 순서로 한 곳씩 ${word}합니다. 실패하면 남은 서버는 시작하지 않습니다.` : `서버 ${targets.length}곳에서 한꺼번에 ${word}합니다. 한 곳이 실패해도 나머지는 계속됩니다.`) : `"${sc.name}" 을(를) 실행합니다.`),
+        targets.length > 1 && chk.oneByOne && chk.blind ? el('div.hint.warn-text', BLIND_NOTE) : null,
         el('ol.dep-servers', targets.map((p) => el('li', el('b', p.name || p.host), el('span.muted.small', ' ' + Profiles.addrOf(p))))),
         chk.locals.length ? [el('div.field-label', '내 PC 에서 실행할 명령'), el('div.dep-ups', chk.locals.map((x) => el('div', el('span.mono', x.cmd), x.once ? null : el('span.muted.small', '  서버마다')))),
           prep ? el('div.hint', '접속하기 전에 한 번만 실행하고, 실패하면 서버는 건드리지 않습니다.') : null] : null,

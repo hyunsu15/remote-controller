@@ -164,7 +164,7 @@ class ScriptsTab {
           ]);
         },
       }, el('span.sc-kind' + (sc.kind === 'local' ? '.local' : ''), sc.kind === 'local' ? '내 PC' : '서버'), el('span.sc-dirty', { title: '저장하지 않은 내용이 있습니다' }, '●'), el('span.sc-name', sc.name),
-      sc.schedule && sc.schedule.enabled ? el('span.sc-sched', { title: Schedule.describe(sc.schedule) + (Schedule.next[sc.id] ? '\n다음 실행: ' + fmtDate(Schedule.next[sc.id]) : '') }, '⏰') : null));
+      sc.schedule && sc.schedule.enabled ? el('span.sc-sched', { title: Schedule.describe(sc.schedule) + (Schedule.next[sc.id] ? '\n다음 실행: ' + fmtDate(Schedule.next[sc.id]) : '\n⚠ 실행되지 않습니다. ' + Schedule.noNext(sc)) }, Schedule.next[sc.id] ? '⏰' : '⚠') : null));
     }
     this.markDirty();
   }
@@ -332,16 +332,19 @@ class ScriptsTab {
 
     // 대상 프로파일
     const targets = new Set(sc.targets || []);
-    const listProfs = () => Profiles.grouped(State.profiles.filter((p) => sc.kind === 'local' || Profiles.isSSH(p))).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
-    const profs = listProfs();
-    const tlist = el('div.target-list');
+    const profs = Profiles.grouped(State.profiles).flatMap(([, ps]) => ps); // 왼쪽 서버 목록과 같은 순서
+    let pick = null;
     const runBtn = el('button.btn.primary', { onclick: () => this.run() }, sc.kind === 'local' ? '▶ 실행 (Ctrl+Enter)' : '▶ 대상 서버에서 실행');
     // 한 서버씩: 직접 고르지 않았으면 배포 단계가 있을 때만 켜진다. 서버를 둘 이상 골랐을 때만 보인다
     let one = sc.oneByOne;
     const oneCb = el('input', { type: 'checkbox' });
     const oneRow = el('label.check.sc-one', oneCb, ' 한 서버씩 차례로 실행하고, 실패하면 남은 서버는 시작하지 않음');
-    const syncOne = () => { oneCb.checked = one == null ? Deploy.has(f.content.value) : one; oneRow.classList.toggle('hidden', targets.size < 2); };
-    oneCb.addEventListener('change', () => { one = oneCb.checked; });
+    const syncOne = () => { oneCb.checked = one == null ? Deploy.has(f.content.value) : one; oneRow.classList.toggle('hidden', targets.size < 2); drawBlind(); };
+    oneCb.addEventListener('change', () => { one = oneCb.checked; drawBlind(); });
+    f.failStop = el('input', { type: 'checkbox', checked: !!sc.failStop, onchange: () => drawBlind() });
+    const failRow = el('label.check.sc-fail', { title: '명령마다 종료 코드를 확인합니다. 찾는 글이 없을 때의 grep 처럼 오류가 아니어도 0 이 아닌 명령이 있으면 거기서 멈춥니다.\nsqlplus 같은 프로그램 안에서 입력하는 줄은 확인하지 않습니다' }, f.failStop, ' 명령이 실패하면(종료 코드가 0 이 아니면) 거기서 멈춤');
+    const blindEl = el('div.hint.warn-text', BLIND_NOTE);
+    const drawBlind = () => blindEl.classList.toggle('hidden', targets.size < 2 || !oneCb.checked || f.failStop.checked);
     f.content.addEventListener('input', syncOne);
     syncOne();
     if (sc.kind === 'local') {
@@ -349,18 +352,11 @@ class ScriptsTab {
         profs.map((p) => el('option', { value: p.id }, `${p.group ? p.group + ' / ' : ''}${p.name || p.host}  (${p.username || ''}@${p.host})`)));
       f.target.value = sc.target || '';
     } else {
-      const drawTargets = () => {
-        const ps = listProfs();
-        tlist.replaceChildren();
-        runBtn.disabled = !ps.length;
-        if (!ps.length) tlist.append(noServers(drawTargets));
-        for (const p of ps) {
-          const cb = el('input', { type: 'checkbox', checked: targets.has(p.id) });
-          cb.addEventListener('change', () => { cb.checked ? targets.add(p.id) : targets.delete(p.id); syncOne(); });
-          tlist.append(el('label', cb, el('span.dot', { style: { background: p.color || '#888' } }), `${p.name || p.host}`, el('span.muted.small', ' ' + Profiles.addrOf(p))));
-        }
-      };
-      drawTargets();
+      pick = new ServerPick({ picked: targets, cls: 'target-list', few: 5, onChange: (n) => {
+        runBtn.disabled = !State.profiles.some((p) => Profiles.isSSH(p));
+        runBtn.textContent = n ? `▶ ${n}개 서버에서 실행` : '▶ 대상 서버에서 실행';
+        syncOne();
+      } });
     }
 
     // 자동 응답 표
@@ -419,12 +415,13 @@ class ScriptsTab {
       parts.push(
         row('명령', f.content),
         row('', el('div.sc-under', el('details.help', el('summary', '문법 도움말'), el('pre', REMOTE_HELP + DEPLOY_HELP)), el('button.btn.small', { type: 'button', title: '파일 올리기, 로그 확인 같은 배포 단계를 골라 커서 자리에 넣습니다', onclick: () => Deploy.addStep(f.content) }, '＋ 배포 단계 추가'))),
-        row('대상 서버', el('div', tlist, oneRow), '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
+        row('대상 서버', el('div', pick.bar, pick.list, oneRow, failRow, blindEl), '실행하면 고른 서버마다 터미널 탭을 열고 스크립트를 실행합니다. 열린 터미널에서는 ⋯ 터미널 더보기의 "▶ 스크립트 실행"으로도 실행할 수 있습니다.'),
         fold('자동 응답', autoState, autoUsed,
           row('', el('div', el('label.check', f.useDefault, ' 비밀번호 프롬프트(Password: / 암호: …)에 {password} 기본 응답'), rtable))));
     }
-    const sched = Schedule.editor(sc, () => this.save(true));
+    const sched = this.sched = Schedule.editor(sc, () => this.save(true), () => this.confirmRun());
     const schedFold = fold('⏰ 예약 실행 · 실행 기록', Schedule.describe(sc.schedule), sc.schedule && sc.schedule.enabled, row('', sched.el));
+    sched.onState = (s) => { schedFold.querySelector('summary').lastChild.textContent = '  ' + Schedule.describe(s); };
     parts.push(schedFold);
     parts.push(el('div.inline.sc-actions',
       runBtn,
@@ -438,7 +435,7 @@ class ScriptsTab {
       const o = { ...sc, name: f.name.value.trim() || '이름 없음', content: f.content.value, useDefault: f.useDefault.checked,
         responders: rules.filter((r) => r.pattern), schedule: sched.get() };
       if (sc.kind === 'local') Object.assign(o, { interp: f.interp.value, filePath: f.filePath.value.trim(), args: f.args.value, cwd: f.cwd.value.trim(), outEnc: f.outEnc.value, target: f.target.value, vaultEnv: f.vaultEnv.checked });
-      else { o.targets = [...targets]; if (one != null) o.oneByOne = one; }
+      else { o.targets = [...targets]; if (one != null) o.oneByOne = one; if (f.failStop.checked || sc.failStop) o.failStop = f.failStop.checked; }
       return o;
     };
     this.showOut(this.hasOut);
@@ -452,9 +449,36 @@ class ScriptsTab {
     this.cur = saved;
     this.opened = now; // 저장하는 사이에 더 고친 것은 아직 저장 안 된 내용
     this.items = await api.call('scripts:list');
+    this.sched.update(saved, o.schedule.enabled);
+    if (o.schedule.enabled !== saved.schedule.enabled) this.opened = JSON.stringify({ ...JSON.parse(now), schedule: { ...o.schedule, enabled: saved.schedule.enabled } }); // 이미 끝난 예약이라 꺼졌다
     this.renderList();
-    if (!silent) toast('저장했습니다.', 'ok', 1200);
+    const no = Schedule.noNext(saved);
+    if (no) toast(`저장했습니다. 하지만 예약은 실행되지 않습니다. ${no}`, 'error', 8000);
+    else if (!silent) toast('저장했습니다.' + (Schedule.next[saved.id] ? ` 다음 실행: ${fmtDate(Schedule.next[saved.id])}` : ''), 'ok', Schedule.next[saved.id] ? 3000 : 1200);
     return saved;
+  }
+
+  /** 본체가 예약을 끝냈을 때(한 번만): 열어 둔 편집 화면의 체크도 끈다. 그대로 두면 저장할 때 다시 켜진다 */
+  async syncSched() {
+    this.items = await api.call('scripts:list');
+    const it = this.cur && this.cur.id && this.collect && this.items.find((x) => x.id === this.cur.id), was = it && JSON.parse(this.opened);
+    if (it && it.schedule && !it.schedule.enabled && was.schedule && was.schedule.enabled && was.schedule.type === 'once') {
+      was.schedule.enabled = false;
+      this.opened = JSON.stringify(was);
+      this.sched.done(it);
+    } else if (it) this.sched.drawNext();
+    this.renderList();
+  }
+
+  /** 여러 서버나 배포는 ▶ 실행과 같이 어디서 하는지 보이고 묻는다 */
+  async confirmRun(sc = this.cur) {
+    if (sc.kind === 'local') return true;
+    const targets = (sc.targets || []).map((id) => Profiles.byId(id)).filter(Boolean);
+    if (!targets.length) { toast('대상 서버를 하나 이상 고르세요.', 'error'); return false; }
+    let chk;
+    try { chk = await api.call('deploy:check', sc, targets.map((p) => p.id)); } catch (e) { toast('실행하지 않았습니다. ' + e.message, 'error', 8000); return false; }
+    if (targets.length < 2 && !chk.deploy) return true;
+    return confirmBox(chk.deploy ? '백그라운드로 배포' : '백그라운드로 실행', el('div', runWhere(targets, '📜 ' + sc.name), chk.oneByOne && chk.blind && targets.length > 1 ? el('div.hint.warn-text', BLIND_NOTE) : null), { ok: `${targets.length}개 서버에서 ${chk.deploy ? '배포' : '실행'}`, careful: true });
   }
 
   async remove(sc) {
@@ -540,6 +564,9 @@ api.on('local:info', (id, m) => { const tab = LocalRuns.get(id); if (tab) tab.on
 api.on('local:exit', (id, c) => { const tab = LocalRuns.get(id); if (tab) { LocalRuns.delete(id); tab.onLocalExit(c); } });
 
 
+/** 한 서버씩 실행하지만 명령의 종료 코드는 보지 않을 때 */
+const BLIND_NOTE = '⚠ 지금은 명령이 실패해도 다음 서버로 넘어갑니다. 접속이 안 되거나 @check·@log 가 실패할 때만 멈춥니다.';
+
 /* ---------- 예약 실행 ---------- */
 const Schedule = {
   next: {}, // scriptId → 다음 실행 시각
@@ -553,8 +580,17 @@ const Schedule = {
     return `매일 ${s.time || ''}`;
   },
 
-  /** 스크립트 편집기 안의 예약 설정 + 실행 기록 */
-  editor(sc, saveFn) {
+  /** 켜 두었지만 실행될 시각이 없으면 그 까닭 */
+  noNext(sc) {
+    const s = sc.schedule;
+    if (!s || !s.enabled || this.next[sc.id]) return '';
+    if (s.type === 'weekly' && !(s.days || []).length) return '요일을 고르세요.';
+    if (s.type === 'once') return s.at ? '이미 지난 시각입니다.' : '날짜와 시각을 고르세요.';
+    return '시각을 고르세요.';
+  },
+
+  /** 스크립트 편집기 안의 예약 설정 + 실행 기록. ask(): 지금 실행하기 전에 확인 */
+  editor(sc, saveFn, ask) {
     const s = { enabled: false, type: 'daily', time: '09:00', days: [1, 2, 3, 4, 5], every: 60, at: '', timeoutMin: 10, notify: 'always', ...(sc.schedule || {}) };
     const on = el('input', { type: 'checkbox', checked: !!s.enabled });
     const type = el('select.input', { style: { width: 'auto' } }, [['daily', '매일'], ['weekly', '요일 지정'], ['interval', 'n분마다'], ['once', '한 번만']].map(([v, l]) => el('option', { value: v }, l)));
@@ -581,10 +617,22 @@ const Schedule = {
       dayBox.style.display = t === 'weekly' ? '' : 'none';
       everyWrap.style.display = t === 'interval' ? '' : 'none';
       atWrap.style.display = t === 'once' ? '' : 'none';
-      const n = this.next[sc.id];
-      nextEl.textContent = !sc.id ? '저장하면 예약됩니다.' : !(sc.schedule && sc.schedule.enabled) ? (on.checked ? '저장하면 예약됩니다.' : '') : n ? `다음 실행: ${fmtDate(n)}` : '다음 실행 시각 없음';
+      drawNext();
+    };
+    const KEYS = ['enabled', 'type', 'time', 'every', 'at'], key = (x) => JSON.stringify([...KEYS.map((k) => x[k]), [...(x.days || [])].sort()]);
+    const get = () => ({
+      enabled: on.checked, type: type.value, time: time.value, days: [...days].sort(), every: Math.max(1, parseInt(every.value, 10) || 60),
+      at: at.value, timeoutMin: Math.max(1, parseFloat(timeout.value) || 10), notify: notify.value,
+    });
+    let saved = sc.schedule; // 저장되어 있는 예약
+    const drawNext = () => {
+      const now = get(), n = this.next[sc.id], kept = sc.id && saved && key(saved) === key(now);
+      nextEl.textContent = !now.enabled ? (saved && saved.enabled ? '저장하면 예약을 끕니다.' : '') : !kept ? '저장하면 예약됩니다.' : n ? `다음 실행: ${fmtDate(n)}` : `⚠ 실행되지 않습니다. ${this.noNext(sc)}`;
+      nextEl.classList.toggle('warn-text', !!(kept && now.enabled && !n));
     };
     for (const x of [type, on]) x.addEventListener('change', sync);
+    for (const x of [time, every, at]) x.addEventListener('input', () => drawNext());
+    dayBox.addEventListener('change', () => drawNext());
     sync();
 
     const hist = el('div.sch-hist');
@@ -610,7 +658,7 @@ const Schedule = {
     const runNow = el('button.btn.small', { type: 'button', title: '예약 실행과 똑같이 (터미널 탭 없이 백그라운드로) 지금 한 번 실행해 봅니다' }, '⏵ 지금 백그라운드로 실행');
     runNow.addEventListener('click', async () => {
       const saved = await saveFn();
-      if (!saved || !saved.id) return;
+      if (!saved || !saved.id || !(await ask())) return;
       runNow.disabled = true; runNow.textContent = '실행 중…';
       try {
         const e = await api.call('schedule:runNow', saved.id);
@@ -630,13 +678,26 @@ const Schedule = {
       el('div.field-label', { style: { marginTop: '6px' } }, '실행 기록'),
       hist);
     this.refreshHist = (id) => { if (id === sc.id) drawHist(); };
-    return {
-      el: box,
-      get: () => ({
-        enabled: on.checked, type: type.value, time: time.value, days: [...days].sort(), every: Math.max(1, parseInt(every.value, 10) || 60),
-        at: at.value, timeoutMin: Math.max(1, parseFloat(timeout.value) || 10), notify: notify.value,
-      }),
+    const api_ = {
+      el: box, get, drawNext,
+      /** 저장한 뒤. 이미 끝난 한 번짜리는 저장할 때 꺼진다 */
+      update: (x, asked) => {
+        sc = { ...sc, id: x.id, schedule: x.schedule };
+        saved = x.schedule;
+        if (saved && !saved.enabled && asked && saved.type === 'once') { on.checked = false; toast('이 예약은 이미 실행했습니다. 또 실행하려면 날짜와 시각을 바꾸고 켜세요.', 'info', 6000); }
+        drawNext();
+        if (api_.onState) api_.onState(saved);
+      },
+      /** 한 번만 하는 예약이 끝남. 그사이 화면에서 시각을 바꿔 두었으면 그대로 둔다 */
+      done: (x) => {
+        if (saved && type.value === 'once' && at.value === saved.at) on.checked = false;
+        sc = { ...sc, schedule: x.schedule };
+        saved = x.schedule;
+        drawNext();
+        if (api_.onState) api_.onState(saved);
+      },
     };
+    return api_;
   },
 
   async showOutput(e) {
@@ -652,7 +713,7 @@ const Schedule = {
 api.on('schedule:next', (m) => {
   Schedule.next = m || {};
   const st = App.tabs.find((t) => t.kind === 'scripts');
-  if (st) st.renderList();
+  if (st && st.items) st.syncSched().catch(() => {});
 });
 api.on('schedule:started', ({ name, trigger }) => { if (trigger === 'schedule') toast(`⏰ 예약 실행 시작: ${name}`, 'info', 2500); });
 api.on('schedule:ran', (e) => {

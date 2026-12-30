@@ -1,5 +1,5 @@
 'use strict';
-/* 내 PC 안에서 비교: 두 파일의 내용, 왼쪽·오른쪽 폴더. 보기만 하고 아무것도 바꾸지 않는다 (main/localcompare.js) */
+/* 비교: 내 PC 의 두 파일, 내 PC 파일과 서버 파일, 내 PC 의 왼쪽·오른쪽 폴더. 보기만 하고 아무것도 바꾸지 않는다 (main/localcompare.js) */
 
 const Compare = {
   SHOW: 1000, // 한 번에 그리는 줄 수
@@ -29,22 +29,37 @@ const Compare = {
   },
   items(tab, [a, b]) { return a.isDir ? this.folders(tab, a.path, b.path) : this.files(a.path, b.path); },
 
-  /** 두 파일 */
-  async files(a, b) {
+  /** 창 안에 넣는 [⇆ 내용 비교]. 창을 닫지 않고 위에 겹쳐 보인다 */
+  button(fn) { return el('div.cmp-open', el('button.btn.small', { type: 'button', onclick: fn }, '⇆ 내용 비교')); },
+
+  /** 파일 탭의 우클릭 메뉴: 반대쪽(내 PC ↔ 서버)에서 고른 파일 하나, 없으면 같은 이름의 파일과 */
+  menu(pane, one) {
+    const tab = pane.tab, other = pane.isRemote ? tab.local : tab.remote;
+    if (!one || one.isDir || !other || !tab.fsId || !other.isRemote === !pane.isRemote) return null;
+    const s = other.selected(), it = s.length === 1 && !s[0].isDir ? s[0] : other.entries.find((e) => !e.isDir && e.name.toLowerCase() === one.name.toLowerCase());
+    if (!it) return null;
+    const [mine, theirs] = pane.isRemote ? [it, one] : [one, it];
+    return { label: `⇆ ${pane.isRemote ? '내 PC' : '서버'} 파일과 내용 비교${it.name === one.name ? '' : ` — ${it.name}`}`, action: () => this.files(mine.path, theirs.path, { fsId: tab.fsId }) };
+  },
+
+  /** 두 파일. srv: { fsId, mine } 를 주면 a 는 내 PC(그 이름을 mine 으로 부른다), b 는 그 서버의 파일 */
+  async files(a, b, srv) {
     const token = 'f' + Date.now() + Math.random().toString(36).slice(2, 7);
     const wait = toast(['비교할 내용을 읽는 중…', el('div.toast-btns', el('button.btn.small', { type: 'button', onclick: () => api.call('sync:cancel', token) }, '취소'))], 'info', 3600000);
     let r;
-    try { r = await api.call('local:compareFiles', token, a, b); } catch (e) { if (e.message !== 'cancelled') toast('비교하지 못했습니다: ' + e.message, 'error', 6000); return; } finally { wait.remove(); }
+    const sides = srv ? [srv.mine || '내 PC', '서버'] : ['왼쪽', '오른쪽'], server = srv && (FilesRegistry.get(srv.fsId) || {}).profile;
+    try { r = await (srv ? api.call('fs:compareFile', token, srv.fsId, a, b) : api.call('local:compareFiles', token, a, b)); } catch (e) { if (e.message !== 'cancelled') toast('비교하지 못했습니다: ' + e.message, 'error', 6000); return; } finally { wait.remove(); }
     const base = (p) => p.split(/[\\/]/).pop(), title = '파일 비교 — ' + (base(a) === base(b) ? base(a) : `${base(a)} ↔ ${base(b)}`);
-    const label = (p, s) => `${p} · ${fmtSize(s.size)}${s.enc ? ` · ${s.enc}` : ''}`;
+    const at = (p, i) => (!srv ? p : i || !srv.mine ? `${sides[i]}: ${p}` : sides[0]);
+    const label = (p, s, i) => `${at(p, i)} · ${fmtSize(s.size)}${s.enc ? ` · ${s.enc}` : ''}`;
     if (r.kind === 'text') {
       const bare = (s) => s.replace(/^\ufeff/, ''), left = bare(r.a.text), right = bare(r.b.text);
-      return DiffView.show({ title, left: { label: label(a, r.a), text: left }, right: { label: label(b, r.b), text: right }, note: r.same ? '' : DiffView.hidden(left, right, r.a.enc, r.b.enc) });
+      return DiffView.show({ title, server, left: { label: label(a, r.a, 0), text: left }, right: { label: label(b, r.b, 1), text: right }, note: r.same ? '' : DiffView.hidden(left, right, r.a.enc, r.b.enc) });
     }
     const line = (side, p, s) => el('div.cmp-row.cmp-file', el('b', side), el('span', { title: p }, p), el('span', fmtSize(s.size)), el('span.muted', fmtDate(s.mtime)));
     return modal({
-      title, width: 680,
-      body: el('div', el('div', `${r.kind === 'big' ? '파일이 커서' : '글자 파일이 아니라서'} 나란히 보여 줄 수 없습니다.`), el('div.cmp', line('왼쪽', a, r.a), line('오른쪽', b, r.b)), el('b.bak-verdict', r.same ? '내용이 완전히 같습니다.' : '내용이 다릅니다.')),
+      title, server, width: 680,
+      body: el('div', el('div', `${r.kind === 'big' ? '파일이 커서' : '글자 파일이 아니라서'} 나란히 보여 줄 수 없습니다.`), el('div.cmp', line(sides[0], srv && srv.mine ? '' : a, r.a), line(sides[1], b, r.b)), el('b.bak-verdict', r.same ? '내용이 완전히 같습니다.' : r.same === null ? '크기는 같습니다. 이 서버에서는 내용까지 확인할 수 없습니다.' : '내용이 다릅니다.')),
       buttons: [{ label: '닫기', value: null, primary: true }],
     });
   },

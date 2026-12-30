@@ -58,6 +58,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, shot, check }) => {
   // 2. 같은 이름 창
   await upload();
   check('같은 이름 창: 초점은 올리지 않기', await focus() === '올리지 않기', await focus()); await shot('01-conflict');
+  await js(`document.querySelector('.modal .cmp-open button').click(); true`); check('묻는 창에서 내용 비교: 닫아도 묻는 창은 남음', await until(`(() => { const v = [...document.querySelectorAll('.modal .CodeMirror')].map((x) => x.CodeMirror.getValue()); return v.includes('내 PC 의 다른 내용\\n') && v.includes('서버 내용\\n'); })()`, 6000)); await key('Escape'); await quiet(); check('비교 창만 닫힘', await modals() === 1 && onServer() === '서버 내용'); await js(`[...document.querySelectorAll('.modal-btns button')].find((b) => b.textContent === '올리지 않기').focus(); true`);
   await key('Return'); await quiet();
   check('Enter: 덮어쓰지 않음', onServer() === '서버 내용' && !(await modals()), [onServer(), await modals()]);
   await upload(); await click(1200, 300);

@@ -44,22 +44,31 @@ const AutoRefresh = {
   give(p, dir, list) {
     clearTimeout(p.giveLater);
     if (p.cwd !== dir || (p.going && p.going !== dir)) return false;
-    if (p.going || p.sprung || FileDrag.src || document.body.classList.contains('file-drag') || Date.now() - (p.downAt || 0) < 500) {
-      p.giveLater = setTimeout(() => this.give(p, dir, list), 500);
-      return true;
-    }
+    if (this.inUse(p)) { this.later(p, dir); return true; }
     return p.takeList(list);
+  },
+  inUse(p) { return p.going || p.sprung || FileDrag.src || document.body.classList.contains('file-drag') || Date.now() - (p.downAt || 0) < 500; },
+  /** 미룬 목록은 그사이 옛것이 되므로(방금 푼 폴더가 잠깐 사라져 보인다) 놓은 뒤에 새로 읽는다 */
+  later(p, dir) {
+    clearTimeout(p.giveLater);
+    p.giveLater = setTimeout(async () => {
+      if (p.cwd !== dir) return;
+      if (this.inUse(p)) return this.later(p, dir);
+      if (p.isRemote) return this.load(p);
+      const run = p.goNow, list = await p.fetchList(dir).catch(() => null);
+      if (list && p.goNow === run) this.give(p, dir, list);
+    }, 500);
   },
 
   /** 서버 폴더를 조용히 다시 읽는다. 실패해도 알리지 않는다 (직접 누른 것이 아니다) */
   async load(p) {
     if (!p.tab.fsId || p.tab.state !== 'open') return false;
     if (p.autoBusy || p.going) { p.behind = true; return false; } // 끝난 뒤에 (sync)
-    const dir = p.cwd, id = p.tab.fsId;
+    const dir = p.cwd, id = p.tab.fsId, run = p.goNow;
     p.autoBusy = true; p.behind = false;
     try {
       const list = await p.fetchList(dir);
-      return !p.going && p.tab.fsId === id && this.give(p, dir, list);
+      return !p.going && p.goNow === run && p.tab.fsId === id && this.give(p, dir, list);
     } catch (_) { return false; } finally { p.autoBusy = false; }
   },
 

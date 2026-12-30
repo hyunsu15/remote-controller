@@ -261,6 +261,17 @@ const COPY_SH = 'rmdir "$3" 2>/dev/null || { echo RMNOPE; exit 0; }; t=$2; LC_AL
   + 'cp -pRP "$1" "$2" </dev/null 3<&- & p=$!; (read x <&3; kill $p) >/dev/null 2>&1 & w=$!; '
   + 'wait $p; c=$?; kill $w 2>/dev/null; if [ $c -gt 128 ]; then ' + RM_TREE + '; fi; echo "RMEND $c"';
 
+/**
+ * 최근 바뀐 파일. $1 폴더, n 분(또는 d0: 오늘 0시부터, d1: 어제 0시부터 — 서버 시각), skip: 뺄 이름. 표준 입력이 닫히면 멈춘다.
+ * 앞에 cd 하므로 링크인 폴더도 되고, 이름은 ./ 부터 나온다. 다른 디스크(-xdev)와 숨은 저장소 폴더는 보지 않는다.
+ * -printf 가 없는 find(AIX 등)는 이름만 적는다.
+ */
+const RECENT_SH = (n, skip) => 'cd "$1" || { echo RMNODIR; exit 0; }; LC_ALL=C; export LC_ALL; exec 3<&0; '
+  + (/^d/.test(n) ? `h=$(date +%H); m=$(date +%M); n=$(( \${h#0} * 60 + \${m#0} + 1 + ${+n.slice(1) * 1440} )); ` : `n=${+n}; `)
+  + 'if find . -prune -printf x >/dev/null 2>&1; then f="-printf %T@\\t%s\\t%u\\t%p\\n"; else f=-print; fi; set -f; '
+  + `find . -xdev \\( -name .git -o -name .svn -o -name .hg -o -name node_modules \\) -prune -o -type f -mmin -$n ${skip} $f </dev/null 3<&- & p=$!; `
+  + '(read x <&3; kill $p) >/dev/null 2>&1 & w=$!; wait $p; kill $w 2>/dev/null; echo RMDONE';
+
 /** LC_ALL=C 의 cp 는 한글 이름을 'a '$'\355\225\234''.txt' 처럼 조각내 적는다 → 'a 한.txt' (바이트로) */
 function unquoteC(s) {
   return s.replace(/(?:'[^']*')*\$'(?:\\.|[^'\\])*'(?:\$'(?:\\.|[^'\\])*'|'[^']*')*/g, (run) => "'" + run.replace(/\$'((?:\\.|[^'\\])*)'|'([^']*)'/g,
@@ -475,6 +486,33 @@ class SftpFS extends BaseFS {
       if (out.length) return { entries: out, truncated: out.length >= max, method: 'find' };
     } catch (_) { /* SFTP 전용 계정 등 → BFS */ }
     return this.bfsIndex(dir, opts);
+  }
+
+  /**
+   * dir 아래에서 최근 바뀐 파일을 새것부터. since: 분 | 'd0'(오늘) | 'd1'(어제부터), logs: 로그 파일도
+   * 반환 { files: [{ path, name, dir, size, mtime, owner }], total, cut(시간이 다 되어 멈춤), denied(못 읽은 폴더 수) }
+   */
+  async recent(dir, { since = 'd0', logs = false, max = 500, ms = 25000 } = {}) {
+    dir = normRemote(dir);
+    if (!/^(\d{1,6}|d\d{1,2})$/.test(String(since))) throw new Error('기간이 올바르지 않습니다.');
+    let cut = false, timer;
+    const r = await this._sh(RECENT_SH(String(since), logs ? '' : "! -name '*.log' ! -name '*.log.*'"), [this.toRaw(dir)],
+      { timeout: ms + 15000, hold: (stop) => { timer = setTimeout(() => { cut = true; stop(); }, ms); } }).finally(() => clearTimeout(timer));
+    if (/^RMNODIR$/m.test(r.out)) throw new Error('폴더를 열 수 없습니다: ' + dir);
+    if (!/^RMDONE$/m.test(r.out)) throw new Error('이 서버에서는 명령을 실행할 수 없어 찾을 수 없습니다.');
+    const denied = (r.err.match(/Permission denied/g) || []).length, wrong = r.err.split('\n').find((x) => /mmin|bad option|unknown|unrecognized|invalid|not found/i.test(x));
+    const base = this.toRaw(dir).replace(/\/$/, ''), all = [], bare = [];
+    for (const line of r.out.split('\n')) {
+      const m = /^(\d+)(?:\.\d*)?\t(\d+)\t([^\t]*)\t\.\/(.+)$/.exec(line);
+      if (m) all.push({ raw: `${base}/${m[4]}`, mtime: m[1] * 1000, size: +m[2], owner: m[3] });
+      else if (line.startsWith('./')) bare.push(`${base}/${line.slice(2)}`);
+    }
+    if (!all.length && !bare.length && wrong) throw new Error('이 서버의 find 명령은 이 기능을 쓸 수 없습니다: ' + this.fromRaw(wrong.trim()));
+    const few = bare.slice(0, 2000), lanes = new Lanes(SAFE);
+    await Promise.all(few.map((raw) => lanes.run(async () => { try { const a = await sftpCall(this.sftp, 'lstat', raw); all.push({ raw, mtime: a.mtime * 1000, size: a.size, owner: '' }); } catch (e) { if (this.closed) throw e; } })));
+    all.sort((a, b) => b.mtime - a.mtime);
+    const files = all.slice(0, max).map(({ raw, ...x }) => { const p = this.fromRaw(raw); this.remember(p, raw); return { path: p, name: posix.basename(p), dir: posix.dirname(p), ...x }; });
+    return { files, total: Math.max(all.length, bare.length), cut: cut || bare.length > few.length, denied };
   }
 
   /** 명령을 실행해 출력(latin1 원본 바이트)을 돌려준다. isCancelled 가 참이 되면 멈춘다 */
@@ -706,6 +744,38 @@ class SftpFS extends BaseFS {
       move: (a, b) => sftpCall(this.sftp, 'rename', this.toRaw(a), this.toRaw(b)),
       unlink: (p) => sftpCall(this.sftp, 'unlink', this.toRaw(p)),
     });
+  }
+
+  /**
+   * 있는 파일 dst 를 통째로 바꿀 때 먼저 올려 둘 빈 파일 tmp 를 만든다. 이름을 바꿔 끼워도 소유자와 권한이 그대로일 때만 true.
+   * 링크이거나, 남의 파일이거나, 폴더에 새 파일을 만들 수 없으면 false (그때는 그 파일에 바로 써야 한다)
+   */
+  async swapFile(dst, tmp) {
+    const s = this.sftp, raw = this.toRaw(tmp);
+    let made = false;
+    try {
+      const was = await sftpCall(s, 'lstat', this.toRaw(dst));
+      if (!was.isFile()) return false;
+      await sftpCall(s, 'close', await sftpCall(s, 'open', raw, 'wx'));
+      made = true;
+      let now = await sftpCall(s, 'lstat', raw);
+      if (now.uid === was.uid && now.gid !== was.gid) {
+        await sftpCall(s, 'chown', raw, was.uid, was.gid);
+        now = await sftpCall(s, 'lstat', raw);
+      }
+      if (now.uid === was.uid && now.gid === was.gid) {
+        await sftpCall(s, 'chmod', raw, was.mode & 0o7777);
+        this.remember(tmp, raw);
+        return true;
+      }
+    } catch (e) { if (this.closed) throw e; }
+    if (made) await sftpCall(s, 'unlink', raw);
+    return false;
+  }
+  /** 다 올린 tmp 를 dst 자리에. 서버가 할 수 있으면 한 번에 바꿔 끼운다 (잠깐이라도 파일이 없는 때가 없게) */
+  async swapIn(tmp, dst) {
+    try { return await sftpCall(this.sftp, 'ext_openssh_rename', this.toRaw(tmp), this.toRaw(dst)); } catch (e) { if (this.closed) throw e; }
+    await this.rename(tmp, dst, true);
   }
 
   async chmod(p, mode) {

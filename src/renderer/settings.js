@@ -49,6 +49,7 @@ const Settings = {
     confirmCloseTerm: true,
     confirmPaste: true,     // 터미널에 여러 줄을 붙여넣기 전에 확인
     termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
+    termLinks: true,        // 터미널에 나온 파일:줄 을 Ctrl+클릭으로 편집기에서 열기
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
     restoreTabs: 'ask',     // 켤 때 지난번 탭: ask(첫 화면에서 묻기) | auto(바로 열기) | off (tabsave.js)
@@ -185,6 +186,7 @@ const Settings = {
     const confirmTerm = el('input', { type: 'checkbox', checked: d.confirmCloseTerm });
     const confirmPaste = el('input', { type: 'checkbox', checked: d.confirmPaste !== false });
     const termSug = el('input', { type: 'checkbox', checked: d.termSuggest !== false });
+    const termLnk = el('input', { type: 'checkbox', checked: d.termLinks !== false });
     const autoRe = el('input', { type: 'checkbox', checked: d.autoReconnect !== false });
     const xferAlert = el('input', { type: 'checkbox', checked: d.xferAlert });
     const before = { ...this.data };
@@ -243,6 +245,7 @@ const Settings = {
       row('', el('label.check', confirmPaste, ' 터미널에 여러 줄을 붙여넣기 전에 내용을 보여 주고 확인')),
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
+      row('', el('label.check', termLnk, ` 터미널에 나온 파일:줄 을 ${PC.mac ? '⌘' : 'Ctrl'}+클릭으로 편집기에서 열기`), '컴파일 오류나 스택 추적에 나온 파일의 그 줄을 엽니다.'),
       row('실행 중인 스크립트', el('div', mark('procCount', '서버 파일 아래에 개수 표시'), mark('procMark', '실행 중인 파일에 점을 찍고, 저장하거나 덮어쓰기 전에 알리기'), mark('procSudo', '다른 계정이 실행한 것도 sudo 로 멈추기·출력 보기')),
         '⋯ 더보기 → 실행 중인 스크립트, 또는 ' + Keys.label('app.procs') + ' 로 엽니다.', '개수는 보고 있는 탭의 서버에만 1분마다 물어봅니다. sudo 는 이 계정에 권한이 있는 서버에서만 됩니다. 켜도 다른 계정 것을 멈추거나 출력을 볼 때만 쓰고, 비밀번호는 접속해 있는 동안만 기억합니다.'))],
       perf: ['고급', el('div.set-page',
@@ -258,7 +261,7 @@ const Settings = {
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 고유 키(호스트 키)입니다.', '처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
-    return { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot };
+    return { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, termLnk, autoRe, bak, boot };
   },
 
   /** 켜지기 전에 정해야 해서 설정 파일이 따로인 것들 (main/startup.js). 다시 켜면 적용된다 */
@@ -300,7 +303,7 @@ const Settings = {
 
   /** at: 도움말에서 찾은 항목 { tab, i } — 그 탭을 열고 그 줄을 보여 준다 */
   async open(at) {
-    const { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, autoRe, bak, boot } = this.form();
+    const { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, termLnk, autoRe, bak, boot } = this.form();
     const tabs = el('div.seg.set-tabs');
     const show = (k) => {
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
@@ -335,11 +338,12 @@ const Settings = {
     d.confirmCloseTerm = confirmTerm.checked;
     d.confirmPaste = confirmPaste.checked;
     d.termSuggest = termSug.checked;
+    d.termLinks = termLnk.checked;
     d.autoReconnect = autoRe.checked;
     for (const k of CHECKS()) d[k] = marks[k].checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of [...CHECKS(), 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'restoreTabs', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of [...CHECKS(), 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'termLinks', 'autoReconnect', 'openMode', 'restoreTabs', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     this.tellMain();

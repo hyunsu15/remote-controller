@@ -80,7 +80,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('로그 단계', (await js(`${area}.value`)).endsWith('echo restart\n@log /app.log => Started !! ERROR'), await js(`${area}.value`));
 
   // 한 서버씩
-  const one = `${S}.editor.querySelector('.sc-one')`; const target = (i) => js(`${S}.editor.querySelectorAll('.target-list input')[${i}].click(); true`);
+  const one = `${S}.editor.querySelector('.sc-one')`; const target = (i) => js(`${S}.editor.querySelectorAll('.target-list .batch-host input')[${i}].click(); true`);
   await target(0); check('서버가 하나면 "한 서버씩" 은 안 보임', !(await js(`!!${one}.offsetParent`))); await target(1); await target(2);
   check('둘 이상이면 보이고, 배포 단계가 있어 켜져 있음', await js(`!!${one}.offsetParent && ${one}.querySelector('input').checked`));
   const deployText = await js(`${area}.value`); await type('uptime'); check('배포 단계가 없으면 꺼짐', !(await js(`${one}.querySelector('input').checked`))); await type(deployText); await shot('04-editor'); await tidy('편집 화면', `${S}.editor`, 'textarea, .sc-under summary, .sc-under > .btn, .target-list, .sc-one, details.adv, .sc-actions button');
@@ -94,7 +94,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('폴더와 명령이 두 줄로', await js(`${area}.value`) === `@local cd ${local}\n@local echo 빌드`, await js(`${area}.value`));
 
   // 문법 오류·없는 파일은 접속 전에
-  const run = () => click('.sc-actions .btn', '대상 서버에서 실행');
+  const run = () => click('.sc-actions .btn', '서버에서 실행');
   await type('ls\n@upload x'); await run(); await until(`document.querySelector('.toast.error')`); check('문법 오류: 줄 번호, 접속 안 함', /2번째 줄/.test(await toasts()) && await terms() === 0, await toasts()); await clear();
   await type(`@upload ${path.join(local, '없음')} => /www`); await run(); await until(`document.querySelector('.toast.error')`); check('없는 파일도 접속 전에', /없습니다/.test(await toasts()) && await terms() === 0, await toasts()); await clear();
 

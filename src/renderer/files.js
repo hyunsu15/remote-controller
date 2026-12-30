@@ -5,6 +5,7 @@ const FilesRegistry = new Map(); // fsId → FilesTab
 const FilesTabs = new Map(); // uid → FilesTab (탭·터미널에 붙은 패널 모두, 서버 간 전송에서 보내는 쪽 찾기)
 const DND_TYPE = 'application/x-remotemanager';
 let tabUidSeq = 0;
+let undoSeq = 0; // Ctrl+Z 가 나중에 한 것부터 되돌리게 매기는 번호
 
 /**
  * 파일 끌어 놓기 공통: 끄는 중인 패널, 놓일 곳 강조(언제나 한 군데만), 커서 옆 목적지 안내.
@@ -712,7 +713,8 @@ class Pane {
     }
     if (this.tab.onSel) this.tab.onSel(this);
     const bytes = selected.reduce((a, e) => a + (e.isDir ? 0 : e.size || 0), 0);
-    if (selected.length) { this.status.textContent = `${selected.length}개 선택 (${fmtSize(bytes)}) / 전체 ${total}개`; return; }
+    const dirs = selected.filter((e) => e.isDir).length; // 폴더의 크기는 모른다
+    if (selected.length) { this.status.textContent = `${dirs === selected.length ? `폴더 ${dirs}개 선택` : `${selected.length}개 선택 (${dirs ? '파일 ' : ''}${fmtSize(bytes)}${dirs ? `, 폴더 ${dirs}개` : ''})`} / 전체 ${total}개`; return; }
     const hidden = this.showHidden ? 0 : this.entries.reduce((n, e) => n + (e.name[0] === '.' ? 1 : 0), 0), found = this.entries.length - total - hidden;
     this.status.replaceChildren(`${total}개 항목${found > 0 ? ` (찾기로 안 보임 ${found}개)` : ''}`,
       ...(hidden ? [` · 숨김 파일 ${hidden}개 `, el('button.linkish', { type: 'button', title: '이름이 . 으로 시작하는 파일입니다. 대개 설정 파일이라 처음에는 감춰 둡니다', onclick: () => this.toggleHidden() }, '보기')] : []));
@@ -843,6 +845,7 @@ class Pane {
       { label: '삭제', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       one && !one.isDir && { label: '🕘 이전 버전…', action: () => Backups.versions(this.tab, one.path) },
+      Compare.menu(this, one),
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
@@ -855,6 +858,7 @@ class Pane {
         this.tab.canChmod !== false && { label: '권한 변경 (chmod)', action: () => this.chmod() },
         one && one.isDir && { label: '🕘 이 폴더의 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this.tab, dir) },
         one && one.isDir && this.tab.isSSH && { label: '🔎 이 폴더에서 내용으로 찾기', action: () => ContentSearch.open(this, dir) },
+        one && one.isDir && this.tab.isSSH && { label: '🕒 이 폴더에서 최근 바뀐 파일…', action: () => Recent.open(this, dir) },
         this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(dir) },
       ] },
     ] : [
@@ -862,6 +866,7 @@ class Pane {
       '-',
       { label: '🔍 이름으로 찾기', key: Keys.label('files.quickOpen'), action: () => QuickOpen.open(this) },
       this.tab.isSSH && { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this, this.cwd) },
+      this.tab.isSSH && { label: '🕒 최근 바뀐 파일…', action: () => Recent.open(this, this.cwd) },
       { label: '★ 즐겨찾기에 현재 폴더 추가…', action: () => Bookmarks.add(this) },
       '-',
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
@@ -884,6 +889,7 @@ class Pane {
       one && { label: '이름 바꾸기', key: Keys.label('files.rename'), action: () => this.rename() },
       { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
+      Compare.menu(this, one),
       { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
       { label: '더보기', sub: [
         ...Archive.menuMore(this, s),
@@ -1008,7 +1014,7 @@ class Pane {
       onOpen: () => setTimeout(() => { const dot = e.isDir ? -1 : e.name.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : e.name.length); }, 10),
     });
     if (!to) return;
-    this.renamed = { from: e.path, to, after: this.lastOp() };
+    this.renamed = { from: e.path, to, n: ++undoSeq };
     await this.refresh();
     this.selectByPath(to);
   }
@@ -1016,10 +1022,19 @@ class Pane {
   /** 마지막으로 옮긴 것 (내 PC 쪽은 복사도). 되돌릴 것이 없으면 null */
   lastOp() { return (this.isRemote ? this.lastMove : this.tab.lastOp) || null; }
 
-  /** Ctrl+Z: 이름 바꾸기와 옮기기 가운데 나중에 한 것부터 되돌린다 */
+  /** 방금 지운 서버 파일을 되살린다. ask: 단추가 아니라 키로 눌렀을 때 */
+  async undoRemove(d, ask) {
+    if (ask && !(await confirmBox('되돌리기', `방금 지운 것을 ${d.dir} 에 되살릴까요?\n\n${d.items.slice(0, 5).map((x) => '· ' + x.name).join('\n')}${d.items.length > 5 ? `\n… 외 ${d.items.length - 5}개` : ''}`, { ok: '되살리기' }))) return;
+    if (this.deleted === d) this.deleted = null;
+    await Backups.undoDelete(this.tab, d.dir, d.items, d.since);
+  }
+
+  /** Ctrl+Z: 이름 바꾸기, 옮기기, 삭제(서버), 압축 풀기 가운데 나중에 한 것부터 되돌린다 */
   async undoKey() {
-    const r = this.renamed, op = this.lastOp();
-    if (op && !(r && r.after === op)) return this.isRemote ? this.undoMove() : LocalOps.undo(this.tab);
+    const r = this.renamed, op = this.lastOp(), arc = (this.unpacked || []).slice(-1)[0], del = this.deleted, last = Math.max(...[r, op, arc, del].map((x) => (x && x.n) || 0));
+    if (del && del.n === last) return this.undoRemove(del, true);
+    if (arc && arc.n === last) return Archive.undo(this, arc, true);
+    if (op && op.n === last) return this.isRemote ? this.undoMove() : LocalOps.undo(this.tab);
     if (!r) return toast(this.isRemote ? '되돌릴 것이 없습니다. 서버 파일은 우클릭 → 이전 버전…, 삭제한 파일은 ⋯ 파일 더보기 → 삭제한 파일 · 이전 버전… 에서 되돌립니다.' : '되돌릴 것이 없습니다. 이 PC 에서 삭제한 파일은 휴지통에 있습니다.', 'info', 3500);
     this.renamed = null;
     try { await this.renameTo(r.to, r.from); } catch (e) { return toast('이름을 되돌리지 못했습니다: ' + e.message, 'error', 6000); }
@@ -1065,43 +1080,55 @@ class Pane {
     const left = s.filter((x) => this.entries.some((e) => e.path === x.path)).length; // 보관하지 못해 그대로 둔 것
     if (!done || left === s.length) return;
     this.renamed = null;
+    const gone = this.deleted = this.isRemote && plan.kept ? { n: ++undoSeq, dir, items: s, since } : null;
     const what = s.length - left === 1 && s.length === 1 ? s[0].name : `${s.length - left}개`;
     if (!this.isRemote) toast(net ? `삭제했습니다: ${what}` : `휴지통으로 옮겼습니다: ${what}`, 'ok');
-    else if (plan.kept) toastAct(`삭제했습니다: ${what}`, '↶ 되돌리기', () => Backups.undoDelete(this.tab, dir, s, since));
+    else if (gone) toastAct(`삭제했습니다: ${what}`, '↶ 되돌리기', () => this.undoRemove(gone));
     else toast(`삭제했습니다: ${what}`, 'ok');
   }
 
+  /** 권한 변경. 여러 개의 권한이 서로 다르면 바꾼 칸만 적용하고 나머지는 저마다 그대로 둔다 */
   async chmod() {
     const s = this.selected();
     if (!s.length || !this.isRemote) return;
-    const init = s[0].mode != null ? s[0].mode & 0o777 : 0o644;
-    const octal = el('input.input.mono', { value: init.toString(8).padStart(3, '0'), maxLength: 4, style: { width: '80px' } });
+    const was = s.map((e) => (e.mode != null ? e.mode & 0o7777 : e.isDir ? 0o755 : 0o644)), ALL = 0o7777;
+    let on = was.reduce((a, m) => a & m, ALL), known = ALL & ~(was.reduce((a, m) => a | m, 0) & ~on); // on: 켤 칸, known: 정해진 칸 (나머지는 서로 다름)
     const boxes = [];
-    const grid = el('div.chmod-grid', el('div'), el('b', '읽기'), el('b', '쓰기'), el('b', '실행'));
-    [['소유자', 6], ['그룹', 3], ['기타', 0]].forEach(([label, shift]) => {
-      grid.append(el('b', label));
-      [4, 2, 1].forEach((bit) => {
-        const cb = el('input', { type: 'checkbox', checked: !!(init & (bit << shift)) });
-        cb.addEventListener('change', () => { octal.value = calc().toString(8).padStart(3, '0'); });
-        boxes.push([cb, bit << shift]);
-        grid.append(el('div', cb));
-      });
-    });
-    const calc = () => boxes.reduce((a, [cb, v]) => a | (cb.checked ? v : 0), 0);
-    octal.addEventListener('input', () => {
-      const v = parseInt(octal.value, 8);
-      if (!isNaN(v)) boxes.forEach(([cb, b]) => (cb.checked = !!(v & b)));
-    });
-    const mode = await modal({
+    const note = el('div.hint');
+    const octal = el('input.input.mono', { maxLength: 4, placeholder: '서로 다름', style: { width: '100px' }, oninput: () => {
+      if (!/^[0-7]{3,4}$/.test(octal.value)) return;
+      on = parseInt(octal.value, 8); known = ALL; draw(true);
+    } });
+    const box = (bit, ...label) => {
+      const cb = el('input', { type: 'checkbox', onchange: () => { known |= bit; on = cb.checked ? on | bit : on & ~bit; draw(); } });
+      boxes.push([cb, bit]);
+      return label.length ? el('label.check', cb, ...label) : el('div', cb);
+    };
+    const draw = (typing) => {
+      for (const [cb, bit] of boxes) { cb.checked = !!(on & bit); cb.indeterminate = !(known & bit); }
+      if (!typing) octal.value = known === ALL ? on.toString(8).padStart(3, '0') : '';
+      note.textContent = known === ALL ? '' : `고른 ${s.length}개의 권한이 서로 다릅니다. [-] 로 보이는 칸은 그대로 두고, 바꾼 칸만 적용합니다.`;
+    };
+    const grid = el('div.chmod-grid', el('div'), el('b', '읽기'), el('b', '쓰기'), el('b', '실행'),
+      [['소유자', 6], ['그룹', 3], ['기타', 0]].map(([label, shift]) => [el('b', label), ...[4, 2, 1].map((bit) => box(bit << shift))]));
+    const special = el('details.adv', { open: was.some((m) => m & 0o7000) }, el('summary', '특수 권한'),
+      el('div', box(0o4000, ' setuid (실행하면 소유자 권한으로)')), el('div', box(0o2000, ' setgid (실행하면 그룹 권한으로, 폴더는 새 파일이 그룹을 물려받음)')), el('div', box(0o1000, ' 스티키 (폴더: 자기 파일만 지울 수 있음)')));
+    draw();
+    const ok = await modal({
       title: `권한 변경 (${s.length}개)`,
-      body: el('div', grid, el('div.inline', el('span', '8진수'), octal)),
-      buttons: [{ label: '취소', value: null }, { label: '적용', primary: true, value: () => parseInt(octal.value, 8) }],
+      body: el('div', grid, el('div.inline', el('span', '8진수'), octal), note, special),
+      buttons: [{ label: '취소', value: false }, { label: '적용', primary: true, value: true, validate: () => (!octal.value || /^[0-7]{3,4}$/.test(octal.value)) || fieldError(octal, '755 처럼 0~7 의 숫자 3~4개로 적으세요.') }],
     });
-    if (mode == null || isNaN(mode)) return;
-    try {
-      for (const e of s) await api.call('fs:chmod', this.tab.fsId, e.path, mode);
-      await this.refresh();
-    } catch (e) { toast('권한 변경 실패: ' + e.message, 'error'); }
+    if (!ok) return;
+    const bad = []; let n = 0;
+    for (const [i, e] of s.entries()) {
+      const mode = (was[i] & ~known) | (on & known);
+      if (e.mode != null && mode === was[i]) continue;
+      try { await api.call('fs:chmod', this.tab.fsId, e.path, mode); n++; } catch (err) { bad.push(`${e.name}: ${err.message}`); if (!this.tab.fsId || this.tab.state !== 'open') break; }
+    }
+    if (n) await this.refresh();
+    if (bad.length) toast(`권한을 바꾸지 못했습니다${s.length > 1 ? ` (${n}개는 바꿈, ${bad.length}개 실패)` : ''}: ${bad[0]}`, 'error', 7000);
+    else toast(n ? `권한을 바꿨습니다${n > 1 ? `: ${n}개` : ''}` : '바뀐 것이 없습니다.', n ? 'ok' : 'info');
   }
 
   /* ---------- 전송 / 드래그앤드롭 ---------- */
@@ -1300,7 +1327,7 @@ class Pane {
       return { moved: [], cancelled: false };
     }
     // 덮어쓴 것이 있으면 제자리로 옮겨도 예전 파일은 돌아오지 않으므로 되돌리기를 내놓지 않는다 (우클릭 → 이전 버전 에서 되찾는다)
-    if (done.length) this.lastMove = overs ? null : done;
+    if (done.length) { this.lastMove = overs ? null : done; done.n = ++undoSeq; }
     await this.refresh();
     if (this.cwd === destDir) { const now = new Set(done.map((x) => x[1])); this.sel = new Set(this.entries.filter((e) => now.has(e.path)).map((e) => e.path)); this.paintSel(); }
     this.tellMoved(done, errs, destDir);
@@ -1446,6 +1473,7 @@ class FilesTab {
     const items = L ? L.menuItems('files') : [];
     return [
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
+      this.isSSH && { label: '🕒 서버에서 최근 바뀐 파일…', action: () => Recent.open(this.remote, this.remote.cwd) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
       ...(this.isSSH ? [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
@@ -1704,7 +1732,7 @@ class FilesTab {
   async setEncoding(v) {
     this.encoding = v;
     Clip.clear(this.remote); // 이름을 읽는 법이 바뀌면 담아 둔 경로도 달라진다
-    this.remote.lastMove = null;
+    this.remote.lastMove = this.remote.unpacked = null;
     if (this.remote.encSel) this.remote.encSel.setDetected(null);
     if (this.fsId) {
       await api.call('fs:setEncoding', this.fsId, v);
@@ -1716,7 +1744,7 @@ class FilesTab {
   /** 자동 감지가 파일명 인코딩을 바꿨을 때 */
   onAutoEncoding(e) {
     Clip.clear(this.remote);
-    this.remote.lastMove = null;
+    this.remote.lastMove = this.remote.unpacked = null;
     if (this.remote.encSel) this.remote.encSel.setDetected(e);
     toast(`이 서버의 한글 이름은 주로 ${encLabel(e)} 입니다.\n자동 감지는 이름마다 따로 읽으므로 UTF-8·EUC-KR 이 섞여 있어도 모두 제대로 보이고, 새로 만드는 이름은 그 폴더의 인코딩을 따릅니다.`, 'info', 6000);
   }
@@ -1745,7 +1773,7 @@ class FilesTab {
     items = items.filter((x) => x.name && x.name !== '..');
     if (!items.length) return;
     try {
-      await api.call('xfer:enqueue', {
+      return await api.call('xfer:enqueue', {
         sessId: this.fsId, label: this.profile.name || this.profile.host, tabUid: this.uid,
         direction, items, destDir,
         convert: this.convertOpt(),
@@ -1849,7 +1877,8 @@ class FilesTab {
     this.remote.setBusy(null);
   }
 
-  async onClose() {
+  async onClose(noConfirm) {
+    if (!noConfirm && !(await Transfers.okToStop([this]))) return false;
     this.retry.stop();
     if (!this.editsTold) { const note = await Edits.note([this]); if (note) toast(note, 'info', 9000); }
     FilesTabs.delete(this.uid);
@@ -1875,14 +1904,15 @@ const Edits = {
     const list = [...names];
     return `편집하려고 연 파일 ${list.length}개(${list.slice(0, 3).join(', ')}${list.length > 3 ? ' …' : ''})는 탭을 닫으면 저장해도 바로 올라가지 않습니다.\n이 서버를 다시 열면 이어서 올립니다.`;
   },
-  async conflict(id, { name, path, gone, size, fsId }) {
+  async conflict(id, { name, path, gone, size, fsId, local }) {
     const over = gone ? null : await Backups.overNote(true, size);
     const yes = await modal({
       title: gone ? '서버에서 없어진 파일입니다' : '서버 파일이 그사이 바뀌었습니다', server: (FilesRegistry.get(fsId) || {}).profile,
       body: el('div.pre', rich(gone
         ? `${path}\n\n이 파일을 연 뒤에 서버에서 지워졌거나 이름이 바뀌었습니다. 고친 내용으로 다시 만들까요?`
         : `${path}\n\n이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다.\n${over.text}`),
-      el('div.hint', '올리지 않아도 고친 내용은 편집기에 그대로 있습니다. 다시 저장하면 또 물어봅니다.')),
+      el('div.hint', '올리지 않아도 고친 내용은 편집기에 그대로 있습니다. 다시 저장하면 또 물어봅니다.'),
+      gone || !local ? null : Compare.button(() => Compare.files(local, path, { fsId, mine: '고친 내용' }))),
       buttons: [{ label: '올리지 않기', value: false, focus: true }, { label: gone ? '다시 만들기' : '덮어쓰기', value: true, danger: true }],
       sticky: true,
     });

@@ -104,15 +104,23 @@ function hasWord(text, w) {
 /* ---------------- 토스트 ---------------- */
 /** 늘 전송 줄(과 보이는 배포 진행 상황) 위에: "같은 이름이 있으면" 이나 오류 줄의 ⟳, 되돌리기 버튼을 가리지 않게 */
 function placeToasts() {
-  const h = [$('#xferPanel'), ...$$('.dep-panel')].reduce((n, x) => n + x.offsetHeight, 0);
-  document.body.style.setProperty('--toast-bottom', h + 10 + 'px');
+  const box = $('#toasts'), h = box.offsetHeight || 50, left = window.innerWidth - 16 - (box.offsetWidth || 460), H = window.innerHeight;
+  let at = [$('#xferPanel'), ...$$('.dep-panel')].reduce((n, x) => n + x.offsetHeight, 0) + 10;
+  // 떠 있는 창: 그 아래에 자리가 있으면 거기, 없으면 창의 버튼을 가리지 않게 맨 위로
+  const top = $$('#modalRoot .modal').pop(), m = top && top.getBoundingClientRect();
+  document.body.classList.toggle('toast-up', !!m && m.right > left && H - m.bottom < h + 16);
+  if (m) at = 10;
+  // 화면 아래쪽에 붙은 버튼 줄 (스크립트의 실행·저장·삭제)
+  else for (const r of $$('.tabview.active .sc-actions').map((x) => x.getBoundingClientRect())) if (r.height && r.bottom > H - at - h && r.top < H - at) at = H - r.top + 8;
+  document.body.style.setProperty('--toast-bottom', at + 'px');
 }
 
 /**
  * 오류는 읽을 시간이 있게 적어도 8초 보이고, 마우스를 올려 두면 그대로 있다. 복사하거나 바로 닫을 수 있고 지난 알림(notices.js)에 남는다.
+ * noted: 지난 알림에 이미 적은 오류 (전송 실패는 파일마다 적는다)
  * 오류의 ⧉ ✕ 는 글자가 아니라 CSS 로 그린다 (알림의 글에 섞이지 않게)
  */
-function toast(text, type = 'info', ms) {
+function toast(text, type = 'info', ms, noted) {
   const err = type === 'error', t = el('div.toast.' + type, { role: err ? 'alert' : 'status' }, text);
   ms = err ? Math.max(ms || 0, 8000) : ms || 3500;
   let timer;
@@ -121,7 +129,7 @@ function toast(text, type = 'info', ms) {
     const c = t.cloneNode(true);
     $$('.toast-btns', c).forEach((x) => x.remove());
     const said = c.textContent;
-    Notices.add(said);
+    if (!noted) Notices.add(said);
     // 같은 오류가 겹겹이 쌓이지 않게
     const old = $$('#toasts > .toast.error');
     old.filter((x) => x.said === said).forEach((x) => x.remove());
@@ -133,9 +141,10 @@ function toast(text, type = 'info', ms) {
     t.addEventListener('mouseenter', () => { clearTimeout(timer); t.classList.remove('out'); });
     t.addEventListener('mouseleave', () => leave(3000));
   }
-  placeToasts();
   $('#toasts').append(t);
+  placeToasts();
   leave(ms);
+  t.leave = leave;
   return t;
 }
 
@@ -143,9 +152,9 @@ function toast(text, type = 'info', ms) {
 function toastAct(text, label, fn, type = 'ok', ms = 10000) {
   return toastActs(text, [[label, fn]], type, ms);
 }
-/** 버튼이 여럿인 알림. acts: [[이름, 할 일]] */
-function toastActs(text, acts, type = 'ok', ms = 10000) {
-  const t = toast([text, el('div.toast-btns', acts.map(([label, fn]) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label)))], type, ms);
+/** 버튼이 여럿인 알림. acts: [[이름, 할 일, keep]]. keep: 눌러도 나머지 버튼은 남겨 둔다 */
+function toastActs(text, acts, type = 'ok', ms = 10000, noted) {
+  const t = toast([text, el('div.toast-btns', acts.map(([label, fn, keep]) => el('button.btn.small', { type: 'button', onclick: (e) => { if (keep) { e.currentTarget.remove(); t.leave(ms); } else t.remove(); fn(); } }, label)))], type, ms, noted);
   return t;
 }
 
@@ -473,7 +482,8 @@ class AutoReconnect {
     this.pending = false;
     this.cancelBtn = el('button.btn.small.hidden', { type: 'button', title: '이번 자동 연결을 멈춥니다', onclick: () => this.stop(true) }, '자동 연결 취소');
   }
-  get visible() { return !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
+  /** 보고 있지 않아도 바로 다시 연결할지: 로그에서 글자를 지켜보는 탭 */
+  get visible() { return !!this.tab.keepAwake || !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
   clear() { clearTimeout(this.timer); clearInterval(this.tick); this.timer = this.tick = null; }
   /** byUser: 사용자가 취소 */
   stop(byUser) {

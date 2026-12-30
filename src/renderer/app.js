@@ -279,11 +279,10 @@ const App = {
     const live = list.filter((t) => t.kind === 'term' && t.state === 'open').length;
     const pc = list.find((t) => t.kind === 'local' && t.dock.panel); // 실행 중인 내 PC 명령은 따로 확인
     if (pc && !(await pc.dock.panel.okToKill('탭 닫기', '닫기'))) return;
-    let files = [];
-    if (live && Settings.get('confirmCloseTerm')) {
-      files = list.map((t) => (t instanceof FilesTab ? t : t.kind === 'term' && t.dock && t.dock.files)).filter(Boolean);
+    const files = list.map((t) => (t instanceof FilesTab ? t : t.kind === 'term' && t.dock && t.dock.files)).filter(Boolean), busy = Transfers.stopNote(files);
+    if ((live && Settings.get('confirmCloseTerm')) || busy) {
       const note = await Edits.note(files, true);
-      const ok = await confirmBox('탭 닫기', `탭 ${list.length}개를 닫습니다${live ? ` (연결된 터미널 ${live}개 포함)` : ''}. 계속할까요?${note ? '\n\n' + note : ''}`, { ok: '닫기' });
+      const ok = await confirmBox('탭 닫기', `탭 ${list.length}개를 닫습니다${live ? ` (연결된 터미널 ${live}개 포함)` : ''}. 계속할까요?${busy ? '\n\n' + busy : ''}${note ? '\n\n' + note : ''}`, busy ? { ok: '멈추고 닫기', cancel: '계속 전송', danger: true } : { ok: '닫기' });
       if (!ok) { for (const f of files) f.editsTold = false; return; }
     }
     if (!(await Editors.okToClose(list))) { for (const f of files) f.editsTold = false; return; }
@@ -778,3 +777,6 @@ async function init() {
 init();
 Procs.start();
 AutoRefresh.start();
+// 창이 열리고 닫힐 때, 창 크기가 바뀔 때 떠 있는 알림의 자리를 다시 잡는다
+new MutationObserver(placeToasts).observe($('#modalRoot'), { childList: true });
+window.addEventListener('resize', placeToasts);

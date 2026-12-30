@@ -10,7 +10,7 @@
  *   quiet() 는 앱이 하던 일(화면 ↔ 메인 요청, 곧 울릴 타이머)이 끝나고 화면이 더 바뀌지 않을 때까지 기다린다.
  *   "아무 일도 일어나지 않는다" 를 볼 때처럼 시간이 꼭 필요할 때만 sleep 을 쓴다.
  */
-const { app, ipcMain, nativeImage } = require('./quiet').electron;
+const { app, ipcMain, nativeImage, shell } = require('./quiet').electron;
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { compare, crop } = require('./shots'), explain = require('./explain');
 
@@ -18,6 +18,9 @@ const REPO = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 진행 중인 화면 → 메인 요청 수. main.js 를 읽기 전에 감싸 둔다 */
+/** 진짜 휴지통은 쓰지 않는다: 지우고 이름만 적어 둔다 */
+global.TRASHED = [];
+shell.trashItem = async (p) => { fs.lstatSync(p); global.TRASHED.push(path.basename(p)); fs.rmSync(p, { recursive: true }); };
 const pending = new Map(); let calls = 0;
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (ch, fn) => handle(ch, async (...a) => { const id = ++calls; pending.set(id, Date.now()); try { return await fn(...a); } finally { pending.delete(id); } });

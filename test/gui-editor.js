@@ -128,7 +128,8 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, menu, shot, check 
 
   // 그사이 바뀜
   await dbl('app.yml'); await until(`${T}.name === 'app.yml'`); await until(`!${T}.cm.getOption('readOnly')`); put('app.yml', 'server:\n  port: 1\n  other: true\n'); await edit('8080', '9090'); await key('S', ['control']); await modalUp(4000);
-  check('그사이 바뀌었으면 물어봄', /그사이 바뀌었습니다/.test(await title()), await title()); await btn('올리지 않기'); await modalGone(); await until(`!${T}.saving`); check('올리지 않으면 고친 내용과 ● 가 남음', String(get('app.yml')).includes('other') && await dirty() && (await val()).includes('9090'));
+  check('그사이 바뀌었으면 물어봄', /그사이 바뀌었습니다/.test(await title()), await title()); await quiet(); { const v = await js(`[...document.querySelectorAll('.modal .CodeMirror')].map((x) => x.CodeMirror.getValue())`); check('서버의 지금 내용과 견주어 보여 줌', v.some((x) => x.includes('other: true') && !x.includes('9090')) && v.some((x) => x.includes('9090') && !x.includes('other')), v); await shot('05-changed'); }
+  await btn('올리지 않기'); await modalGone(); await until(`!${T}.saving`); check('올리지 않으면 고친 내용과 ● 가 남음', String(get('app.yml')).includes('other') && await dirty() && (await val()).includes('9090'));
   await key('S', ['control']); await modalUp(4000); await btn('덮어쓰기'); check('덮어쓰기', await wait(() => String(get('app.yml')).includes('9090')) && await until(`!${T}.dirty`, 4000));
   put('app.yml', 'server:\n  port: 7\n# 서버에서 고침\n'); await dbl('app.yml'); check('고치지 않은 파일을 다시 열면 서버의 새 내용', await until(`${T}.name === 'app.yml' && ${T}.cm.getValue().includes('서버에서 고침') && !${T}.dirty`, 5000), await val());
 

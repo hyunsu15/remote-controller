@@ -189,4 +189,4 @@ async function compare(f, lroot, rroot, opts = {}, onProgress, isCancelled = () 
   return out;
 }
 
-module.exports = { compare, excluder, DEFAULT_EXCLUDE };
+module.exports = { compare, hashLocal, excluder, DEFAULT_EXCLUDE };

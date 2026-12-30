@@ -72,10 +72,10 @@ const Sync = {
     const isFtp = !tab.isSSH, only = isCloud(tab.profile) ? `${Profiles.protoLabel(tab.profile)} 는 수정 시간이 올린 시각이라` : 'FTP 는 수정 시간이 정확하지 않아';
     const conv = tab.convertOpt();
     let dir = tab.activePane === tab.remote ? 'down' : 'up';
-    let res = null, acts = [], token = null, ready = false, done = false;
+    let res = null, acts = [], mine = new Map(), token = null, ready = false, done = false;
 
     const seg = el('div.seg', [['up', '내 PC → 서버', '서버 폴더를 내 PC 와 같게'], ['both', '양쪽 최신으로', '서로 없는 것을 채우고, 다른 파일은 더 새것으로'], ['down', '서버 → 내 PC', '내 PC 폴더를 서버와 같게']]
-      .map(([v, l, t]) => el('button', { type: 'button', title: t, dataset: { v }, onclick: () => { dir = v; reset(); } }, l)));
+      .map(([v, l, t]) => el('button', { type: 'button', title: t, dataset: { v }, onclick: () => { if (dir === v) return; dir = v; keepSkips(); reset(); } }, l)));
     const del = el('input', { type: 'checkbox', onchange: () => reset() });
     const delWrap = el('label.check', del, el('span'));
     const by = el('select.enc-select', { onchange: () => compare() }, el('option', { value: 'time' }, '크기 + 수정 시간'), el('option', { value: 'size' }, '크기만'), isFtp ? null : el('option', { value: 'hash' }, '체크섬 (내용 확인)'));
@@ -90,20 +90,23 @@ const Sync = {
     const list = el('div.sync-list');
 
     const visible = () => { const q = filter.value.trim().toLowerCase(); return res ? res.rows.map((_, i) => i).filter((i) => !q || res.rows[i].rel.toLowerCase().includes(q)) : []; };
+    // 직접 고른 줄(이름 → 동작)은 옵션을 바꿔도 지킨다. 방향이나 비교가 바뀌면 "건너뜀"만: 나머지는 뜻이 달라진다
+    const keepSkips = () => { mine = new Map([...mine].filter(([, a]) => a === 'skip')); };
+    const put = (i, a) => { acts[i] = a; if (a === SyncPlan.action(res.rows[i], dir, del.checked)) mine.delete(res.rows[i].rel); else mine.set(res.rows[i].rel, a); };
     const reset = () => {
       for (const b of seg.children) b.classList.toggle('on', b.dataset.v === dir);
       if (dir === 'both') del.checked = false;
       del.disabled = dir === 'both';
       delWrap.lastChild.textContent = ` ${dir === 'down' ? '내 PC' : '서버'}에만 있는 파일은 삭제`;
       delWrap.title = dir === 'both' ? '한쪽 방향으로 맞출 때만 쓸 수 있습니다' : dir === 'down' ? '휴지통으로 보냅니다' : '서버에서 영구 삭제합니다';
-      if (res) acts = res.rows.map((r) => SyncPlan.action(r, dir, del.checked));
+      if (res) acts = res.rows.map((r) => { const a = mine.get(r.rel); return a && SyncPlan.choices(r, dir, del.checked).includes(a) ? a : SyncPlan.action(r, dir, del.checked); });
       draw();
     };
     const bulkMenu = () => {
       const r = bulk.getBoundingClientRect();
-      const set = (a) => { for (const i of visible()) if (SyncPlan.choices(res.rows[i], dir, del.checked).includes(a)) acts[i] = a; draw(); };
+      const set = (a) => { for (const i of visible()) if (SyncPlan.choices(res.rows[i], dir, del.checked).includes(a)) put(i, a); draw(); };
       showMenu(r.left, r.bottom + 2, [
-        { label: '추천대로 되돌리기', action: () => { for (const i of visible()) acts[i] = SyncPlan.action(res.rows[i], dir, del.checked); draw(); } },
+        { label: '추천대로 되돌리기', action: () => { for (const i of visible()) put(i, SyncPlan.action(res.rows[i], dir, del.checked)); draw(); } },
         '-',
         ...['up', 'down', ...(del.checked ? ['del'] : []), 'skip'].map((a) => ({ label: this.LABEL[a], action: () => set(a) })),
       ]);
@@ -126,12 +129,15 @@ const Sync = {
       for (const i of vis.slice(0, this.SHOW)) {
         const r = res.rows[i];
         const ch = SyncPlan.choices(r, dir, del.checked);
-        const s = el('select.enc-select', { disabled: ch.length < 2, onchange: () => { acts[i] = s.value; draw(); } }, ch.map((a) => el('option', { value: a }, this.LABEL[a])));
+        const s = el('select.enc-select', { disabled: ch.length < 2, onchange: () => { put(i, s.value); draw(); } }, ch.map((a) => el('option', { value: a }, this.LABEL[a])));
         s.value = acts[i];
-        list.append(el('div.sync-row.' + acts[i], s, el('span.sync-name', { title: `${r.lpath}\n${r.rpath}` }, (r.isDir ? '📁 ' : '') + r.rel), info(r.l, r.newer === 'l'), info(r.r, r.newer === 'r'), el('span.muted.sync-why', { title: why(r) }, why(r))));
+        list.append(el('div.sync-row.' + acts[i], s, el('span.sync-name', { title: `${r.lpath}\n${r.rpath}` }, (r.isDir ? '📁 ' : '') + r.rel), info(r.l, r.newer === 'l'), info(r.r, r.newer === 'r'), el('span.muted.sync-why', { title: why(r) },
+          r.kind === 'diff' && !r.isDir ? el('button.btn.small.sync-cmp', { type: 'button', title: '내 PC 파일과 서버 파일의 내용을 나란히 봅니다', onclick: () => Compare.files(r.lpath, r.rpath, { fsId: tab.fsId }) }, '⇆ 비교') : null, why(r))));
       }
       if (vis.length > this.SHOW) list.append(el('div.hint', `… 외 ${vis.length - this.SHOW}개 (이름으로 거르면 볼 수 있습니다. 보이지 않는 항목도 정해진 대로 처리됩니다)`));
+      const hand = res.rows.filter((r, i) => mine.get(r.rel) === acts[i]).length;
       const notes = [
+        hand && `✋ 직접 고른 ${hand}개는 옵션을 바꿔도 그대로 둡니다. (보이는 항목 모두 → 추천대로 되돌리기)`,
         res.errors.length && `⚠ 읽지 못해 비교에서 뺀 폴더 ${res.errors.length}개: ${res.errors.slice(0, 3).join(' / ')}`,
         res.truncated && '⚠ 파일이 너무 많아 일부 폴더는 비교하지 못했습니다. 하위 폴더를 열고 나눠서 하세요.',
         isFtp && `${only} 크기만 비교합니다. 크기가 같고 내용만 바뀐 파일은 찾지 못합니다.`,
@@ -155,6 +161,7 @@ const Sync = {
         const r = await api.call('sync:compare', tab.fsId, my, ldir, rdir, { by: by.value, exclude: ex.value, convert: conv });
         if (my !== token || done) return;
         res = r; ready = true; token = null;
+        keepSkips();
         reset();
       } catch (e) {
         if (my !== token || done) return;

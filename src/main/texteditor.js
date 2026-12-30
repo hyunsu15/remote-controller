@@ -222,6 +222,29 @@ class TextEdits {
     return doc;
   }
 
+  /**
+   * 저장하기 전에: 파일을 연 뒤에 서버 쪽이 바뀌었으면 지금 내용 { text, size }. 그대로이거나 알 수 없으면 null
+   * (연결이 끊겼거나, 지워졌거나, 글자 파일이 아니게 된 것은 올릴 때 따로 묻는다)
+   */
+  async peek(key) {
+    const ed = this.get(key);
+    ed.seen = null;
+    await this.idle(ed);
+    const on = this.edits.live(ed);
+    if (!on || ed.dead) return null;
+    const [id, f] = on;
+    try {
+      f.remember(ed.remote, ed.raw);
+      const base = await this.edits.guard(id, this.edits.stat(f, ed.remote));
+      if (!base || !differs(ed.base, base) || base.size > MAX) return null;
+      const buf = await this.edits.guard(id, this.fetch(f, ed.remote, ed.local));
+      if (ed.bytes && buf.equals(ed.bytes)) { ed.base = base; return null; } // 시각만 바뀌었다
+      const now = decodeText(buf, ed.text.enc);
+      ed.seen = base;
+      return { text: now.text, size: base.size };
+    } catch (_) { return null; }
+  }
+
   /** 다른 인코딩으로 다시 읽는다 (저장할 때도 그 인코딩으로) */
   async reread(key, enc) {
     const ed = this.get(key);
@@ -231,8 +254,8 @@ class TextEdits {
     return doc;
   }
 
-  /** return { state: 'sent' | 'declined' | 'offline' | 'error' | 'bad', bad?, rev }. check: 쓸 수 있는 글자인지만 본다 */
-  async save(key, text, rev, check) {
+  /** return { state: 'sent' | 'declined' | 'offline' | 'error' | 'bad', bad?, rev }. check: 쓸 수 있는 글자인지만 본다. seen: peek 로 본 서버 내용을 덮어쓰기로 했다 */
+  async save(key, text, rev, check, seen) {
     const ed = this.get(key);
     if (ed.text.lossy) throw new Error('지금 고른 인코딩으로는 저장할 수 없습니다. 다른 인코딩을 고르세요.');
     const r = encodeText(text, ed.text);
@@ -241,6 +264,8 @@ class TextEdits {
     await this.idle(ed);
     if (ed.dead) return { state: 'declined', rev };
     fs.mkdirSync(path.dirname(ed.local), { recursive: true });
+    if (seen && ed.seen) ed.base = ed.seen; // 그 뒤에 또 바뀌었으면 다시 묻는다
+    ed.seen = null;
     ed.next = r.buf;
     ed.rev = rev;
     fs.writeFileSync(ed.local, r.buf);
@@ -264,7 +289,8 @@ function registerTextEditor({ handle, edits, send, getFs }) {
   handle('editor:locked', (key) => te.locked(key));
   handle('editor:reload', (key, ifChanged) => te.reload(key, ifChanged));
   handle('editor:reread', (key, enc) => te.reread(key, enc));
-  handle('editor:save', (key, text, rev, check) => te.save(key, text, rev, check));
+  handle('editor:save', (key, text, rev, check, seen) => te.save(key, text, rev, check, seen));
+  handle('editor:peek', (key) => te.peek(key));
   handle('editor:close', (key) => te.close(key));
   /** 저장하지 않은 파일 이름들 (프로그램을 끌 때 물어보려고) */
   handle('editor:unsaved', (names, drafts) => { edits.unsaved = names; edits.drafts = !!drafts; });

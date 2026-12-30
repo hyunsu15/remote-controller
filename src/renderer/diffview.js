@@ -15,13 +15,13 @@ const DiffView = {
    * left, right: { label, text }. server: 어느 서버의 파일인지 (modal 과 같음). buttons 는 modal() 과 같은 형식.
    * 반환: 누른 버튼의 value (닫으면 null)
    */
-  show({ title, server, left, right, buttons = [{ label: '닫기', value: null, primary: true }], note = '' }) {
+  show({ title, server, left, right, sticky, buttons = [{ label: '닫기', value: null, primary: true }], note = '' }) {
     const host = el('div.diff-host');
     const same = this.same(left.text, right.text);
     let view = null;
     const move = (d) => view && view.editor().execCommand(d > 0 ? 'goNextDiff' : 'goPrevDiff');
     return modal({
-      title, server, width: Math.min(1200, window.innerWidth - 60), buttons,
+      title, server, sticky, width: Math.min(1200, window.innerWidth - 60), buttons,
       body: el('div.diff-view',
         el('div.diff-head',
           el('span.diff-label', { title: left.label }, left.label),

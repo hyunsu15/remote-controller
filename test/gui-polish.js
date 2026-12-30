@@ -117,7 +117,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
 
   // 일괄 명령: 왼쪽 목록과 같은 순서
   await js(`App.openBatch(); true`); await quiet();
-  const side = await js(`[...document.querySelectorAll('#profileList .group-head')].map(x => x.childNodes[1].textContent)`), bat = await js(`[...document.querySelectorAll('.batch-group')].map(x => x.textContent.trim())`);
+  const side = await js(`[...document.querySelectorAll('#profileList .group-head')].map(x => x.childNodes[1].textContent)`), bat = await js(`[...document.querySelectorAll('.batch-group')].map(x => x.querySelector('.sp-name').textContent)`);
   check('일괄 명령의 그룹 순서', bat.join() === side.join() && bat.join() === '가 그룹,하 그룹,(그룹 없음)', [side, bat]); await shot('05-batch');
 
   // 스크립트: 실행하기 전에는 결과 칸을 접고, [실행] 은 늘 보인다

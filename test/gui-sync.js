@@ -152,9 +152,14 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     await sync(); await js(`document.querySelector('.sync .seg [data-v=down]').click(); true`);
     const sumT = () => js(`document.querySelector('.sync-sum').textContent`);
     check('시각이 같고 크기만 다르면 건너뜀', (await rows())['애매.txt'] === 'skip' && /직접 고를 것 1개/.test(await sumT()) && !/덮어쓰기/.test(await sumT()), [await rows(), await sumT()]); await shot('10a-unsure');
+    await js(`[...document.querySelectorAll('.sync-list .sync-row')].find(r => r.textContent.includes('애매.txt')).querySelector('.sync-cmp').click(); true`); check('그 줄에서 내용 비교', await until(`(() => { const v = [...document.querySelectorAll('.modal .CodeMirror')].map((x) => x.CodeMirror.getValue()); return v.includes('내 PC 내용') && v.includes('서버'); })()`, 6000)); await shot('10a-compare'); await btn('닫기'); await quiet();
     await js(`(() => { const s = [...document.querySelectorAll('.sync-list .sync-row')].find(r => r.textContent.includes('애매.txt')).querySelector('select'); s.value = 'down'; s.dispatchEvent(new Event('change')); return true; })()`);
     check('고르면 덮어쓰기 개수', /내 PC 파일 덮어쓰기 1개/.test(await sumT()) && !/직접 고를 것/.test(await sumT()), await sumT()); await shot('10b-over');
-    await btn('닫기'); await quiet(); check('닫으면 그대로', read(local, '애매.txt') === '내 PC 내용'); for (const d of [local, root]) fs.rmSync(path.join(d, '애매.txt'));
+    await btn('닫기'); await quiet(); check('닫으면 그대로', read(local, '애매.txt') === '내 PC 내용');
+    for (const side of ['local', 'remote']) {
+      await js(`Promise.all([App.active.dock.files.local.refresh(), App.active.dock.files.remote.refresh()]).then(() => true)`); await ctx(side, '애매.txt'); await until(`!document.querySelector('#ctxMenu').classList.contains('hidden')`); await pick('파일과 내용 비교');
+      check(`우클릭 → 내용 비교 (${side})`, await until(`/내 PC:.*애매.txt/.test(document.querySelector('.modal .diff-label')?.textContent) && /서버: /.test([...document.querySelectorAll('.modal .diff-label')].pop().textContent)`, 6000), await js(`document.querySelector('.modal')?.textContent.slice(0, 200)`)); await btn('닫기'); await quiet();
+    } for (const d of [local, root]) fs.rmSync(path.join(d, '애매.txt'));
 
     put(local, '설정.conf', 'port=8080'); put(root, '설정.conf', 'port=9090'); await sync();
     const note = () => js(`document.querySelector('.sync-note').textContent`);
@@ -167,7 +172,7 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     await js(`document.querySelector('.sync .seg [data-v=down]').click(); document.querySelector('.sync label.check input').click(); true`);
     await btn('동기화 시작'); await until(`document.querySelectorAll('.modal-back').length === 2`, 3000);
     check('내 PC 삭제는 휴지통이라고 안내', await js(`/휴지통으로 보냅니다/.test(document.querySelector('.modal-back:last-child').textContent)`)); await btn('삭제하고'); await jobsDone(4);
-    check('내 PC 파일은 휴지통으로', trashed.join() === 'PC찌꺼기.txt', trashed);
+    check('지운 내 PC 파일도, 덮어쓴 것도 휴지통으로', trashed.join() === '서버새것.conf,PC찌꺼기.txt', trashed);
     await js(`Settings.set('theme', 'light'); true`); put(local, 'a.txt', '1'); await sync(); await shot('09-sync-light'); await btn('닫기');
     const errs = await js('window.__errors');
     check('화면 오류 없음', !errs.length, errs);
