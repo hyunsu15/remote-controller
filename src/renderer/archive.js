@@ -8,6 +8,8 @@ const Archive = {
   seq: 0,
   jobs: new Map(),
   opening: new Set(), // 더블클릭해서 풀고 있는 것
+  made: new Map(),    // 푼 압축 파일 → 만든 것의 경로 (압축 파일과 이름이 달라도 이미 푼 줄 알게)
+  key(pane, e) { return (pane.isRemote ? pane.tab.fsId : 'pc') + '|' + e.path; },
 
   /** 이 패널에서 풀 수 있는 압축 파일인지 */
   can(pane, e) { return !e.isDir && this.RE.test(e.name) && (pane.isRemote || !/\.(bz2|xz)$/i.test(e.name) || /\.tar\.(bz2|xz)$/i.test(e.name)); },
@@ -76,10 +78,27 @@ const Archive = {
 
   /** 더블클릭 · Enter. 푸는 동안 또 눌러도 두 번 풀지 않는다 */
   async open(pane, e) {
-    const k = (pane.isRemote ? pane.tab.fsId : 'pc') + '|' + e.path;
+    const k = this.key(pane, e);
     if (this.opening.has(k)) return;
     this.opening.add(k);
-    try { await this.unpack(pane, [e]); } finally { this.opening.delete(k); }
+    try {
+      const old = this.already(pane, e, k), what = old && (old.isDir ? '폴더' : '파일');
+      if (old) {
+        const v = await modal({
+          title: `${old.name} ${what}${old.isDir ? '가' : '이'} 이미 있습니다`, server: pane.isRemote ? pane.tab.profile : undefined,
+          body: el('div', el('div', `이미 푼 압축 파일 같습니다: ${e.name}`), el('div.hint', '하나 더 풀어도 있던 것은 그대로 두고 다른 이름으로 만듭니다.')),
+          buttons: [{ label: '취소', value: null }, { label: '하나 더 풀기', value: 'more' }, { label: `그 ${what} ${old.isDir ? '열기' : '보기'}`, value: 'show', primary: true }],
+        });
+        if (v === 'show') { if (old.isDir) return await pane.go(old.path); return pane.selectByPath(old.path); }
+        if (v !== 'more') return;
+      }
+      await this.unpack(pane, [e]);
+    } finally { this.opening.delete(k); }
+  },
+  /** 이 압축을 푼 것으로 보이는 것: 앞서 여기서 풀어 만든 것, 없으면 확장자를 뗀 이름과 같은 것 */
+  already(pane, e, k) {
+    const made = this.made.get(k) || [], base = e.name.replace(this.RE, '').toLowerCase(), one = /\.(gz|zst|bz2|xz)$/i.test(e.name) && !/\.tar\.\w+$/i.test(e.name);
+    return pane.entries.find((x) => made.includes(x.path)) || pane.entries.find((x) => x.path !== e.path && (one ? !x.isDir : x.isDir) && x.name.toLowerCase() === base);
   },
 
   /** here: 새 폴더 없이 지금 폴더에 바로 */
@@ -92,6 +111,7 @@ const Archive = {
         const r = await this.run(pane, dir, `${e.name} 푸는 중`, { op: 'unpack', file: e.path, dest: dir, here: !!here, password });
         if (!r) return;
         if (r.needPassword) { password = await this.askPassword(e.name, r.wrong && !(first && list.indexOf(e))); if (password) continue; return; }
+        if (!here) this.made.set(this.key(pane, e), r.paths);
         const names = r.paths.map((p) => p.split(pane.sep).pop());
         this.done(pane, dir, r, `${names.length === 1 ? names[0] : `${names.length}개`} 풀었음`, '풀지');
         break;
