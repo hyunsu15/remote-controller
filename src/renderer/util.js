@@ -482,7 +482,8 @@ class AutoReconnect {
     this.pending = false;
     this.cancelBtn = el('button.btn.small.hidden', { type: 'button', title: '이번 자동 연결을 멈춥니다', onclick: () => this.stop(true) }, '자동 연결 취소');
   }
-  get visible() { return !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
+  /** 보고 있지 않아도 바로 다시 연결할지: 로그에서 글자를 지켜보는 탭 */
+  get visible() { return !!this.tab.keepAwake || !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
   clear() { clearTimeout(this.timer); clearInterval(this.tick); this.timer = this.tick = null; }
   /** byUser: 사용자가 취소 */
   stop(byUser) {
