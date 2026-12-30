@@ -172,7 +172,7 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     await js(`document.querySelector('.sync .seg [data-v=down]').click(); document.querySelector('.sync label.check input').click(); true`);
     await btn('동기화 시작'); await until(`document.querySelectorAll('.modal-back').length === 2`, 3000);
     check('내 PC 삭제는 휴지통이라고 안내', await js(`/휴지통으로 보냅니다/.test(document.querySelector('.modal-back:last-child').textContent)`)); await btn('삭제하고'); await jobsDone(4);
-    check('내 PC 파일은 휴지통으로', trashed.join() === 'PC찌꺼기.txt', trashed);
+    check('지운 내 PC 파일도, 덮어쓴 것도 휴지통으로', trashed.join() === '서버새것.conf,PC찌꺼기.txt', trashed);
     await js(`Settings.set('theme', 'light'); true`); put(local, 'a.txt', '1'); await sync(); await shot('09-sync-light'); await btn('닫기');
     const errs = await js('window.__errors');
     check('화면 오류 없음', !errs.length, errs);
