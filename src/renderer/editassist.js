@@ -104,19 +104,26 @@ Object.assign(Editors, {
   /** 이 서버에 연결된 파일 화면 (없으면 null) */
   filesOf(profileId) { return [...FilesTabs.values()].find((f) => f.profile.id === profileId && f.fsId && f.state === 'open') || null; },
 
-  /** 서버의 파일을 그 자리(at)로 연다. 연결되어 있지 않으면 먼저 연결한다 */
-  async openAt(profileId, path, at) {
-    const open = [...this.tabs.values()].find((t) => t.profile.id === profileId && t.path === path);
-    if (open) { App.activate(open); if (at) open.goTo(at); return open; }
+  /** 이 서버의 파일 화면. 연결되어 있지 않으면 먼저 연결한다 (안 되면 알리고 null) */
+  async connect(profileId) {
     let files = this.filesOf(profileId);
     if (!files) {
       const p = Profiles.byId(profileId);
-      if (!p) return toast('서버 목록에서 삭제된 서버의 파일입니다.', 'error');
+      if (!p) { toast('서버 목록에서 삭제된 서버의 파일입니다.', 'error'); return null; }
       toast(`${p.name || p.host} 에 연결한 뒤 엽니다…`, 'info', 2500);
       App.goServer(p, 'files');
       for (let i = 0; i < 300 && !files; i++) { await new Promise((r) => setTimeout(r, 100)); files = this.filesOf(profileId); }
-      if (!files) return toast('서버에 연결되지 않아 파일을 열지 못했습니다.', 'error', 5000);
+      if (!files) toast('서버에 연결되지 않아 파일을 열지 못했습니다.', 'error', 5000);
     }
+    return files;
+  },
+
+  /** 서버의 파일을 그 자리(at)로 연다 */
+  async openAt(profileId, path, at) {
+    const open = [...this.tabs.values()].find((t) => t.profile.id === profileId && t.path === path);
+    if (open) { App.activate(open); if (at) open.goTo(at); return open; }
+    const files = await this.connect(profileId);
+    if (!files) return;
     const st = await api.call('editor:stat', files.fsId, path).catch(() => undefined);
     if (st === null) return toast(`서버에 이 파일이 없습니다: ${path}`, 'error', 5000);
     const e = { name: path.split('/').pop(), path, mtime: st && st.mtime, size: st && st.size, isDir: false };

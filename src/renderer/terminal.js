@@ -132,6 +132,7 @@ class TerminalTab {
     });
     this.suggest = new TermSuggest(this);
     this.find = new TermFind(this);
+    TermLinks.attach(this);
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
