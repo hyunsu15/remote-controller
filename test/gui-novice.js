@@ -21,9 +21,9 @@ T.run(async ({ win, js, until, wait, quiet, btn, title, body, toasts, clear, men
   check('첫 화면: 버튼이 설명보다 위', await js(`document.querySelector('#btnWelcomeAdd').getBoundingClientRect().bottom < document.querySelector('.welcome .steps').getBoundingClientRect().top`));
   check('파란 버튼은 하나만', await js(`[...document.querySelectorAll('#app .btn.primary')].filter((b) => b.offsetParent).length`) === 1);
   await shot('01-welcome');
-  await click('#btnBatch'); check('서버가 없으면 일괄 명령에서 바로 추가할 수 있고 실행은 꺼짐', await js(`!!App.active.hostList.querySelector('.no-servers button') && App.active.runBtn.disabled`));
+  await js(`App.openBatch(); true`); check('서버가 없으면 일괄 명령에서 바로 추가할 수 있고 실행은 꺼짐', await js(`!!App.active.hostList.querySelector('.no-servers button') && App.active.runBtn.disabled`));
   await click('.no-servers button'); check('추가 창이 열림', /서버 추가/.test(await title())); await btn('취소');
-  await click('#btnScripts'); check('스크립트에서도 바로 추가', await until(`App.active.el.querySelector('.no-servers button')`));
+  await js(`App.openScripts(); true`); check('스크립트에서도 바로 추가', await until(`App.active.el.querySelector('.no-servers button')`));
   await js(`(async () => { for (const t of [...App.tabs]) await App.closeTab(t, { noConfirm: true }); return true; })()`);
   for (const p of [P('a', '개발 서버', '개발', '#5b8def'), P('b', '운영 웹', '운영', '#e0605e')]) await js(`api.call('profiles:save', ${JSON.stringify({ ...p, password: '테스트pw', passwordEnc: undefined })})`);
   await js(`Profiles.reload().then(() => true)`);

@@ -56,8 +56,8 @@ function warnDays(text) {
 /**
  * passwd 대화 자동 응답기. TerminalSession 의 automation 자리에 들어가거나(feed),
  * 따로 연 셸 채널에서 쓴다.
- * opts: { current, next, write(str), onStatus?(msg), kick?(): 처음에 실행할 명령 (passwd), timeoutMs }
- * run() → { result: 'ok'|'fail'|'unknown', message }
+ * opts: { current, next, more?(거절된 까닭) → 이어서 써 볼 새 비밀번호 | null, write(str), onStatus?(msg), kick?(): 처음에 실행할 명령 (passwd), timeoutMs }
+ * run() → { result: 'ok'|'fail'|'unknown', message, stage: 'current'(새 비밀번호를 묻기 전) | 'new' }
  */
 class PwChanger {
   constructor(opts) {
@@ -113,7 +113,12 @@ class PwChanger {
       this.answer(this.o.next, '새 비밀번호 확인 입력');
     } else if (kind === 'new') {
       // 새 비밀번호를 또 물음 = 앞에서 낸 것이 거절됨 (너무 짧음, 예전 것과 같음 등)
-      if (this.n.new >= 1) return this.abort(this.reason() || '서버가 새 비밀번호를 받아들이지 않았습니다.');
+      if (this.n.new >= 1) {
+        const why = this.reason() || '서버가 새 비밀번호를 받아들이지 않았습니다.';
+        const next = this.o.more && this.o.more(why); // 다른 것이 있으면 그것으로
+        if (!next) return this.abort(why);
+        this.o.next = next; this.n.new = this.n.retype = 0; this.after = '';
+      }
       this.n.new++;
       this.answer(this.o.next, '새 비밀번호 입력');
     } else if (this.answered && P.fail.test(after) && !this.failTimer) {
@@ -147,7 +152,7 @@ class PwChanger {
     if (interrupt) { try { this.o.write('\x03'); } catch (_) {} }
     this.done = true;
     clearTimeout(this.timer); clearTimeout(this.failTimer); clearTimeout(this.kickTimer);
-    this.resolve({ result, message: message || '' });
+    this.resolve({ result, message: message || '', stage: this.n.new ? 'new' : 'current' });
   }
 
   /** 연결이 끊김 (강제 변경 뒤 서버가 끊는 경우가 많다) */
@@ -166,14 +171,14 @@ class PwChanger {
  * 이미 연결된 SSH(conn)에서 보이지 않는 셸을 하나 더 열어 passwd 실행.
  * 메시지가 영어로 나오도록 LC_ALL=C 로 실행한다.
  */
-function changeOnConn(conn, { current, next, encoding, onStatus, timeoutMs }) {
+function changeOnConn(conn, { current, next, more, encoding, onStatus, timeoutMs }) {
   const e = enc.isAuto(encoding) ? 'utf8' : enc.norm(encoding);
   return new Promise((resolve, reject) => {
     conn.shell({ term: 'vt100', cols: 200, rows: 40 }, (err, stream) => {
       if (err) return reject(err);
       const dec = enc.streamDecoder(e);
       const ch = new PwChanger({
-        current, next, onStatus, timeoutMs,
+        current, next, more, onStatus, timeoutMs,
         write: (s) => stream.write(enc.encode(s, e)),
         kick: () => stream.write('env LC_ALL=C LANG=C passwd\r'),
       });

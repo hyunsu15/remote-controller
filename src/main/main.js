@@ -12,6 +12,7 @@ const { KnownHosts, TerminalSession, execOnce, connectSSH, probe } = require('./
 const { AppImport } = require('./external');
 const { inspectKey } = require('./keyfile');
 const pwc = require('./pwchange');
+const { PwRotate } = require('./pwrotate');
 const { TailSession } = require('./tail');
 const { createRemoteFS } = require('./remotefs');
 const localfs = require('./localfs');
@@ -31,12 +32,13 @@ const { registerTextEditor } = require('./texteditor');
 const { DraftStore, registerDrafts } = require('./drafts');
 const { registerEditRun } = require('./editrun');
 const { registerProcs } = require('./procs');
+const { registerArchive } = require('./archive');
 const { BackupStore } = require('./backups');
 const { DeployRuns } = require('./deploy');
 const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
 
 let win = null;
-let store, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts;
+let store, rotate, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts, archives;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
@@ -93,19 +95,31 @@ const edits = new RemoteEdits({
 });
 
 /** 접속 컨텍스트: 처음 보는 호스트 키는 묻지 않고 기억해 두고, 전과 달라졌을 때만 묻는다 */
+/** 화면이 목록에서 고른 것(entryId)을 실제 비밀번호로. 목록의 비밀번호는 화면에 보내지 않는다 */
+function fromList(profileId, ans) {
+  if (!ans || !ans.entryId) return ans;
+  const e = store.otherPws(profileId, null).find((x) => x.id === ans.entryId);
+  if (!e) throw new Error('고른 비밀번호가 목록에 없습니다.');
+  return { ...ans, next: e.password, label: e.label, save: true };
+}
+
 function sshCtx() {
   return {
     knownHosts,
     // 로그인 중 비밀번호 변경 요구 (keyboard-interactive / 서버의 변경 요청)
-    askPwChange: async ({ profile, text, kind }) => {
-      const ans = await askPwChange({ profileId: profile.id, name: profile.name || profile.host, host: profile.host, username: profile.username || '', text, kind });
-      if (ans && ans.next && ans.save !== false) { try { store.beginPwChange(profile.id, ans.next, ans.label); } catch (_) {} }
+    askPwChange: async ({ profile, text, kind, current, again }) => {
+      const others = rotate.rest(profile.id, current).map((e) => ({ id: e.id, label: e.label }));
+      const ans = fromList(profile.id, await rotate.atLogin({ profile, current, again },
+        (auto) => askPwChange({ profileId: profile.id, name: profile.name || profile.host, host: profile.host, username: profile.username || '', text, kind, auto, others })));
+      if (ans && ans.next && ans.save !== false && !ans.auto) { try { store.beginPwChange(profile.id, ans.next, ans.label); } catch (_) {} }
       return ans;
     },
+    onPwChangeFailed: (profile) => rotate.loginFailed(profile.id),
     onPwChanged: (profile, ans) => {
+      rotate.loginChanged(profile.id);
       if (ans.save === false) return;
       const r = store.finishPwChange(profile.id, true, ans.peers);
-      send('pw:changed', { profileId: profile.id, peers: r ? r.peers : 0, during: 'login' });
+      send('pw:changed', { profileId: profile.id, peers: r ? r.peers : 0, during: 'login', auto: ans.auto ? { label: ans.label, tried: ans.tried } : null });
     },
     // 비밀번호 모음 중 성공한 항목 기억
     onAuth: (profile, cand) => {
@@ -137,7 +151,7 @@ function sshCtx() {
 
 /** IPC 핸들러: 결과를 {ok,data}|{ok:false,error} 로 감싸 깔끔한 오류 메시지를 전달 */
 function handle(channel, fn) {
-  const files = /^(local|fs):/.test(channel); // 파일 작업 스레드를 쓰는 요청
+  const files = /^(local|fs|arc):/.test(channel); // 파일 작업 스레드를 쓰는 요청
   ipcMain.handle(channel, async (_e, ...args) => {
     if (files) startup.smallPool();
     try { return { ok: true, data: await fn(...args) }; }
@@ -178,9 +192,10 @@ function createWindow() {
     const active = terms.size - local.length + fsSess.size;
     const running = local.filter((t) => t.busy).length; // 그냥 떠 있는 내 PC 터미널은 묻지 않는다
     const busy = transfers.list().filter((j) => j.status === 'running' || j.status === 'queued').length;
+    const packing = archives.count();
     const ed = edits.summary();
-    if (active === 0 && busy === 0 && !running && !ed.unsent.length && !ed.unsaved.length) return;
-    const open = [active && `열린 연결 ${active}개`, busy && `진행 중인 전송 ${busy}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
+    if (active === 0 && busy === 0 && !packing && !running && !ed.unsent.length && !ed.unsaved.length) return;
+    const open = [active && `열린 연결 ${active}개`, busy && `진행 중인 전송 ${busy}건`, packing && `압축하거나 푸는 일 ${packing}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
     const head = open.length ? `${open.join(', ')}${/건$/.test(open[open.length - 1]) ? '이' : '가'} 있습니다. ` : '';
     const lost = ed.unsaved.length ? `내장 편집기에 서버로 저장하지 않은 내용이 있습니다: ${ed.unsaved.join(', ')}\n${ed.drafts ? '종료하면 서버에는 올라가지 않습니다. 고치던 내용은 이 PC 에 보관되어 다음에 되살릴 수 있습니다.' : '종료하면 사라집니다.'}\n` : '';
     const detail = lost + (ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`
@@ -413,6 +428,12 @@ function registerIpc() {
 
   /* ---- 서버 비밀번호 변경 ---- */
   handle('pwchange:answer', (id, ans) => { const r = pwAsks.get(id); if (r) { pwAsks.delete(id); r(ans || null); } });
+  /** 지금 쓰는 비밀번호: 그 터미널이 실제로 쓴 것, 없으면 저장된 것 가운데 먼저 쓰는 것 */
+  const currentPw = (profileId, termId) => {
+    const t = termId ? terms.get(termId) : null;
+    if (t && t.password) return t.password;
+    try { const f = store.getFull(profileId); return (f.candidates[0] && f.candidates[0].password) || f.password; } catch (_) { return ''; }
+  };
   /** 새 비밀번호를 저장한 뒤 결과 반영 (보내기 전에 begin, 끝나면 finish) */
   const runChange = async (profileId, ans, fn) => {
     if (!ans || !ans.next) throw new Error('새 비밀번호를 입력하세요.');
@@ -431,6 +452,7 @@ function registerIpc() {
   handle('term:changePw', async (termId, ans) => {
     const t = terms.get(termId);
     if (!t || t.closed) throw new Error('터미널이 연결되어 있지 않습니다.');
+    ans = fromList(t.profile.id, ans);
     const current = ans.current || t.password;
     if (!current) throw new Error('현재 비밀번호를 입력하세요. (키로 접속한 경우 저장된 비밀번호가 없습니다)');
     if (ans.next === current) throw new Error('새 비밀번호가 지금 비밀번호와 같습니다.');
@@ -440,8 +462,17 @@ function registerIpc() {
     if (r.result === 'ok') t.password = ans.next;
     return r;
   });
+  /** 만료로 떠 있는 passwd 에 비밀번호 목록의 다른 것으로 답하기 */
+  handle('term:autoPw', (termId) => {
+    const t = terms.get(termId);
+    if (!t || t.closed) throw new Error('터미널이 연결되어 있지 않습니다.');
+    return rotate.inShell(t, (m) => send('script:status', termId, { state: 'info', message: m }));
+  });
+  /** 비밀번호 목록에서 바꿔 쓸 수 있는 것들 (이름만, 다음 차례부터) */
+  handle('pw:others', (profileId, termId) => rotate.rest(profileId, currentPw(profileId, termId)).map((e) => ({ id: e.id, label: e.label })));
   /** 따로 접속해서(보이지 않는 셸) passwd 실행 — 프로파일 메뉴, 터미널 메뉴 */
   handle('pw:change', async (profileId, ans) => {
+    ans = fromList(profileId, ans);
     const prof = store.getFull(profileId);
     if (prof.protocol && prof.protocol !== 'ssh') throw new Error('SSH 서버가 아니면 명령을 실행할 수 없어 비밀번호를 바꿀 수 없습니다. 서버 관리자에게 요청하거나 SSH 로 접속하세요.');
     const conn = await connectSSH(prof, sshCtx());
@@ -454,10 +485,7 @@ function registerIpc() {
   });
   /** 같은 비밀번호를 쓰는 다른 프로파일 (termId 가 있으면 그 터미널이 실제로 쓴 비밀번호 기준) */
   handle('pw:peers', (profileId, termId) => {
-    const t = termId ? terms.get(termId) : null;
-    let pw = t && t.password;
-    if (!pw) { try { const f = store.getFull(profileId); pw = (f.candidates[0] && f.candidates[0].password) || f.password; } catch (_) {} }
-    return store.peersWithPassword(profileId, pw);
+    return store.peersWithPassword(profileId, currentPw(profileId, termId));
   });
   /** 직접 passwd 로 바꾼 비밀번호를 목록 맨 앞에 */
   handle('profiles:addPwFront', (id, entry) => store.addPwFront(id, entry));
@@ -579,6 +607,7 @@ function registerIpc() {
     if (!termShells.has(t.conn)) { const f = createRemoteFS(t.profile, sshCtx()); f.conn = t.conn; termShells.set(t.conn, f); }
     return termShells.get(t.conn);
   };
+  archives = registerArchive({ handle, send, getFs });
   registerProcs({ handle, getShell });
   registerDrafts({ handle, getStore: () => drafts });
   handle('edit:answer', (id, yes) => { const r = editAsks.get(id); if (r) { editAsks.delete(id); r(!!yes); } });
@@ -752,6 +781,7 @@ if (!gotLock) {
   if (process.platform === 'darwin') process.env.PATH = [...new Set([...(process.env.PATH || '').split(':'), '/opt/homebrew/bin', '/usr/local/bin'])].filter(Boolean).join(':');
   app.whenReady().then(() => {
     store = new ProfileStore();
+    rotate = new PwRotate({ store, connect: (p) => connectSSH(p, { ...sshCtx(), askPwChange: null }) });
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
     drafts = new DraftStore({ dir: path.join(app.getPath('userData'), 'drafts'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
@@ -772,6 +802,7 @@ if (!gotLock) {
     createWindow();
   });
   app.on('window-all-closed', async () => {
+    if (archives) archives.cleanup(); // 만들다 만 압축 파일을 남기지 않는다
     if (scheduler) scheduler.stop();
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();

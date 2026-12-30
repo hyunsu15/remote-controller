@@ -61,4 +61,4 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node test/run.js procs-test --strict
+      - run: node test/run.js procs-test serverarchive-test --strict

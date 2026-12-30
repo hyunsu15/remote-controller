@@ -43,6 +43,7 @@ T.run(async ({ win, js, until, quiet, check }) => {
   await T.sleep(200); const shown = await js(`[...document.querySelectorAll('.xterm-rows > div')].map((x) => x.textContent.trim()).filter((x) => /^줄 \\d+$/.test(x)).map((x) => +x.slice(2))`);
   check('300번 온 출력을 몇십 번에 나눠 보냄', sent > 1 && sent <= (Date.now() - t0) / 50 + 3, { sent, ms: Date.now() - t0 }); // 0.05초에 한 번까지
   check('마지막 줄까지 차례대로 보임', shown[shown.length - 1] === 299 && shown.every((x, i) => !i || x === shown[i - 1] + 1), shown.slice(-5));
-  sent = 0; require('electron').ipcMain.emit('term:write', {}, shell.id, ''); for (const c of 'abc') shell.send('term:data', shell.id, c);
-  check('키를 친 뒤에는 글자마다 바로', sent === 3, sent);
+  const got = []; win.webContents.send = function (ch, ...a) { if (ch === 'term:data' && /^[abc]+$/.test(a[1])) got.push(a[1]); return send.call(this, ch, ...a); }; // 셸이 마침 낸 다른 출력은 빼고
+  require('electron').ipcMain.emit('term:write', {}, shell.id, ''); for (const c of 'abc') shell.send('term:data', shell.id, c);
+  check('키를 친 뒤에는 글자마다 바로', got.join() === 'a,b,c', got);
 });

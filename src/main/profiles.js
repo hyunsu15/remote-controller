@@ -302,6 +302,7 @@ class ProfileStore {
 
   /**
    * 새 비밀번호를 지금 쓰는 비밀번호로: 목록 방식이면 맨 앞에 추가(예전 것은 남김), 하나 방식이면 바꿈.
+   * 목록에 이미 있던 것이면 자리는 그대로 두고 먼저 쓰기만 한다 (돌려쓰는 차례가 흐트러지지 않게)
    * keepOld: 실제로 바뀌었는지 모르는 다른 프로파일 → 하나 방식이어도 목록 방식으로 바꿔 예전 비밀번호를 남긴다
    */
   putNewPw(p, pw, label, keepOld) {
@@ -318,15 +319,22 @@ class ProfileStore {
     if (p.pwMode === 'multi') {
       p.pwList = p.pwList || [];
       let e = p.pwList.find((x) => this.unseal(x.secretEnc) === pw);
-      if (e) p.pwList = p.pwList.filter((x) => x !== e);
-      else e = { id: crypto.randomUUID(), label: label || defaultPwLabel(), secretEnc: this.seal(pw), updatedAt: Date.now() };
-      p.pwList.unshift(e);
+      if (!e) p.pwList.unshift(e = { id: crypto.randomUUID(), label: label || defaultPwLabel(), secretEnc: this.seal(pw), updatedAt: Date.now() });
       p.lastPwKey = 'list:' + e.id;
     } else {
       p.passwordEnc = this.seal(pw);
       p.lastPwKey = 'profile';
     }
     p.updatedAt = Date.now();
+  }
+
+  /** 비밀번호 목록에서 지금 것(current)이 아닌 것들. 지금 것 바로 다음부터 한 바퀴. [{ id, label, password }] */
+  otherPws(id, current) {
+    const p = this.find(id);
+    if (!p || p.pwMode !== 'multi') return [];
+    const all = (p.pwList || []).map((e) => ({ id: e.id, label: e.label, password: this.unseal(e.secretEnc) }));
+    const i = all.findIndex((e) => e.password === current);
+    return [...all.slice(i + 1), ...all.slice(0, i + 1)].filter((e, k, a) => e.password && e.password !== current && a.findIndex((x) => x.password === e.password) === k);
   }
 
   /** 같은 비밀번호를 쓰는 다른 프로파일 (같은 계정이 여러 서버에 있는 경우) */

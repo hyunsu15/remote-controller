@@ -84,6 +84,7 @@ const Everywhere = {
     ['editorSame', '편집기: 같은 단어 표시', 'highlight usages'], ['editorFold', '편집기: 코드 접기 표시', 'folding'], ['editorAutoClose', '편집기: 괄호·따옴표 자동으로 닫기', 'auto close'],
     ['editorDraft', '편집기: 고치던 내용 임시 보관', 'draft 복구'], ['editorDiff', '편집기: 저장 전에 바뀐 줄 보기', 'diff'],
     ['autoLocal', '내 PC 폴더가 바뀌면 저절로 새로 고침', 'refresh 자동 갱신'], ['autoRemote', '터미널에서 명령을 실행하면 서버 파일 새로 고침', 'refresh 자동 갱신'],
+    ['autoPw', '비밀번호가 만료되면 목록의 다른 것으로 바꾸기', 'password 암호 자동 변경'],
     ['procCount', '실행 중인 스크립트 개수 표시', 'process 상태 줄'], ['procMark', '실행 중인 스크립트 표시와 저장 전 알림', 'process 점'], ['procSudo', '실행 중인 스크립트: 다른 계정 것은 sudo 로', 'process root'],
   ],
 
@@ -121,9 +122,42 @@ const Everywhere = {
       app('files.grep', () => ContentSearch.open(pane), !pane.isRemote || pane.tab.isSSH);
       app('files.newFile', () => pane.create('file')); app('files.newFolder', () => pane.create('dir')); app('files.refresh', () => pane.refresh());
     }
+    // 화면 곳곳의 메뉴(⋯ 더보기, 우클릭)에 있는 것도 어디 있는지 몰라도 찾을 수 있게
+    const seen = new Set(out.map((x) => x.name.replace(/[\s….]/g, '')));
+    const here = [];
+    for (const [where, items, last] of this.menus(a, pane, ed)) this.flat(items, where, seen, last ? out : here);
+    out.unshift(...here); // 지금 화면에서 할 수 있는 일부터
+    for (const r of out) { const m = /^([^\p{L}\p{N}("]+)(.+)$/u.exec(r.name); if (m) { r.icon = m[1].trim(); r.name = m[2]; } }
     for (const [k, name, find] of this.TOGGLES) out.push({ icon: '◐', name, find: find + ' 켜기 끄기 설정', state: Settings.get(k) ? '켜짐' : '꺼짐', stay: true, run: () => Settings.set(k, !Settings.get(k)) });
     return out;
   },
+
+  /** 지금 화면에서 열 수 있는 메뉴들 [어디, 항목들]. 버튼 아래에 펼쳐지는 것도 있어 그 버튼을 넘긴다 */
+  menus(a, pane, ed) {
+    const list = [], add = (where, fn) => { try { list.push([where, fn().filter(Boolean)]); } catch (_) { /* 아직 연결 중인 화면 */ } };
+    const btn = (t) => (t.el && t.el.querySelector('.more-btn')) || $('#btnFind');
+    if (a && !ed) {
+      const d = a.dock, sides = d ? [d.host, d.shown && d.panel] : [a];
+      if (pane) { const s = pane.selected(); add(s.length ? `고른 것: ${s.length === 1 ? s[0].name : s.length + '개'}` : '지금 폴더', () => pane.menuItems()); }
+      for (const t of sides) if (t && t.moreItems) add(`⋯ ${t === a && t.kind !== 'term' || t instanceof FilesTab ? '파일' : '터미널'} 더보기`, () => t.moreItems(btn(t)));
+    }
+    add('왼쪽 위 ⋯', () => App.menuItems());
+    list[list.length - 1].push(true);
+    return list;
+  },
+  flat(items, where, seen, out) {
+    for (const it of items) {
+      if (!it || it === '-' || it.header || it.disabled) continue;
+      if (it.sub) { this.flat(it.sub, it.label === '더보기' ? where : `${where} › ${it.label.replace(/ ▸$/, '')}`, seen, out); continue; }
+      const m = /^([^\p{L}\p{N}("]*)(.*)$/u.exec(it.label), name = m[2].trim(), id = name.replace(/[\s….]/g, '') + (/›/.test(where) ? where : '');
+      if (!name || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ icon: m[1].trim() || '⚙', name, sub: where, key: it.key, run: it.action });
+    }
+  },
+
+  /** 친 말에 맞는 기능이 있는지 (서버 찾기 칸에서) */
+  has(text) { const w = wordsOf(text); return w.length > 0 && text.trim().length > 1 && this.acts().some((r) => rowScore(r, w) >= 40); },
 
   sources() {
     const ed = App.active && App.active.kind === 'edit' ? App.active : null;
@@ -151,10 +185,11 @@ const Everywhere = {
     pane.listEl.focus();
   },
 
-  async open(tab = 'all') {
+  /** tab: 처음 범위, text: 미리 쳐 둘 말 */
+  async open(tab = 'all', text = '') {
     if ($('#modalRoot').children.length) return;
     const src = this.sources(), pane = this.pane(), base = pane && this.base(pane);
-    const input = el('input.input.qo-input', { placeholder: '기능, 파일, 서버, 설정 — 예) 이름 바꾸기, main.c, 주석', spellcheck: false });
+    const input = el('input.input.qo-input', { value: text, placeholder: tab === 'acts' ? '하고 싶은 일을 치세요 — 예) 비교, 인코딩, 비밀번호, 숨김 파일' : '기능, 파일, 서버, 설정 — 예) 이름 바꾸기, main.c, 주석', spellcheck: false });
     const tabs = el('div.seg.ew-tabs'), list = el('div.qo-list.lp-list'), foot = el('div.hint.ew-foot');
     const st = { active: 0 };
     let shown = [], index = null, asked = false, pages = null, closeFn = null, timer = null;
@@ -235,7 +270,7 @@ const Everywhere = {
     });
     show(tab);
     await modal({
-      title: '통합 검색', width: Math.min(820, window.innerWidth - 60), body: el('div.ew', tabs, input, list, foot),
+      title: tab === 'acts' ? '기능 찾기' : '통합 검색', width: Math.min(820, window.innerWidth - 60), body: el('div.ew', tabs, input, list, foot),
       buttons: [{ label: '닫기', value: null }], onOpen: (_b, close) => { closeFn = close; },
     });
     clearTimeout(timer);

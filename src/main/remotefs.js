@@ -1175,4 +1175,4 @@ function createRemoteFS(profile, ctx) {
   return new SftpFS(profile, ctx);
 }
 
-module.exports = { createRemoteFS, normRemote, permString, BaseFS, SKIP_DIRS };
+module.exports = { RM_TREE, unquoteC, createRemoteFS, normRemote, permString, BaseFS, SKIP_DIRS };

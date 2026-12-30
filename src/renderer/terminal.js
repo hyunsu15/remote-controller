@@ -61,6 +61,7 @@ class TerminalTab {
     this.profile = profile;
     this.title = profile.name || profile.host;
     this.color = profile.color;
+    this.startCwd = opts.cwd || null;
     this.termId = null;
     this.state = 'connecting';
     this.encoding = profile.encoding || 'auto';
@@ -533,7 +534,7 @@ class TerminalTab {
     this.setStatus('connecting', `${p.host}:${p.port} 연결 중…`);
     // 다시 연결할 때는 성공하면 구분선만 남긴다
     if (!this.everOpen) this.term.write(`\x1b[90m${p.username ? p.username + '@' : ''}${p.host}:${p.port} 에 연결 중…\x1b[0m\r\n`);
-    const cwd = this.everOpen ? this.cwd : null;
+    const cwd = this.everOpen ? this.cwd : this.startCwd || null; // startCwd: 다시 연 탭이 있던 폴더
     const opts = { cwd };
     try {
       const override = await Profiles.credentialsFor(p);
@@ -573,12 +574,16 @@ class TerminalTab {
       if (this.opts.onOpen) this.opts.onOpen(this);
     } catch (e) {
       const { title, why, steps, hint, raw } = Profiles.failInfo(p, e.message), msg = title + (why ? ` — ${why}` : '');
+      let told = false;
       if (steps) hint.push(...steps.map((s, i) => `${i + 1}. ${s}`));
       this.setStatus('closed', '연결 실패');
       // 인증 실패는 다시 시도하지 않는다 (계속 틀리면 서버가 IP 를 막을 수 있음)
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
-      this.term.write(`\r\n\x1b[31m[연결 실패] ${msg}\x1b[0m\r\n${hint.length ? `\x1b[33m${hint.join('\r\n')}\x1b[0m\r\n` : ''}\x1b[90m${raw ? `자세히: ${raw}\r\n` : ''}${this.retryText(wait)}\x1b[0m\r\n`);
-      if (this.link) this.link.onTermFail(used, /셸을 열 수 없/.test(msg), e.message, wait);
+      // 파일 칸이 같은 까닭과 할 일을 크게 보여 주면 여기에는 한 줄만 (같은 안내가 위아래로 두 번 나오지 않게)
+      const noShell = /셸을 열 수 없/.test(msg), L = this.link;
+      if (hint.length && !noShell && L && L.both && L.files && L.files.waitTerm) { hint.splice(0, hint.length, `확인할 것은 ${DockPrefs.termPos === 'top' ? '아래' : '위'} 파일 칸에 있습니다.`); told = true; }
+      this.term.write(`\r\n\x1b[31m[연결 실패] ${msg}\x1b[0m\r\n${hint.length ? `\x1b[33m${hint.join('\r\n')}\x1b[0m\r\n` : ''}\x1b[90m${raw && !told ? `자세히: ${raw}\r\n` : ''}${this.retryText(wait)}\x1b[0m\r\n`);
+      if (L) L.onTermFail(used, noShell, e.message, wait);
     }
   }
 

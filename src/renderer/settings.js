@@ -28,7 +28,7 @@ function hasFont(name) {
 /** 설정의 편집기 쪽에 있는 켜고 끄는 것들 */
 const EDITOR_SETTINGS = ['editorComplete', 'editorColor', 'editorBrackets', 'editorSame', 'editorFold', 'editorAutoClose', 'editorDraft', 'shiftShift'];
 /** 설정 창에서 켜고 끄기만 하는 것 모두 (PROC_SETTINGS 는 procs.js, AUTO_SETTINGS 는 autorefresh.js) */
-const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS];
+const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS, ...PW_SETTINGS];
 
 const Settings = {
   defaults: {
@@ -43,6 +43,7 @@ const Settings = {
     downloadDir: '',
     compactFolders: 'sftp', // sftp(SFTP·로컬) | all | off
     autoLocal: true,        // 보이는 내 PC 폴더가 바뀌면 목록도
+    autoPw: true,           // 서버가 비밀번호를 바꾸라고 하면 목록의 다른 것으로
     autoRemote: true,       // 터미널에서 명령을 실행하면 서버 목록도
     rememberLastDir: true,
     confirmCloseTerm: true,
@@ -50,6 +51,7 @@ const Settings = {
     termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
+    restoreTabs: 'ask',     // 켤 때 지난번 탭: ask(첫 화면에서 묻기) | auto(바로 열기) | off (tabsave.js)
     filesLayout: 'h',       // 로컬/원격 배치: h(좌/우) | v(위/아래)
     editorDefault: 'builtin', // 서버 글자 파일을 열 때: builtin(내장 편집기) | external(외부 프로그램)
     editorDiff: true,       // 내장 편집기에서 저장하기 전에 바뀐 줄을 보여 줌
@@ -226,6 +228,8 @@ const Settings = {
       term: ['연결 · 터미널', el('div.set-page',
       row('서버를 열 때', seg('openMode', [['both', '터미널 + 파일'], ['term', '터미널만'], ['files', '파일만']]),
         'SSH 서버를 연결했을 때 보일 화면입니다.', '연 뒤에도 탭 바로 아래 🗂 파일 · ⌨ 터미널 버튼으로 언제든 켜고 끌 수 있습니다. FTP 서버와 클라우드 저장소(S3·WebDAV)는 항상 파일만 엽니다.'),
+      row('켤 때 지난번 탭', seg('restoreTabs', [['ask', '물어보기'], ['auto', '바로 다시 열기'], ['off', '열지 않기']]),
+        '프로그램을 끌 때 열려 있던 서버를 보던 폴더 그대로 다시 엽니다.', '비밀번호를 저장하지 않은 서버는 하나씩 묻습니다. 목록에 저장하지 않고 바로 연결한 주소는 다시 열지 않습니다. 직접 닫은 탭은 다시 열지 않습니다.'),
       row('', el('label.check', autoRe, ' 연결이 끊기면 자동으로 다시 연결 (터미널·파일 탭)'),
         null, '3초 → 10초 → 30초 → 1분 간격으로 시도합니다. 안 보이는 탭은 그 탭을 열 때 연결합니다. exit 로 직접 끝낸 셸과 비밀번호가 틀린 경우는 다시 연결하지 않습니다. 터미널은 끊기기 전 폴더로 돌아갑니다.'),
       row('터미널 단축키', seg('termStyle', [...Object.entries(TERM_STYLES).map(([m, x]) => [m, x.label]), ...(style0 === 'custom' ? [['custom', '직접 지정']] : [])]),
@@ -245,6 +249,8 @@ const Settings = {
         null, '깜빡이는 동안 CPU 를 조금씩 씁니다. "쉬면 멈춤"은 10초 동안 입력이 없으면 켜진 채로 멈추고, 키를 누르면 다시 깜빡입니다.'),
       boot.nodes)],
       security: ['보안', el('div.set-page',
+      row('비밀번호가 만료되면', mark('autoPw', '비밀번호 목록에 있는 다른 비밀번호로 알아서 바꾸기'),
+        '서버가 접속할 때 지금 바꾸라고 하면 바꾸고, 무엇으로 바꿨는지 알려 줍니다.', '비밀번호를 "여러 개 자동 시도"로 저장한 서버에서만 합니다. 목록에서 지금 것 바로 다음 것부터 쓰고, 서버가 받아들이지 않으면 그다음 것을 씁니다. 끄거나 목록에 쓸 것이 없으면 새 비밀번호를 묻습니다. "N일 후 만료" 안내만 있을 때는 바꾸지 않습니다. 같은 계정을 여럿이 쓰면 다른 사람도 새 비밀번호로 접속해야 합니다.'),
       row('서버 확인 정보', el('button.btn.small', { type: 'button', onclick: () => Profiles.knownHosts() }, '기억한 서버 확인 정보…'),
         '접속한 곳이 전과 같은 서버인지 확인하는 고유 키(호스트 키)입니다.', '처음 접속할 때 자동으로 기억하고, 다음에 키가 달라져 있으면 접속하기 전에 알려 줍니다. 서버를 다시 설치해서 키가 바뀐 것이라면 새 키로 바꾸면 됩니다.'))],
     };
@@ -329,7 +335,7 @@ const Settings = {
     for (const k of CHECKS()) d[k] = marks[k].checked;
     if (d.downloadMode === 'fixed' && !d.downloadDir) { d.downloadMode = 'pane'; toast('다운로드 폴더가 비어 있어 "내 PC 패널의 현재 폴더"로 설정했습니다.', 'info'); }
     Object.assign(d, ow.collect());
-    for (const k of [...CHECKS(), 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
+    for (const k of [...CHECKS(), 'editorDefault', 'editorDiff', 'termScrollback', 'cursorBlink', 'openDefault', 'openScope', 'openRules', 'openFiles', 'termFont', 'downloadDir', 'xferAlert', 'rememberLastDir', 'confirmCloseTerm', 'confirmPaste', 'termSuggest', 'autoReconnect', 'openMode', 'restoreTabs', 'downloadMode', 'compactFolders', 'filesLayout', 'theme']) this.data[k] = d[k];
     localStorage.setItem('settings', JSON.stringify(this.data));
     this.apply();
     this.tellMain();

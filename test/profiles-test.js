@@ -239,6 +239,14 @@ app.whenReady().then(() => {
       // 직접 passwd 로 바꾼 비밀번호를 맨 앞에
       ps.addPwFront(mul.id, { label: '직접', password: 'manual1' });
       assert.strictEqual(ps.getFull(mul.id).candidates[0].password, 'manual1');
+      // 목록에 있는 것으로 바꾸면 자리는 그대로, 지금 것 바로 다음부터 한 바퀴
+      const rot = ps.save({ name: '돌려쓰기', host: 'h', username: 'u', pwMode: 'multi', pwList: [{ label: 'A', password: 'pA' }, { label: 'B', password: 'pB' }, { label: 'C', password: 'pC' }] });
+      const next = (cur) => ps.otherPws(rot.id, cur).map((x) => x.label).join('');
+      assert.deepStrictEqual([next('pA'), next('pB'), next('pC'), next('없는 것')], ['BC', 'CA', 'AB', 'ABC']);
+      ps.beginPwChange(rot.id, 'pB', 'B'); ps.finishPwChange(rot.id, true);
+      assert.strictEqual(ps.getFull(rot.id).candidates[0].password, 'pB');
+      assert.strictEqual(ps.list().find((x) => x.id === rot.id).pwList.map((x) => x.label + (x.lastOk ? '*' : '')).join(''), 'AB*C');
+      assert.deepStrictEqual(ps.otherPws(one.id, 'x'), [], '목록 방식이 아니면 없음');
       void ftp;
     }
 
