@@ -29,7 +29,7 @@ const KEY_ACTIONS = [
   { id: 'local.cut', group: '파일 관리자', label: '잘라 두기 (붙여넣으면 옮겨짐)', keys: ['Ctrl+X'] },
   { id: 'local.copy', group: '파일 관리자', label: '복사해 두기', keys: ['Ctrl+C'] },
   { id: 'local.paste', group: '파일 관리자', label: '지금 폴더에 붙여넣기 (같은 서버 안 / 내 PC 안)', keys: ['Ctrl+V'] },
-  { id: 'local.undo', group: '파일 관리자', label: '되돌리기 (마지막으로 한 옮기기·이름 바꾸기·압축 풀기, 내 PC 는 복사도)', keys: ['Ctrl+Z'] },
+  { id: 'local.undo', group: '파일 관리자', label: '되돌리기 (마지막으로 한 옮기기·이름 바꾸기·압축 풀기, 서버는 삭제도, 내 PC 는 복사도)', keys: ['Ctrl+Z'] },
   { id: 'files.preview', group: '파일 관리자', label: '미리보기', keys: ['Space', 'F3'] },
   { id: 'files.quickOpen', group: '파일 관리자', label: '이름으로 찾기 (하위 폴더까지)', keys: ['Ctrl+P'] },
   { id: 'files.grep', group: '파일 관리자', label: '내용으로 찾기 (하위 폴더까지)', keys: ['Ctrl+Shift+F'] },

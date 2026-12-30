@@ -52,7 +52,22 @@ class BatchTab {
         el('div.hint', '⚠ 고른 모든 서버에서 바로 실행됩니다. 지우거나 끄는 명령은 조심하세요. 저장해 두고 되풀이할 명령은 왼쪽 아래 📜 스크립트에 만드세요.'),
         this.results));
     this.renderHist();
+    if (BatchTab.last) this.adopt(BatchTab.last);
   }
+
+  /** 닫았다가 다시 연 탭: 지난 결과를 이어서 보인다. 아직 도는 것도 여기로 온다 */
+  adopt(old) {
+    BatchTab.last = null;
+    this.cards = old.cards;
+    this.results.replaceChildren(...old.results.childNodes);
+    this.cmd.value = old.cmd.value;
+    for (const [id, t] of BatchRuns) if (t === old) BatchRuns.set(id, this);
+    this.running = old.running;
+    old.heir = this;
+    this.drawRun();
+  }
+  /** 닫힌 사이에 다시 열었으면 새 탭 */
+  get now() { return this.heir ? this.heir.now : this; }
 
   renderHist() {
     this.histSel.innerHTML = '';
@@ -107,9 +122,10 @@ class BatchTab {
     this.drawRun();
     let done;
     try { done = await api.call('batch:run', runId, ids, command, parseInt(this.timeout.value, 10) || 60); }
-    finally { this.running = false; this.drawRun(); }
+    finally { const t = this.now; this.running = t.running = false; t.drawRun(); }
     const ok = done.filter(Boolean).length; // 화면의 카드는 결과가 조금 늦게 도착할 수 있어 세지 않는다
-    toast(`일괄 실행 완료: 성공 ${ok} / ${done.length}`, ok === done.length ? 'ok' : 'error');
+    const text = `일괄 실행 완료: 성공 ${ok} / ${done.length}`, type = ok === done.length ? 'ok' : 'error';
+    if (App.tabs.includes(this.now)) toast(text, type); else toastAct(text, '결과 보기', () => App.openBatch(), type);
   }
 
   onResult(pid, r) {
@@ -133,7 +149,12 @@ class BatchTab {
   }
 
   onShow() { this.hosts.draw(); this.drawRun(); setTimeout(() => this.cmd.focus(), 0); }
-  async onClose() { return true; }
+  /** 닫아도 명령은 계속 돌고, 결과는 다시 열면 보인다 */
+  async onClose() {
+    if (this.cards) BatchTab.last = this;
+    if (this.running) toast('명령은 서버에서 계속 실행 중입니다. ⚡ 일괄 명령을 다시 열면 결과가 보입니다.', 'info', 5000);
+    return true;
+  }
 }
 
 api.on('batch:result', (runId, pid, r) => { const t = BatchRuns.get(runId); if (t) t.onResult(pid, r); });

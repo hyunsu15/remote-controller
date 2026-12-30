@@ -1020,9 +1020,17 @@ class Pane {
   /** 마지막으로 옮긴 것 (내 PC 쪽은 복사도). 되돌릴 것이 없으면 null */
   lastOp() { return (this.isRemote ? this.lastMove : this.tab.lastOp) || null; }
 
-  /** Ctrl+Z: 이름 바꾸기, 옮기기, 압축 풀기 가운데 나중에 한 것부터 되돌린다 */
+  /** 방금 지운 서버 파일을 되살린다. ask: 단추가 아니라 키로 눌렀을 때 */
+  async undoRemove(d, ask) {
+    if (ask && !(await confirmBox('되돌리기', `방금 지운 것을 ${d.dir} 에 되살릴까요?\n\n${d.items.slice(0, 5).map((x) => '· ' + x.name).join('\n')}${d.items.length > 5 ? `\n… 외 ${d.items.length - 5}개` : ''}`, { ok: '되살리기' }))) return;
+    if (this.deleted === d) this.deleted = null;
+    await Backups.undoDelete(this.tab, d.dir, d.items, d.since);
+  }
+
+  /** Ctrl+Z: 이름 바꾸기, 옮기기, 삭제(서버), 압축 풀기 가운데 나중에 한 것부터 되돌린다 */
   async undoKey() {
-    const r = this.renamed, op = this.lastOp(), arc = (this.unpacked || []).slice(-1)[0], last = Math.max(...[r, op, arc].map((x) => (x && x.n) || 0));
+    const r = this.renamed, op = this.lastOp(), arc = (this.unpacked || []).slice(-1)[0], del = this.deleted, last = Math.max(...[r, op, arc, del].map((x) => (x && x.n) || 0));
+    if (del && del.n === last) return this.undoRemove(del, true);
     if (arc && arc.n === last) return Archive.undo(this, arc, true);
     if (op && op.n === last) return this.isRemote ? this.undoMove() : LocalOps.undo(this.tab);
     if (!r) return toast(this.isRemote ? '되돌릴 것이 없습니다. 서버 파일은 우클릭 → 이전 버전…, 삭제한 파일은 ⋯ 파일 더보기 → 삭제한 파일 · 이전 버전… 에서 되돌립니다.' : '되돌릴 것이 없습니다. 이 PC 에서 삭제한 파일은 휴지통에 있습니다.', 'info', 3500);
@@ -1070,43 +1078,55 @@ class Pane {
     const left = s.filter((x) => this.entries.some((e) => e.path === x.path)).length; // 보관하지 못해 그대로 둔 것
     if (!done || left === s.length) return;
     this.renamed = null;
+    const gone = this.deleted = this.isRemote && plan.kept ? { n: ++undoSeq, dir, items: s, since } : null;
     const what = s.length - left === 1 && s.length === 1 ? s[0].name : `${s.length - left}개`;
     if (!this.isRemote) toast(net ? `삭제했습니다: ${what}` : `휴지통으로 옮겼습니다: ${what}`, 'ok');
-    else if (plan.kept) toastAct(`삭제했습니다: ${what}`, '↶ 되돌리기', () => Backups.undoDelete(this.tab, dir, s, since));
+    else if (gone) toastAct(`삭제했습니다: ${what}`, '↶ 되돌리기', () => this.undoRemove(gone));
     else toast(`삭제했습니다: ${what}`, 'ok');
   }
 
+  /** 권한 변경. 여러 개의 권한이 서로 다르면 바꾼 칸만 적용하고 나머지는 저마다 그대로 둔다 */
   async chmod() {
     const s = this.selected();
     if (!s.length || !this.isRemote) return;
-    const init = s[0].mode != null ? s[0].mode & 0o777 : 0o644;
-    const octal = el('input.input.mono', { value: init.toString(8).padStart(3, '0'), maxLength: 4, style: { width: '80px' } });
+    const was = s.map((e) => (e.mode != null ? e.mode & 0o7777 : e.isDir ? 0o755 : 0o644)), ALL = 0o7777;
+    let on = was.reduce((a, m) => a & m, ALL), known = ALL & ~(was.reduce((a, m) => a | m, 0) & ~on); // on: 켤 칸, known: 정해진 칸 (나머지는 서로 다름)
     const boxes = [];
-    const grid = el('div.chmod-grid', el('div'), el('b', '읽기'), el('b', '쓰기'), el('b', '실행'));
-    [['소유자', 6], ['그룹', 3], ['기타', 0]].forEach(([label, shift]) => {
-      grid.append(el('b', label));
-      [4, 2, 1].forEach((bit) => {
-        const cb = el('input', { type: 'checkbox', checked: !!(init & (bit << shift)) });
-        cb.addEventListener('change', () => { octal.value = calc().toString(8).padStart(3, '0'); });
-        boxes.push([cb, bit << shift]);
-        grid.append(el('div', cb));
-      });
-    });
-    const calc = () => boxes.reduce((a, [cb, v]) => a | (cb.checked ? v : 0), 0);
-    octal.addEventListener('input', () => {
-      const v = parseInt(octal.value, 8);
-      if (!isNaN(v)) boxes.forEach(([cb, b]) => (cb.checked = !!(v & b)));
-    });
-    const mode = await modal({
+    const note = el('div.hint');
+    const octal = el('input.input.mono', { maxLength: 4, placeholder: '서로 다름', style: { width: '100px' }, oninput: () => {
+      if (!/^[0-7]{3,4}$/.test(octal.value)) return;
+      on = parseInt(octal.value, 8); known = ALL; draw(true);
+    } });
+    const box = (bit, ...label) => {
+      const cb = el('input', { type: 'checkbox', onchange: () => { known |= bit; on = cb.checked ? on | bit : on & ~bit; draw(); } });
+      boxes.push([cb, bit]);
+      return label.length ? el('label.check', cb, ...label) : el('div', cb);
+    };
+    const draw = (typing) => {
+      for (const [cb, bit] of boxes) { cb.checked = !!(on & bit); cb.indeterminate = !(known & bit); }
+      if (!typing) octal.value = known === ALL ? on.toString(8).padStart(3, '0') : '';
+      note.textContent = known === ALL ? '' : `고른 ${s.length}개의 권한이 서로 다릅니다. [-] 로 보이는 칸은 그대로 두고, 바꾼 칸만 적용합니다.`;
+    };
+    const grid = el('div.chmod-grid', el('div'), el('b', '읽기'), el('b', '쓰기'), el('b', '실행'),
+      [['소유자', 6], ['그룹', 3], ['기타', 0]].map(([label, shift]) => [el('b', label), ...[4, 2, 1].map((bit) => box(bit << shift))]));
+    const special = el('details.adv', { open: was.some((m) => m & 0o7000) }, el('summary', '특수 권한'),
+      el('div', box(0o4000, ' setuid (실행하면 소유자 권한으로)')), el('div', box(0o2000, ' setgid (실행하면 그룹 권한으로, 폴더는 새 파일이 그룹을 물려받음)')), el('div', box(0o1000, ' 스티키 (폴더: 자기 파일만 지울 수 있음)')));
+    draw();
+    const ok = await modal({
       title: `권한 변경 (${s.length}개)`,
-      body: el('div', grid, el('div.inline', el('span', '8진수'), octal)),
-      buttons: [{ label: '취소', value: null }, { label: '적용', primary: true, value: () => parseInt(octal.value, 8) }],
+      body: el('div', grid, el('div.inline', el('span', '8진수'), octal), note, special),
+      buttons: [{ label: '취소', value: false }, { label: '적용', primary: true, value: true, validate: () => (!octal.value || /^[0-7]{3,4}$/.test(octal.value)) || fieldError(octal, '755 처럼 0~7 의 숫자 3~4개로 적으세요.') }],
     });
-    if (mode == null || isNaN(mode)) return;
-    try {
-      for (const e of s) await api.call('fs:chmod', this.tab.fsId, e.path, mode);
-      await this.refresh();
-    } catch (e) { toast('권한 변경 실패: ' + e.message, 'error'); }
+    if (!ok) return;
+    const bad = []; let n = 0;
+    for (const [i, e] of s.entries()) {
+      const mode = (was[i] & ~known) | (on & known);
+      if (e.mode != null && mode === was[i]) continue;
+      try { await api.call('fs:chmod', this.tab.fsId, e.path, mode); n++; } catch (err) { bad.push(`${e.name}: ${err.message}`); if (!this.tab.fsId || this.tab.state !== 'open') break; }
+    }
+    if (n) await this.refresh();
+    if (bad.length) toast(`권한을 바꾸지 못했습니다${s.length > 1 ? ` (${n}개는 바꿈, ${bad.length}개 실패)` : ''}: ${bad[0]}`, 'error', 7000);
+    else toast(n ? `권한을 바꿨습니다${n > 1 ? `: ${n}개` : ''}` : '바뀐 것이 없습니다.', n ? 'ok' : 'info');
   }
 
   /* ---------- 전송 / 드래그앤드롭 ---------- */
