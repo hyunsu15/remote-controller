@@ -652,6 +652,7 @@ function registerIpc() {
   handle('local:netUses', () => localfs.netUses());
   handle('local:connectShare', (o) => localfs.connectShare(o));
   handle('local:isNetwork', (p) => localfs.isNetworkFresh(p));
+  handle('local:hasBin', (p) => localfs.hasBin(p));
   handle('local:rmPermanent', (paths) => localfs.removePermanent(paths));
   handle('local:places', () => {
     const out = [];
@@ -794,7 +795,8 @@ if (!gotLock) {
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
     drafts = new DraftStore({ dir: path.join(app.getPath('userData'), 'drafts'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
     leftovers = new Leftovers(path.join(app.getPath('userData'), 'leftovers.json'));
-    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups, leftovers });
+    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups, leftovers, bin: { move: (p) => shell.trashItem(p), has: localfs.hasBin } });
+    leftovers.clean(require('./leftovers').PC).catch(() => {}); // 지난번에 받다가 꺼져 남은 것
     edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
     prune();
@@ -812,6 +814,7 @@ if (!gotLock) {
   });
   app.on('window-all-closed', async () => {
     if (archives) archives.cleanup(); // 만들다 만 압축 파일을 남기지 않는다
+    if (transfers) transfers.sweepPc(true);
     if (scheduler) scheduler.stop();
     for (const r of localRuns.values()) r.stop();
     for (const t of terms.values()) t.close();

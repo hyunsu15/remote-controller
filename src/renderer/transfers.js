@@ -278,8 +278,8 @@ const Transfers = {
     }
     if (done.length) {
       const name = done.length > 1 ? `${done.length}개 ${what}` : /^폴더 동기화/.test(done[0].name) ? done[0].name : `${jobName(done[0])} ${what}`;
-      const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs;
-      const text = `✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}`;
+      const renamed = done.reduce((n, x) => n + (x.renamed || 0), 0), told = done.length === 1 && done[0].savedAs, binned = done.reduce((n, x) => n + (x.binned || 0), 0);
+      const text = `✔ ${name} 완료${skip.length ? ` · ${skip.length}개 건너뜀` : ''}${renamed && !told ? ` · ${renamed}개는 새 이름으로` : ''}\n→ ${j.destDir}${binned ? `\n${done.length === 1 && !done[0].isDir ? '있던 파일은' : `있던 파일 ${binned}개는`} 휴지통에 있습니다.` : ''}`;
       if (done[0].out) {
         const B = (label, fn) => el('button.btn.small', { type: 'button', onclick: () => { t.remove(); fn(); } }, label);
         const t = toast([text, el('div.toast-btns', B('폴더 열기', () => this.reveal(done[0])), done.length === 1 && !done[0].isDir && done[0].out !== done[0].destDir ? B('파일 열기', () => this.openFile(done[0])) : null)], 'ok', 7000);
@@ -393,7 +393,7 @@ const Transfers = {
     const line = (label, x) => el('div.cmp-row', el('b', label), el('span', fmtSize(x.size)), el('span.muted', fmtDate(x.mtime)));
     const dt = (q.src.mtime || 0) - (q.existing.mtime || 0);
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
-    const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
+    const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size, q.dst);
     const job = this.jobs.get(q.jobId), running = q.direction === 'up' && job ? Procs.overNote(job.sessId, q.dst) : '';
     const at = FilesRegistry.get(job && job.sessId) || (job && FilesTabs.get(job.tabUid));
     const both = { up: [q.from, q.dst], down: [q.dst, q.from] }[q.direction]; // [내 PC, 서버]

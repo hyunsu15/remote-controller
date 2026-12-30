@@ -19,7 +19,7 @@ function drives() {
 async function list(dir) {
   if (dir === DRIVES || !dir) return drives();
   if (isUncServer(dir)) return listShares(dir);
-  const ents = await fs.promises.readdir(dir, { withFileTypes: true });
+  const ents = (await fs.promises.readdir(dir, { withFileTypes: true })).filter((d) => !/^\.rm-(down|arc)-[a-z0-9]+$/.test(d.name)); // 받거나 푸는 동안의 임시 이름
   const out = await Promise.all(ents.map(async (d) => {
     const p = path.join(dir, d.name);
     let st = null;
@@ -215,6 +215,14 @@ function isNetwork(p) {
   return !!(m && netDrives.has(m[1].toUpperCase()));
 }
 
+/** 지운 것이 휴지통에 남는 곳인지. 공유 폴더, 휴지통이 없는 USB 등은 아니다 */
+async function hasBin(p) {
+  if (await isNetworkFresh(p)) return false;
+  if (!WIN) return true;
+  const root = path.parse(path.resolve(p)).root;
+  return fs.promises.access(path.join(root, '$Recycle.Bin')).then(() => true, () => false);
+}
+
 /** 공유 폴더 로그인. remember: Windows 자격 증명 관리자에 저장 (다음부터 자동) */
 async function connectShare({ path: target, user, password, remember }) {
   target = String(target || '').replace(/\\+$/, '');
@@ -243,5 +251,5 @@ async function removePermanent(paths) {
 
 module.exports = {
   DRIVES, list, rename, nameTaken, parent, drives, safeLocalName, index, compact, home: () => os.homedir(),
-  isUnc, isUncServer, listShares, netUses, isNetwork, isNetworkFresh, connectShare, removePermanent, tempDir,
+  isUnc, isUncServer, listShares, netUses, isNetwork, isNetworkFresh, hasBin, connectShare, removePermanent, tempDir,
 };

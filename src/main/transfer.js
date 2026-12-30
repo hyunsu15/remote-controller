@@ -17,6 +17,7 @@
  *   item.dels 는 복사가 모두 성공한 뒤에만 지운다.
  * - 이전 내용 보관(backups.js): 서버 파일을 덮어쓰거나 지우기 직전에 보관한다. 보관하지 못한 파일은 건드리지 않고 실패로 남기며,
  *   다시 시도할 때 noBackup 을 주면 그 파일들만 보관하지 않고 진행한다.
+ * - 내 PC 파일을 덮어쓸 때는 옆에 다 받은 다음 있던 것을 휴지통으로 보내고 바꿔 끼운다. 휴지통이 없는 곳은 바로 덮어쓴다.
  */
 const fs = require('fs');
 const path = require('path');
@@ -27,6 +28,7 @@ const { Lanes } = require('./lanes');
 const { AHEAD, CHUNK } = require('./sftpflow');
 const conv = require('./convert');
 const { serverKey } = require('./editor');
+const { PC } = require('./leftovers');
 const { Transform, pipeline } = require('stream');
 
 let seq = 0;
@@ -59,12 +61,13 @@ async function readLocalRange(p, start, len) {
 }
 
 class TransferManager {
-  /** opts: { backups?: BackupStore, leftovers?: Leftovers } */
+  /** opts: { backups?: BackupStore, leftovers?: Leftovers, bin?: { move(경로), has(경로) } 내 PC 의 휴지통 } */
   constructor(send, opts = {}) {
     this.send = send;
     this.backups = opts.backups || null;
     this.leftovers = opts.leftovers || null;
-    this.parts = new Map(); // 올리다 끊긴 임시 파일: 받는 파일 "서버|경로" → { tmp, sig 무엇을 올리던 것인지, was 있던 파일, agreed }
+    this.bin = opts.bin || null;
+    this.parts = new Map(); // 올리거나 받다 끊긴 임시 파일: 받는 파일 "서버|경로" → { tmp, sig 무엇을 올리던 것인지, was 있던 파일, agreed }
     this.half = new Set(); // 올리다가 끊긴 서버 파일 "서버|경로": 거기 있는 조각은 이전 버전으로 보관하지 않는다
     this.jobs = new Map();
     this.queues = new Map(); // sessId → [jobId]
@@ -87,7 +90,7 @@ class TransferManager {
   enqueueLocal(opts) {
     return this.enqueue(localAdapter(), {
       sessId: 'local:' + (opts.tabUid || ''), label: opts.label || '내 PC', tabUid: opts.tabUid,
-      direction: opts.move ? 'move' : 'copy', items: opts.items, destDir: opts.destDir, local: true,
+      direction: opts.move ? 'move' : 'copy', items: opts.items, destDir: opts.destDir, local: true, redo: opts.redo, noBackup: opts.noBackup,
     });
   }
 
@@ -122,6 +125,7 @@ class TransferManager {
         changed: 0, deleted: 0, // 폴더 동기화
         backing: false, bakFailed: 0, bigNote: '', // 이전 내용 보관: 하는 중, 못 해서 건드리지 않은 파일 수, 커서 보관하지 않은 파일
         agreed: opts.agreed || new Map(), // 덮어쓰기로 정한 파일 → 그때 있던 것 { size, mtime }. 다시 시도할 때 또 묻지 않게
+        binned: 0, // 덮어쓰면서 휴지통으로 보낸 내 PC 파일 수
         broken: '', // 있던 내용이 중간까지만 바뀐 채 멈춘 서버 파일
         redo: opts.redo || new Set(), noBackup: !!opts.noBackup,
         out: '', // 내 PC 에 받은 파일·폴더의 진짜 경로 (받기, 내 PC 안 복사·이동)
@@ -218,7 +222,7 @@ class TransferManager {
     if (!job) throw new Error('작업이 없습니다.');
     if (['queued', 'running'].includes(job.status)) throw new Error('아직 진행 중인 작업입니다.');
     this.jobs.delete(id);
-    if (job.local) return this.enqueueLocal({ tabUid: job.tabUid, label: job.label, move: job.direction === 'move', items: [job.item], destDir: job.destDir });
+    if (job.local) return this.enqueueLocal({ tabUid: job.tabUid, label: job.label, move: job.direction === 'move', items: [job.item], destDir: job.destDir, redo: job.redo, noBackup: opts.noBackup });
     let srcFs = null;
     if (job.direction === 'relay') {
       try { srcFs = getFs(job.srcSessId); } catch (_) { this.jobs.set(id, job); throw new Error('보내는 서버의 파일 탭이 닫혀 다시 할 수 없습니다. 그 서버 탭을 다시 열고 보내세요.'); }
@@ -243,6 +247,12 @@ class TransferManager {
 
   clearFinished() {
     for (const [id, j] of this.jobs) if (!['queued', 'running'].includes(j.status)) this.jobs.delete(id);
+    this.sweepPc();
+  }
+  /** 이어받으려고 내 PC 에 둔 임시 파일 가운데 더는 쓸 일이 없는 것을 지운다. all: 앱을 끌 때 */
+  sweepPc(all) {
+    const on = new Set([...this.jobs.values()].map((j) => j.agreed));
+    for (const [k, p] of this.parts) if (k.startsWith('pc|') && (all || !on.has(p.agreed))) { this.parts.delete(k); this.dropLocal(p.tmp); }
   }
 
   answer(askId, resp) {
@@ -443,9 +453,9 @@ class TransferManager {
   /** 우리가 올리다 끊긴 파일의 맞는 데까지. 빠른 전송은 마지막 TAIL 안에서 순서 없이 쓰므로 빈 곳은 거기에만 있다 */
   async goodUpTo(job, src, tmp, size) {
     if (await this.isPartial(job, src, tmp, size)) return size;
-    const start = Math.max(0, size - TAIL), read = job.direction === 'up' ? readLocalRange : (p, a, n) => job.srcFs.readRange(p, a, n);
+    const start = Math.max(0, size - TAIL), read = job.direction === 'up' ? readLocalRange : (p, a, n) => (job.srcFs || job.fsys).readRange(p, a, n), readTmp = job.direction === 'down' ? readLocalRange : (p, a, n) => job.fsys.readRange(p, a, n);
     if (start && !(await this.isPartial(job, src, tmp, start))) return 0;
-    const [a, b] = [await read(src.src, start, size - start), await job.fsys.readRange(tmp, start, size - start)], n = Math.min(a.length, b.length);
+    const [a, b] = [await read(src.src, start, size - start), await readTmp(tmp, start, size - start)], n = Math.min(a.length, b.length);
     let i = 0;
     while (i < n && a[i] === b[i]) i++;
     return start + i;
@@ -459,6 +469,76 @@ class TransferManager {
   keeps(f, tmp) {
     const head = serverKey(f.profile) + '|', on = new Set([...this.jobs.values()].map((j) => j.agreed));
     return [...this.parts].some(([k, p]) => p.tmp === tmp && k.startsWith(head) && on.has(p.agreed));
+  }
+
+  /* ---- 내 PC 파일 덮어쓰기 ---- */
+  dropLocal(tmp) {
+    try { fs.rmSync(tmp, { force: true }); if (this.leftovers) this.leftovers.end(PC, tmp, true); } catch (_) { if (this.leftovers) this.leftovers.end(PC, tmp, false); }
+  }
+  /** 있던 파일을 휴지통으로 보낼 수 있는지. 링크는 건드리지 않고 가리키는 파일에 쓴다 */
+  async binFor(job, dst, st) {
+    if (!this.bin || !st || !st.size || st.isDirectory() || fs.lstatSync(dst).isSymbolicLink()) return false;
+    const root = path.parse(path.resolve(dst)).root.toLowerCase(), known = job.group.bins || (job.group.bins = new Map());
+    if (!known.has(root)) known.set(root, await this.bin.has(dst));
+    return known.get(root);
+  }
+  /**
+   * 옆에 임시 이름으로 다 만든 다음 있던 것을 휴지통으로 보내고 바꿔 끼운다. 도중에 멈춰도 있던 파일은 그대로다.
+   * sig: 무엇을 받는지 (끊긴 것에 이어받을 때 견준다. 없으면 처음부터). write(경로, 어디부터), finish(경로): 다 받은 뒤 할 일
+   */
+  async swapLocal(job, dst, item, sig, write, finish) {
+    const key = this.fileKey(job, dst);
+    let p = this.parts.get(key), offset = 0;
+    if (p) {
+      const n = fs.existsSync(p.tmp) ? fs.statSync(p.tmp).size : -1;
+      if (!sig || p.sig !== sig || n < 0) { this.parts.delete(key); this.dropLocal(p.tmp); p = null; }
+      else if (!p.ready && n && n <= item.size) offset = await this.goodUpTo(job, item, p.tmp, n);
+    }
+    if (!p) {
+      p = { tmp: path.join(path.dirname(dst), `.rm-down-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`), sig, ready: false };
+      this.parts.set(key, p);
+      if (this.leftovers) this.leftovers.begin(PC, p.tmp);
+    }
+    p.agreed = job.agreed;
+    let how;
+    try {
+      if (!p.ready) {
+        if (offset) job.current = `${item.src}  (이어받기 ${Math.round((offset / item.size) * 100)}%부터)`;
+        if (!offset || offset < item.size) await write(p.tmp, offset);
+        if (job.cancelled) throw new Error('cancelled');
+        await finish(p.tmp);
+        p.ready = true;
+        if (offset) job.resumed++;
+      }
+      how = await this.placeLocal(job, dst, p.tmp);
+    } catch (e) {
+      if (job.cancelled || !sig) { this.parts.delete(key); this.dropLocal(p.tmp); }
+      throw e;
+    }
+    this.parts.delete(key);
+    if (this.leftovers) this.leftovers.end(PC, p.tmp, true);
+    return how;
+  }
+  /** from 을 dst 자리에. 있던 것은 휴지통으로 (내용이 같으면 그럴 것 없이 바꾼다). return 'bin' | 'same' | '' */
+  async placeLocal(job, dst, from) {
+    let how = '';
+    const [a, b] = await Promise.all([dst, from].map((x) => fs.promises.stat(x).catch(() => null)));
+    if (a && b && a.size === b.size && a.size <= 4 * 1024 * 1024 && await require('./localcompare').sameBytes(dst, from).catch(() => false)) how = 'same';
+    else if (a && !(job.noBackup && job.redo.has(dst))) {
+      try { await this.bin.move(dst); } catch (_) {
+        job.redo.add(dst);
+        job.bakFailed++;
+        throw Object.assign(new Error(`내 PC 에 있던 파일을 휴지통으로 옮기지 못해 덮어쓰지 않았습니다. 다른 프로그램에서 열고 있으면 닫고 다시 시도하세요: ${dst}`), { backup: true });
+      }
+      job.binned++;
+      how = 'bin';
+    }
+    for (let i = 0; ; i++) {
+      // 방금 치운 것을 백신이 잠시 잡고 있을 수 있다
+      try { await fs.promises.rename(from, dst); break; } catch (e) { if (e.code === 'EXDEV') throw e; if (i > 4) throw friendlyFsError(e, dst); await new Promise((r) => setTimeout(r, 200)); }
+    }
+    job.redo.delete(dst);
+    return how;
   }
 
   /** 이 파일은 덮어쓰기로 정했다고 기억한다 */
@@ -845,7 +925,7 @@ class TransferManager {
     const move = job.direction === 'move';
     const src = job.src;
     const destDir = job.destDir;
-    const undo = job.undo = { created: [], moved: [], dirsCreated: [], dirsRemoved: [], overwritten: 0 };
+    const undo = job.undo = { created: [], moved: [], dirsCreated: [], dirsRemoved: [], overwritten: 0, binned: 0 };
     let st;
     try { st = await fs.promises.lstat(src); } catch (_) { throw new Error('원본이 없습니다 (지워졌거나 옮겨졌을 수 있습니다): ' + src); }
     const isDir = st.isDirectory();
@@ -915,13 +995,24 @@ class TransferManager {
     const copyOne = async (item, dst, ex) => {
       let sent = 0;
       const at = (n) => { job.doneBytes += n - sent; sent = n; this.emit(job); };
-      let done = false;
-      if (move) {
+      let done = false, how = '';
+      const near = move && path.parse(path.resolve(item.src)).root.toLowerCase() === path.parse(path.resolve(dst)).root.toLowerCase();
+      const times = async (p) => { try { await fs.promises.utimes(p, new Date(item.atime || item.mtime), new Date(item.mtime)); } catch (_) {} };
+      if (ex && await this.binFor(job, dst, ex)) {
+        if (near) try { how = await this.placeLocal(job, dst, item.src); done = true; } catch (e) { if (e.code !== 'EXDEV') throw e; }
+        else {
+          how = await this.swapLocal(job, dst, item, '', (tmp) => copyFileProgress(job, item.src, tmp, item.size, at), times);
+          if (move) { try { await fs.promises.unlink(item.src); } catch (e) { throw friendlyFsError(e, item.src); } }
+          done = true;
+        }
+      }
+      if (ex) { if (how === 'bin') undo.binned++; else if (how !== 'same') undo.overwritten++; }
+      if (move && !done) {
         try { await fs.promises.rename(item.src, dst); done = true; } catch (e) { if (e.code !== 'EXDEV') throw friendlyFsError(e, item.src); }
       }
       if (!done) {
         try { await copyFileProgress(job, item.src, dst, item.size, at); } catch (e) { at(0); throw e; }
-        try { await fs.promises.utimes(dst, new Date(item.atime || item.mtime), new Date(item.mtime)); } catch (_) {}
+        await times(dst);
         if (move) {
           try { await fs.promises.unlink(item.src); } catch (e) { throw friendlyFsError(e, item.src); }
         }
@@ -945,7 +1036,7 @@ class TransferManager {
         if (same(item.src, dst)) { job.skipped++; job.doneBytes += item.size; continue; }
         const r = await this.resolveConflict(job, item, dst, { size: ex.size, mtime: ex.mtimeMs }, () => path.basename(uniqueLocal(dst)));
         if (r === 'skip') { job.skipped++; job.doneBytes += item.size; this.emit(job); continue; }
-        if (r === 'rename') { dst = uniqueLocal(dst); ex = null; this.noteRename(job, path.basename(dst)); } else undo.overwritten++;
+        if (r === 'rename') { dst = uniqueLocal(dst); ex = null; this.noteRename(job, path.basename(dst)); }
       }
       const small = item.size <= PC_SMALL, key = dst.toLowerCase();
       await drain(small ? PC_TOGETHER - 1 : 0);
@@ -967,7 +1058,7 @@ class TransferManager {
 
   /** 내 PC 복사/이동 되돌리기. 복사한 것은 휴지통으로, 옮긴 것은 제자리로 */
   async undo(ids) {
-    const out = { restored: 0, trashed: 0, failed: [], overwritten: 0 };
+    const out = { restored: 0, trashed: 0, failed: [], overwritten: 0, binned: 0 };
     const { shell } = require('electron');
     for (const id of ids.slice().reverse()) {
       const job = this.jobs.get(id);
@@ -975,6 +1066,7 @@ class TransferManager {
       if (['queued', 'running'].includes(job.status)) throw new Error('작업이 아직 끝나지 않았습니다. 끝난 뒤에 되돌리세요.');
       const u = job.undo;
       out.overwritten += u.overwritten;
+      out.binned += u.binned;
       for (const p of u.created.slice().reverse()) {
         try {
           if (!fs.existsSync(p)) continue;
@@ -1028,6 +1120,7 @@ class TransferManager {
       let dst = item.dst;
       let st = null;
       let offset = 0;
+      let swap = false; // 있던 것을 휴지통으로 보내고 바꾼다
       await x.hold(dst);
       try { st = fs.statSync(dst); } catch (_) {}
       const convertThis = job.convert && conv.isCandidate(dst, conv.parseExts(job.convert.exts));
@@ -1037,24 +1130,33 @@ class TransferManager {
         if (r === 'skip') { job.skipped++; x.at(item.size); return; }
         if (r === 'rename') { dst = uniqueLocal(dst, busy); if (!job.isDir && !job.item.plan) job.out = dst; await x.hold(dst); this.noteRename(job, path.basename(dst)); }
         if (r === 'resume' && !convertThis && st.size < item.size) offset = st.size; // 변환 대상은 처음부터
+        if (r !== 'rename' && !offset && !this.half.has(this.fileKey(job, dst))) { swap = await this.binFor(job, dst, st); this.agree(job, dst, { size: st.size, mtime: st.mtimeMs }); }
       }
       x.ready();
       job.current = item.src + (offset ? `  (이어받기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       this.emit(job, true);
       if (job.item.plan) { item.started = true; fs.mkdirSync(path.dirname(dst), { recursive: true }); }
-      await f.download(item.src, dst, x.at, item.mtime, offset, item.size);
-      if (offset) job.resumed++;
-      if (convertThis) {
+      const finish = (p) => {
+        if (!convertThis) return;
         try {
-          const r = conv.convertFile(dst, dst, job.convert.remote, job.convert.local);
+          const r = conv.convertFile(p, p, job.convert.remote, job.convert.local);
           if (r.changed) job.converted++;
           rememberOrig(f, item.src, r.kind);
         } catch (_) { /* 변환 실패 시 원본 그대로 둠 */ }
+      };
+      if (swap) await this.swapLocal(job, dst, item, `${item.src}|${item.size}|${item.mtime}`, (tmp, at) => f.download(item.src, tmp, x.at, item.mtime, at, item.size), finish);
+      else {
+        const key = this.fileKey(job, dst);
+        this.half.add(key); // 끝나기 전에 멈추면 거기 있는 것은 우리가 받다 만 조각이다
+        await f.download(item.src, dst, x.at, item.mtime, offset, item.size);
+        this.half.delete(key);
+        if (offset) job.resumed++;
+        finish(dst);
       }
       job.filesDone++;
       x.at(item.size);
     });
-    if (job.item.plan) await this.finishPlan(job, failed);
+    if (job.item.plan) await this.finishPlan(job, failed); else this.checkFailed(failed);
   }
 
   /* -------- 업로드: 로컬 → 원격 -------- */

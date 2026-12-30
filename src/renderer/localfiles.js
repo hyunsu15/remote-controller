@@ -60,7 +60,7 @@ const LocalOps = {
       const parts = [];
       if (r.restored) parts.push(`${r.restored}개 제자리로`);
       if (r.trashed) parts.push(`${r.trashed}개 휴지통으로`);
-      toast(`되돌렸습니다${parts.length ? ': ' + parts.join(', ') : ''}.` + (r.overwritten ? `\n덮어쓴 파일 ${r.overwritten}개의 예전 내용은 되살릴 수 없습니다.` : '') + (r.failed.length ? `\n되돌리지 못한 것 ${r.failed.length}개: ${r.failed[0]}` : ''), r.failed.length ? 'error' : 'ok', r.failed.length || r.overwritten ? 7000 : 2500);
+      toast(`되돌렸습니다${parts.length ? ': ' + parts.join(', ') : ''}.` + (r.binned ? `\n덮어쓴 파일 ${r.binned}개의 예전 내용은 휴지통에 있습니다.` : '') + (r.overwritten ? `\n덮어쓴 파일 ${r.overwritten}개의 예전 내용은 되살릴 수 없습니다.` : '') + (r.failed.length ? `\n되돌리지 못한 것 ${r.failed.length}개: ${r.failed[0]}` : ''), r.failed.length ? 'error' : 'ok', r.failed.length || r.overwritten ? 7000 : 2500);
     } catch (e) { toast('되돌리기 실패: ' + e.message, 'error', 5000); }
     this.refresh(tab);
   },
