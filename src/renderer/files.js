@@ -196,7 +196,12 @@ class Pane {
     this.el.addEventListener('focusin', () => this.markCur());
     this.listEl.addEventListener('mousedown', (e) => { if (e.target === this.listEl) { this.sel.clear(); this.paintSel(); } this.tab.activePane = this; });
     // 파일 줄은 자기 메뉴를 띄우므로 여기는 빈 곳과 맨 위 ".." 줄 → 지금 폴더 메뉴
-    this.listEl.addEventListener('contextmenu', (e) => { e.preventDefault(); this.sel.clear(); this.paintSel(); this.menu(e); });
+    this.listEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const row = menuKeyed && this.sel.size && ($$('.frow', this.listEl).find((r) => r.dataset.path === this.anchor) || $('.frow.sel', this.listEl));
+      if (row) { const r = row.getBoundingClientRect(); return showMenu(r.left + 40, r.bottom, this.menuItems()); } // 메뉴 키: 고른 파일의 메뉴를 그 줄 아래에
+      this.sel.clear(); this.paintSel(); this.menu(e);
+    });
     this.setupDrop(this.listEl, null);
     this.setupDrop(this.dropBar, null);
     this.win = null; // 일부만 만들었을 때 { from, to, top, bottom }
@@ -1272,7 +1277,7 @@ class Pane {
       else if (ex) {
         const folder = !!(ex.isDir || x.isDir), waiting = todo.slice(i + 1).filter((y) => have.has(y.name) && !(copy && here(y))).length;
         const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
-          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', onServer: true, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: fresh() });
+          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', onServer: true, server: this.tab.profile, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: fresh() });
         if (!r || r.action === 'cancel') { cancelled = true; break; }
         if (r.applyAll) all = r.action;
         if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;
@@ -1579,6 +1584,7 @@ class FilesTab {
   showFail(msg, note) {
     const p = this.profile;
     const { title, why, steps, hint = [], raw } = msg ? Profiles.failInfo(p, String(msg)) : { title: '연결을 취소했습니다' };
+    if (msg) Notices.add(title + (why ? `\n${why}` : ''), { where: Profiles.who(p) });
     // 처음 연결하는 서버가 안 되면 적은 정보가 틀렸을 때가 많고, 되던 서버면 잠깐 안 되는 것일 때가 많다
     const fixFirst = !!msg && !p.temp && !Profiles.everConnected(p);
     const again = el('button.btn' + (fixFirst ? '' : '.primary'), { type: 'button', onclick: () => (this.link ? this.link.reconnect(this) : this.reconnect()) }, '⟳ 다시 연결');
@@ -1866,10 +1872,10 @@ const Edits = {
     const list = [...names];
     return `편집하려고 연 파일 ${list.length}개(${list.slice(0, 3).join(', ')}${list.length > 3 ? ' …' : ''})는 탭을 닫으면 저장해도 바로 올라가지 않습니다.\n이 서버를 다시 열면 이어서 올립니다.`;
   },
-  async conflict(id, { name, path, gone, size }) {
+  async conflict(id, { name, path, gone, size, fsId }) {
     const over = gone ? null : await Backups.overNote(true, size);
     const yes = await modal({
-      title: gone ? '서버에서 없어진 파일입니다' : '서버 파일이 그사이 바뀌었습니다',
+      title: gone ? '서버에서 없어진 파일입니다' : '서버 파일이 그사이 바뀌었습니다', server: (FilesRegistry.get(fsId) || {}).profile,
       body: el('div.pre', rich(gone
         ? `${path}\n\n이 파일을 연 뒤에 서버에서 지워졌거나 이름이 바뀌었습니다. 고친 내용으로 다시 만들까요?`
         : `${path}\n\n이 파일을 연 뒤에 다른 사람이나 프로그램이 고쳤습니다.\n${over.text}`),

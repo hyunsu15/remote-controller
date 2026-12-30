@@ -23,14 +23,9 @@ const Transfers = {
   seen: new Set(), // ✕ 로 닫은 실패: 목록에는 남지만 한 줄에는 더 알리지 않는다
 
   init() {
-    const pol = localStorage.getItem('xferPolicy') || 'ask';
-    $('#xferPolicy').value = pol;
-    api.call('xfer:policy', pol);
-    $('#xferPolicy').addEventListener('change', (e) => {
-      localStorage.setItem('xferPolicy', e.target.value);
-      api.call('xfer:policy', e.target.value);
-      this.summary();
-    });
+    $('#xferPolicy').value = this.policy;
+    api.call('xfer:policy', this.policy);
+    $('#xferPolicy').addEventListener('change', (e) => this.setPolicy(e.target.value));
     $('#btnXferClear').addEventListener('click', async () => {
       await api.call('xfer:clear');
       for (const [id, j] of this.jobs) if (!LIVE.includes(j.status)) this.drop(id);
@@ -76,6 +71,14 @@ const Transfers = {
     });
     api.on('xfer:update', (j) => this.update(j));
     api.on('xfer:ask', (q) => this.ask(q));
+    this.summary();
+  },
+  /** 같은 이름이 있으면: 전송 줄과 환경 설정에서 바꾼다 */
+  get policy() { return localStorage.getItem('xferPolicy') || 'ask'; },
+  setPolicy(v) {
+    localStorage.setItem('xferPolicy', v);
+    $('#xferPolicy').value = v;
+    api.call('xfer:policy', v);
     this.summary();
   },
   MIN_H: 170, // 펼친 목록의 최소 높이 (제목 + 세 항목쯤)
@@ -130,6 +133,10 @@ const Transfers = {
 
   /** 소식 하나. 화면은 0.1초에 한 번만 모아서 고친다 (작은 파일 수천 개면 소식이 1초에 수백 번 온다) */
   update(j) {
+    const was = this.jobs.get(j.id);
+    if (j.status === 'error' && !isLocalJob(j) && !(was && was.status === 'error')) {
+      Notices.add(`${{ up: '업로드', down: '다운로드', relay: '서버 간 전송', scopy: '서버 안에서 복사' }[j.direction] || '전송'} 실패: ${j.name}\n${j.error}`, { where: j.label || '', same: j.direction + j.error });
+    }
     this.keep(j.id, j);
     // 속도 계산 (이동 평균)
     const now = Date.now();
@@ -382,7 +389,9 @@ const Transfers = {
     const newer = q.src.mtime && q.existing.mtime ? (Math.abs(dt) < 2000 ? '수정 시각 같음' : `${dt > 0 ? mine : theirs}이 더 최신`) : '';
     const over = await Backups.overNote(['up', 'relay'].includes(q.direction) || q.onServer, q.existing.size);
     const job = this.jobs.get(q.jobId), running = q.direction === 'up' && job ? Procs.overNote(job.sessId, q.dst) : '';
+    const at = FilesRegistry.get(job && job.sessId) || (job && FilesTabs.get(job.tabUid));
     return modal({
+      server: q.server || (at && at.profile),
       title: `${where}에 같은 이름의 ${q.folder ? '폴더가' : '파일이'} 있습니다. 어떻게 할까요?`,
       width: q.many && !q.folder ? 700 : q.canResume ? 660 : 560,
       sticky: true, // 바깥을 잘못 눌러 전송이 취소되지 않게. Esc 는 작업 취소

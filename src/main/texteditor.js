@@ -170,6 +170,13 @@ class TextEdits {
     return this.doc(ed);
   }
 
+  /** 이 계정에 고칠 권한이 없는 것이 확실하면 true. 알 수 없으면(명령을 쓸 수 없는 서버 등) false */
+  async locked(key) {
+    const ed = this.get(key), on = this.edits.live(ed);
+    if (!on || !on[1].cannotWrite) return false;
+    return this.edits.guard(on[0], on[1].cannotWrite(ed.remote)).catch(() => false);
+  }
+
   /** 올리기를 한 번 마침 (저장했을 때, 다시 연결되어 이어서 올렸을 때) */
   done(ed) {
     if (this.state(ed) === 'sent' && ed.next) {
@@ -254,6 +261,7 @@ function registerTextEditor({ handle, edits, send, getFs }) {
   const te = new TextEdits({ edits, send });
   handle('editor:open', (id, remotePath, mtime, convert) => { getFs(id); return te.open(id, remotePath, mtime, convert); });
   handle('editor:stat', (id, p) => getFs(id).statFile(p));
+  handle('editor:locked', (key) => te.locked(key));
   handle('editor:reload', (key, ifChanged) => te.reload(key, ifChanged));
   handle('editor:reread', (key, enc) => te.reread(key, enc));
   handle('editor:save', (key, text, rev, check) => te.save(key, text, rev, check));

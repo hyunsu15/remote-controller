@@ -104,6 +104,7 @@ const Everywhere = {
     const more = (name, run, find, key, ok = true) => { if (ok) out.push({ icon: '⚙', name, find, key, run }); };
     if (ed) for (const id of Object.keys(EDIT_RUN)) { const x = Keys.action(id); out.push({ icon: '✎', name: x.label, key: Keys.label(id), find: x.alias, dim: !ed.can(id), run: () => { ed.cm.focus(); ed.act(id); } }); }
     more('⚙ 환경 설정', () => Settings.open(), 'settings preferences 옵션');
+    more('🔔 지난 알림', () => Notices.open(), '오류 에러 실패 기록 로그 error log notification history');
     more('단축키 보기·바꾸기', () => Help.open('keys'), 'keymap shortcut 키 변경');
     app('app.help', () => Help.open());
     app('app.newServer', () => Profiles.edit(null));

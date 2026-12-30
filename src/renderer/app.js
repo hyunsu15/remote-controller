@@ -20,7 +20,8 @@ const App = {
     },
     tab.colorEl = el('span.tab-color', { style: { background: tab.color || 'transparent' } }),
     tab.dotEl = el('span.tab-dot'),
-    tab.titleEl = el('span.tab-title', tab.title),
+    tab.titleEl = el('span.tab-title'),
+    tab.hintEl = el('span.tab-hint.hidden'),
     tab.noEl = el('span.tab-no.hidden'),
     tab.pinEl = el('span.tab-pin', { title: '고정된 탭 (일괄 닫기에서 제외). 우클릭 → 고정 해제' }, '📌'),
     el('span.tab-close', { title: '닫기 (Ctrl+W)', onmousedown: (e) => { e.stopPropagation(); }, onclick: (e) => { e.stopPropagation(); this.closeTab(tab); } }, '×'));
@@ -38,17 +39,34 @@ const App = {
   /** 제목이 같은 탭은 두 번째부터 2, 3 … 을 붙여 구분한다. 번호는 열려 있는 동안 바뀌지 않고, 하나만 남으면 없앤다 */
   numberTabs() {
     TabSave.touch();
-    for (const t of this.tabs) if (t.noFor !== t.title) { t.no = 0; t.noFor = t.title; }
+    for (const t of this.tabs) { t.hint = this.hintOf(t); this.drawTitle(t); }
+    const key = (t) => t.title + '\n' + t.hint;
+    for (const t of this.tabs) if (t.noFor !== key(t)) { t.no = 0; t.noFor = key(t); }
     for (const t of this.tabs) {
-      const same = this.tabs.filter((x) => x !== t && x.title === t.title);
+      const same = this.tabs.filter((x) => x !== t && key(x) === key(t));
       if (!same.length) t.no = 1;
       else if (!t.no) for (t.no = 1; same.some((x) => x.no === t.no);) t.no++;
       t.noEl.textContent = t.no;
       t.noEl.classList.toggle('hidden', t.no < 2);
-      t.btn.title = this.tabLabel(t) + (t.scriptName ? `\n▶ 스크립트: ${t.scriptName}` : '');
+      t.btn.title = this.tabLabel(t) + (t.path && t.profile ? `\n${Profiles.who(t.profile)}\n${t.path}` : '') + (t.scriptName ? `\n▶ 스크립트: ${t.scriptName}` : '');
     }
   },
-  tabLabel(t) { return t.title + (t.no > 1 ? ` (${t.no})` : ''); },
+  /** 이름이 같은 서버 파일을 여럿 열었을 때 무엇이 다른지: 서버 이름, 같은 서버면 폴더 */
+  hintOf(t) {
+    if (!t.path || !t.profile) return '';
+    const same = this.tabs.filter((x) => x !== t && x.title === t.title && x.path && x.profile);
+    const p = Profiles.byId(t.profile.id) || t.profile;
+    return [same.some((x) => x.profile.id !== t.profile.id) && (p.name || p.host),
+      same.some((x) => x.profile.id === t.profile.id && x.path !== t.path) && (t.path.split('/').slice(-2, -1)[0] || '/')].filter(Boolean).join(' · ');
+  },
+  /** 좁으면 가운데를 줄인다: "운영 웹서버 1" 과 "운영 웹서버 2" 처럼 끝이 다른 이름도 구분되게 */
+  drawTitle(t) {
+    const parts = (s) => { const c = [...s], n = c.length < 6 ? 0 : Math.min(5, c.length >> 1); return [el('span.tt-head', c.slice(0, c.length - n).join('')), ...(n ? [el('span.tt-tail', c.slice(-n).join(''))] : [])]; };
+    t.titleEl.replaceChildren(...parts(t.title));
+    t.hintEl.replaceChildren(...parts(t.hint));
+    t.hintEl.classList.toggle('hidden', !t.hint);
+  },
+  tabLabel(t) { return t.title + (t.hint ? ` — ${t.hint}` : '') + (t.no > 1 ? ` (${t.no})` : ''); },
 
   /* ---------- 좌우 분할 ---------- */
   isVisible(tab) { return this.split ? tab === this.split.left || tab === this.split.right : tab === this.active; },
@@ -222,7 +240,7 @@ const App = {
       const name = (x) => (t.kind === 'files' ? '🗂 ' : '') + (x.name || x.host);
       if (t.kind === 'files' || t.kind === 'term') {
         if (t.origTitle === name(old)) t.origTitle = name(p);
-        if (t.title === name(old)) { t.title = name(p); t.titleEl.textContent = t.title; }
+        if (t.title === name(old)) { t.title = name(p); }
         t.color = p.color;
         t.colorEl.style.background = t.color || 'transparent';
       }
@@ -247,7 +265,6 @@ const App = {
     if (!tab.origTitle) tab.origTitle = tab.title;
     tab.title = name || tab.origTitle;
     if (!name) tab.origTitle = null;
-    tab.titleEl.textContent = tab.title;
     this.numberTabs();
   },
 
@@ -549,6 +566,7 @@ const App = {
       { label: '📥 내보낸 파일(.json)에서 가져오기…', action: () => Profiles.importFile() },
       { label: '📤 서버 목록 내보내기…', action: () => Profiles.exportAll() },
       '-',
+      { label: '🔔 지난 알림…', action: () => Notices.open() },
       { label: '기억한 서버 확인 정보…', action: () => Profiles.knownHosts() },
       { label: '⚙ 환경 설정', action: () => Settings.open() },
       { label: '데이터 폴더 열기', action: () => api.call('local:open', State.info.userData) },
@@ -636,6 +654,8 @@ async function init() {
   $('#btnScripts').addEventListener('click', () => App.openScripts());
   $('#btnSettings').addEventListener('click', () => Settings.open());
   $('#btnFind').addEventListener('click', () => Everywhere.open('acts'));
+  $('#btnNotices').addEventListener('click', () => Notices.open());
+  Notices.mark();
   $('#btnTabList').addEventListener('click', (e) => App.tabList(e));
   makeSplitter($('#splitHandle'), {
     cursor: 'col-resize',

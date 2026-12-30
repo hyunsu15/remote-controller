@@ -108,12 +108,34 @@ function placeToasts() {
   document.body.style.setProperty('--toast-bottom', h + 10 + 'px');
 }
 
-function toast(text, type = 'info', ms = 3500) {
-  const t = el('div.toast.' + type, text);
+/**
+ * 오류는 읽을 시간이 있게 적어도 8초 보이고, 마우스를 올려 두면 그대로 있다. 복사하거나 바로 닫을 수 있고 지난 알림(notices.js)에 남는다.
+ * 오류의 ⧉ ✕ 는 글자가 아니라 CSS 로 그린다 (알림의 글에 섞이지 않게)
+ */
+function toast(text, type = 'info', ms) {
+  const err = type === 'error', t = el('div.toast.' + type, { role: err ? 'alert' : 'status' }, text);
+  ms = err ? Math.max(ms || 0, 8000) : ms || 3500;
+  let timer;
+  const leave = (after) => { clearTimeout(timer); timer = setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, after); };
+  if (err) {
+    const c = t.cloneNode(true);
+    $$('.toast-btns', c).forEach((x) => x.remove());
+    const said = c.textContent;
+    Notices.add(said);
+    // 같은 오류가 겹겹이 쌓이지 않게
+    const old = $$('#toasts > .toast.error');
+    old.filter((x) => x.said === said).forEach((x) => x.remove());
+    if (old.length > 4) old[0].remove();
+    t.said = said;
+    t.append(el('span.toast-tools',
+      el('button.t-copy', { type: 'button', title: '오류 내용 복사', 'aria-label': '오류 내용 복사', onclick: () => api.call('clip:write', said).then(() => toast('복사했습니다.', 'ok', 1200)) }),
+      el('button.t-close', { type: 'button', title: '닫기 (지난 알림 🔔 에 남습니다)', 'aria-label': '닫기', onclick: () => t.remove() })));
+    t.addEventListener('mouseenter', () => { clearTimeout(timer); t.classList.remove('out'); });
+    t.addEventListener('mouseleave', () => leave(3000));
+  }
   placeToasts();
   $('#toasts').append(t);
-  setTimeout(() => t.classList.add('out'), ms);
-  setTimeout(() => t.remove(), ms + 400);
+  leave(ms);
   return t;
 }
 
@@ -123,6 +145,13 @@ function toastAct(text, label, fn, type = 'ok', ms = 10000) {
   return t;
 }
 
+/** 어느 서버인지: 서버 색 띠와 이름, 주소 */
+function serverTag(p) {
+  const who = Profiles.who(p), i = who.indexOf(' · ');
+  return el('div.srv-tag', { title: '이 서버에서 하는 일입니다' }, el('span.dot', { style: { background: p.color || '#5b8def' } }),
+    el('b', i < 0 ? who : who.slice(0, i)), i < 0 ? null : el('span.muted', who.slice(i + 3)));
+}
+
 /* ---------------- 모달 ---------------- */
 /**
  * modal({title, body: Node, buttons:[{label, value, primary, danger}], width, onOpen})
@@ -130,11 +159,12 @@ function toastAct(text, label, fn, type = 'ok', ms = 10000) {
  * 버튼에 validate: () => bool|Promise<bool> 가 있으면 false 일 때 닫지 않음
  * first: 처음 초점을 둘 입력칸 (없으면 맨 앞 칸)
  * sticky: 바깥을 눌러도 닫지 않음 (Esc 는 닫힘)
+ * server: 서버 정보. 제목 아래에 어느 서버의 일인지 보여 준다 (서버를 바꾸는 창은 모두)
  * dirty: () => bool. true 면 Esc·바깥 클릭으로 닫기 전에 입력한 내용을 버릴지 묻는다
  * 버튼에 lose: true 가 있으면 빨간 글씨 (여러 선택지 가운데 내용을 잃는 것)
  * 버튼에 focus: true 가 있으면 처음 초점을 그 버튼에. 입력칸도 기본 버튼도 없으면(삭제 확인 등) 첫 버튼(취소)에
  */
-function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false, dirty, first: firstEl }) {
+function modal({ title, body, buttons = [{ label: '확인', value: true, primary: true }], width = 440, onOpen, dismissable = true, sticky = false, dirty, server, first: firstEl }) {
   return new Promise((resolve) => {
     const root = $('#modalRoot');
     const prevFocus = document.activeElement;
@@ -163,6 +193,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
     }
     const box = el('div.modal', { style: { width: width + 'px' } },
       el('div.modal-title', title || ''),
+      server ? serverTag(server) : null,
       el('div.modal-body', body || ''),
       btnRow);
     const back = el('div.modal-back', {
@@ -220,9 +251,9 @@ const hot = (s) => `\x01${s}\x02`;
 const rich = (text) => (typeof text !== 'string' ? text : text.split(/\x01([^\x02]*)\x02/).map((s, i) => (i % 2 ? el('b.hot', s) : s)));
 
 /** danger: Enter 를 눌러도 실행되지 않고(초점은 취소), 버튼을 직접 골라야 한다. careful: 빨갛지는 않지만 초점은 취소 */
-function confirmBox(title, text, { ok = '확인', cancel = '취소', danger = false, careful = false } = {}) {
+function confirmBox(title, text, { ok = '확인', cancel = '취소', danger = false, careful = false, server } = {}) {
   return modal({
-    title,
+    title, server,
     body: el('div.pre', rich(text)),
     buttons: [{ label: cancel, value: false, focus: careful }, { label: ok, value: true, primary: !danger, danger }],
   }).then((v) => !!v);
@@ -279,16 +310,50 @@ function pwField(input, opts = {}) {
 }
 
 /** 항목에 sub: [항목…] 을 주면 마우스를 올리거나 누를 때 옆으로 펼쳐지는 하위 메뉴가 된다 (한 단계) */
+/** 방금 쓴 것이 키보드인지. 키보드로 연 메뉴는 첫 항목을 골라 둔 채로 연다 */
+let byKeyboard = false, menuKeyed = false; // menuKeyed: 메뉴 키(또는 Shift+F10)로 여는 우클릭 메뉴
+window.addEventListener('keydown', (e) => { byKeyboard = true; menuKeyed = e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'); }, true);
+window.addEventListener('pointerdown', () => { byKeyboard = menuKeyed = false; }, true);
+
+/** 키로 고른 줄. 초점은 옮기지 않는다 (편집기·터미널이 초점을 잃지 않아야 붙여넣기 등이 제자리에 된다) */
+function menuPick(row) {
+  $$('#ctxMenu .cur').forEach((r) => r.classList.remove('cur'));
+  if (!row) return;
+  row.classList.add('cur');
+  row.scrollIntoView({ block: 'nearest' });
+}
+function menuKey(e) {
+  const m = $('#ctxMenu'), cur = $('.cur', m), sub = $('.ctx-sub', m), inSub = !!cur && !!sub && sub.contains(cur);
+  const rows = (box) => [...box.children].filter((r) => r.matches('.ctx-item:not(.disabled):not(.header)'));
+  const list = rows(inSub ? sub : m), i = list.indexOf(cur), n = list.length;
+  switch (e.key) {
+    case 'ArrowDown': menuPick(list[(i + 1) % n]); break;
+    case 'ArrowUp': menuPick(list[i < 0 ? n - 1 : (i - 1 + n) % n]); break;
+    case 'Home': menuPick(list[0]); break;
+    case 'End': menuPick(list[n - 1]); break;
+    case 'ArrowRight': if (cur && !inSub && cur.openSub) { cur.openSub(); menuPick(rows($('.ctx-sub', m))[0]); } break;
+    case 'ArrowLeft': if (inSub) { const from = $('.ctx-item.open', m); m.closeSub(); menuPick(from); } break;
+    case 'Enter': case ' ':
+      if (e.repeat || !cur) break; // 메뉴를 연 Enter 를 누르고 있는 것으로 실행되지 않게
+      if (cur.openSub) { cur.openSub(); menuPick(rows($('.ctx-sub', m))[0]); } else cur.click();
+      break;
+    case 'Tab': hideMenu(); break;
+    default: return false;
+  }
+  return true;
+}
+
 function showMenu(x, y, items) {
   const m = $('#ctxMenu');
   m.innerHTML = '';
+  m.setAttribute('role', 'menu');
   let timer = null;
-  const closeSub = () => { clearTimeout(timer); $$('.ctx-sub', m).forEach((s) => s.remove()); $$('.ctx-item.open', m).forEach((r) => r.classList.remove('open')); };
+  const closeSub = m.closeSub = () => { clearTimeout(timer); $$('.ctx-sub', m).forEach((s) => s.remove()); $$('.ctx-item.open', m).forEach((r) => r.classList.remove('open')); };
   const openSub = (row, sub) => {
     if (row.classList.contains('open')) return;
     closeSub();
     row.classList.add('open');
-    const box = el('div.ctx.ctx-sub');
+    const box = el('div.ctx.ctx-sub', { role: 'menu' });
     fill(box, sub, false);
     m.append(box);
     const r = row.getBoundingClientRect(), b = box.getBoundingClientRect(), mr = m.getBoundingClientRect();
@@ -302,8 +367,11 @@ function showMenu(x, y, items) {
       if (it === '-') { box.append(el('div.ctx-sep')); continue; }
       if (it.header) { box.append(el('div.ctx-item.header', it.label)); continue; }
       const row = el('div.ctx-item' + (it.disabled ? '.disabled' : '') + (it.danger ? '.danger' : '') + (it.sub ? '.has-sub' : ''), {
+        role: 'menuitem', 'aria-disabled': it.disabled ? 'true' : null, 'aria-haspopup': it.sub ? 'menu' : null,
         onclick: () => { if (it.disabled) return; if (it.sub) return openSub(row, it.sub); hideMenu(); it.action(); },
       }, el('span', it.label), it.sub ? el('span.ctx-key', '▸') : it.key ? el('span.ctx-key', it.key) : null);
+      if (it.sub && !it.disabled) row.openSub = () => openSub(row, it.sub);
+      row.addEventListener('mouseenter', () => menuPick(null));
       if (top) row.addEventListener('mouseenter', () => { clearTimeout(timer); timer = setTimeout(() => (it.sub && !it.disabled ? openSub(row, it.sub) : closeSub()), 120); });
       box.append(row);
     }
@@ -313,15 +381,16 @@ function showMenu(x, y, items) {
   m.classList.remove('hidden');
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(x, window.innerWidth - r.width - 4) + 'px';
-  m.style.top = Math.min(y, window.innerHeight - r.height - 4) + 'px';
+  m.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) + 'px';
+  if (byKeyboard) menuPick($('.ctx-item:not(.disabled):not(.header)', m));
 }
 function hideMenu() { $('#ctxMenu').classList.add('hidden'); }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctxMenu')) hideMenu(); });
 window.addEventListener('blur', hideMenu);
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || $('#ctxMenu').classList.contains('hidden')) return;
-  e.preventDefault(); e.stopImmediatePropagation(); // 메뉴만 닫고 뒤의 창·터미널에는 넘기지 않음
-  hideMenu();
+  if ($('#ctxMenu').classList.contains('hidden') || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === 'Escape') hideMenu(); else if (!menuKey(e)) return;
+  e.preventDefault(); e.stopImmediatePropagation(); // 메뉴만 움직이고 뒤의 창·터미널에는 넘기지 않음
 }, true);
 
 /* 공용 상태 */

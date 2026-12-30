@@ -577,6 +577,7 @@ class TerminalTab {
       let told = false;
       if (steps) hint.push(...steps.map((s, i) => `${i + 1}. ${s}`));
       this.setStatus('closed', '연결 실패');
+      Notices.add(title + (why ? `\n${why}` : ''), { where: Profiles.who(p) });
       // 인증 실패는 다시 시도하지 않는다 (계속 틀리면 서버가 IP 를 막을 수 있음)
       const wait = auto && !isAuthError(e.message) ? this.retry.start() : 0;
       // 파일 칸이 같은 까닭과 할 일을 크게 보여 주면 여기에는 한 줄만 (같은 안내가 위아래로 두 번 나오지 않게)

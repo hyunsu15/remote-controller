@@ -730,6 +730,11 @@ class SftpFS extends BaseFS {
     catch (e) { if (e.code === 2) return null; throw e; }
   }
 
+  /** 이 계정으로 고칠 수 없는 파일인지. 열어 보지 않고 서버에 묻기만 한다 (쓰기로 열면 그 파일을 지켜보는 프로그램이 바뀐 줄 안다) */
+  async cannotWrite(p) {
+    return /^RMLOCKED$/m.test((await this._sh('[ -f "$1" ] && [ ! -w "$1" ] && echo RMLOCKED; :', [this.toRaw(p)], { timeout: 8000 })).out);
+  }
+
   async readHead(p, max) {
     const raw = this.toRaw(p);
     const st = await sftpCall(this.sftp, 'stat', raw);
