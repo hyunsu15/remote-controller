@@ -83,8 +83,13 @@ function why(fs, err, what) {
 async function withTemp(fs, dir, fn) {
   await fs.canCopy(); // discard 가 셸로 지울 수 있는지 알아 둔다
   const t = posix.join(dir, `.rm-arc-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-  await fs.mkdir(t);
-  try { return await fn(t); } finally { if (!fs.closed) await fs.discard(t).catch(() => {}); }
+  const L = fs.leftovers;
+  if (L) L.begin(fs, t); // 끊겨서 못 지우면 다시 연결할 때 지운다
+  let gone = false;
+  try { await fs.mkdir(t); return await fn(t); } finally {
+    if (!fs.closed) await fs.discard(t).then(() => { gone = true; }, () => {});
+    if (L) L.end(fs, t, gone);
+  }
 }
 
 /** 만들어진 크기를 가끔 알린다. 파일이 많으면 세는 일이 방해되지 않게 드물게 */

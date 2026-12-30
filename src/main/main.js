@@ -20,6 +20,7 @@ const { LocalWatch } = require('./localwatch');
 const { LocalTerminal, shells: localShells } = require('./localterm');
 const { calm } = require('./calm');
 const { TransferManager } = require('./transfer');
+const { Leftovers } = require('./leftovers');
 const { Taskbar } = require('./taskbar');
 const { ENCODINGS } = require('./encoding');
 const conv = require('./convert');
@@ -38,7 +39,7 @@ const { DeployRuns } = require('./deploy');
 const { EXAMPLE: DEPLOY_EXAMPLE, BUILD_EXAMPLE, SQL_EXAMPLE } = require('./deploysteps');
 
 let win = null;
-let store, rotate, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts, archives;
+let store, rotate, knownHosts, transfers, scriptStore, scheduler, backups, deploys, drafts, archives, leftovers;
 const localRuns = new Map(); // runId → LocalRun
 const terms = new Map();   // id → TerminalSession | LocalTerminal
 const fsSess = new Map();  // id → RemoteFS
@@ -522,6 +523,8 @@ function registerIpc() {
     const home = await f.open();
     f.onClose = () => { edits.onClosed(id); send('fs:closed', id); };
     fsSess.set(id, f);
+    f.leftovers = leftovers;
+    leftovers.clean(f, (p) => transfers.keeps(f, p)).catch(() => {}); // 끊겨서 남은 임시 파일
     edits.onOpened(id);
     let start = home;
     if (prof.remoteDir) {
@@ -785,7 +788,8 @@ if (!gotLock) {
     knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts.json'));
     backups = new BackupStore({ dir: path.join(app.getPath('userData'), 'backups'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
     drafts = new DraftStore({ dir: path.join(app.getPath('userData'), 'drafts'), seal: (s) => store.seal(s), unseal: (s) => store.unseal(s) });
-    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups });
+    leftovers = new Leftovers(path.join(app.getPath('userData'), 'leftovers.json'));
+    transfers = new TransferManager((ch, x) => { send(ch, x); if (ch === 'xfer:update') taskbar.update(x); }, { backups, leftovers });
     edits.backups = backups;
     const prune = () => { try { backups.prune(); } catch (_) {} };
     prune();

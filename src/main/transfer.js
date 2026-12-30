@@ -37,6 +37,7 @@ const TAIL = AHEAD * CHUNK;
 // 함께 보내는 파일들의 크기 합. 큰 파일은 하나로도 회선을 다 쓰므로 혼자 보낸다
 const TOGETHER = 4 * 1024 * 1024;
 const FOLDERS = 8; // 폴더를 만들거나 읽는 것은 이만큼만 함께
+const SWAP = 1024 * 1024; // 서버에 있던 파일을 이만한 것으로 바꿀 때는 옆에 다 올린 다음 이름을 바꾼다
 const HEAVY = 1024 * 1024; // 이보다 많이 보낼 때는 터미널과 같이 쓰는 연결을 피한다 (remotefs.js heavy)
 const PC_SMALL = 1024 * 1024;
 const PC_TOGETHER = 4; // 내 PC 안에서 작은 파일을 함께 복사하는 수
@@ -58,10 +59,12 @@ async function readLocalRange(p, start, len) {
 }
 
 class TransferManager {
-  /** opts: { backups?: BackupStore } */
+  /** opts: { backups?: BackupStore, leftovers?: Leftovers } */
   constructor(send, opts = {}) {
     this.send = send;
     this.backups = opts.backups || null;
+    this.leftovers = opts.leftovers || null;
+    this.parts = new Map(); // 올리다 끊긴 임시 파일: 받는 파일 "서버|경로" → { tmp, sig 무엇을 올리던 것인지, was 있던 파일, agreed }
     this.half = new Set(); // 올리다가 끊긴 서버 파일 "서버|경로": 거기 있는 조각은 이전 버전으로 보관하지 않는다
     this.jobs = new Map();
     this.queues = new Map(); // sessId → [jobId]
@@ -75,7 +78,7 @@ class TransferManager {
   setPolicy(p) { this.policy = p; }
 
   snapshot(job) {
-    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, redo, sending, backs, ...rest } = job;
+    const { fsys, srcFs, relayAbort, cancelled, sticky, lastEmit, item, undo, group, redo, sending, backs, agreed, ...rest } = job;
     rest.canUndo = !!(undo && (undo.created.length || undo.moved.length)) && !job.undone;
     return rest;
   }
@@ -118,6 +121,8 @@ class TransferManager {
         viaPc: false, linksSkipped: 0, // 서버 안에서 복사
         changed: 0, deleted: 0, // 폴더 동기화
         backing: false, bakFailed: 0, bigNote: '', // 이전 내용 보관: 하는 중, 못 해서 건드리지 않은 파일 수, 커서 보관하지 않은 파일
+        agreed: opts.agreed || new Map(), // 덮어쓰기로 정한 파일 → 그때 있던 것 { size, mtime }. 다시 시도할 때 또 묻지 않게
+        broken: '', // 있던 내용이 중간까지만 바뀐 채 멈춘 서버 파일
         redo: opts.redo || new Set(), noBackup: !!opts.noBackup,
         out: '', // 내 PC 에 받은 파일·폴더의 진짜 경로 (받기, 내 PC 안 복사·이동)
         current: '', startedAt: 0, endedAt: 0,
@@ -227,7 +232,7 @@ class TransferManager {
       sessId, label: job.label, direction: job.direction, items: [item], destDir: job.destDir,
       convert: job.convert, tabUid: job.tabUid, resume: true,
       srcFs, srcSessId: job.srcSessId, srcLabel: job.srcLabel,
-      redo: job.redo, noBackup: opts.noBackup,
+      redo: job.redo, agreed: job.agreed, noBackup: opts.noBackup,
     });
   }
 
@@ -302,10 +307,14 @@ class TransferManager {
     if (pol === 'resume' && job.local) return existing.size === src.size && Math.abs((existing.mtime || 0) - (src.mtime || 0)) < 2000 ? 'skip' : 'overwrite';
     if (pol === 'resume') {
       // 받다 만(더 작은) 파일은 이어받기, 크기가 같으면 이미 끝난 것으로 보고 건너뜀, 더 크면 덮어쓰기
-      if (existing.size === src.size) return 'skip';
+      const mine = this.half.has(this.fileKey(job, dst)), ok = job.agreed.get(dst);
+      if (ok && !mine && sameFile(ok, existing)) return 'overwrite'; // 임시 파일에 올리다 끊겨 있던 것이 그대로다
+      // 크기가 같아도 끊긴 것이면 가운데가 비었을 수 있다
+      if (existing.size === src.size) return mine && (converts || !(await this.isPartial(job, src, dst, existing.size))) ? 'overwrite' : 'skip';
       if (!smaller || converts) return 'overwrite';
       partial = await this.isPartial(job, src, dst, existing.size);
       if (partial) return noAppend ? 'overwrite' : 'resume';
+      if (mine) return 'overwrite'; // 우리가 올리다 만 파일이다 (끝부분에 빈 곳이 있어 이어 쓸 수 없는 것)
       pol = this.policy === 'resume' ? 'ask' : this.policy; // 이름만 같은 다른 파일
       if (pol === 'newer') return 'overwrite'; // 크기가 다르다
     }
@@ -371,14 +380,91 @@ class TransferManager {
     if (job.cancelled) throw new Error('cancelled');
   }
 
-  /** 서버에 쓰기. 중간에 끊기면 그 파일에는 조각이 남았다고 기억해 둔다 */
-  async writeRemote(job, dst, write) {
-    if (!this.backups) return write();
-    const key = serverKey(job.fsys.profile) + '|' + dst;
-    try { await write(); } catch (e) { this.half.add(key); throw e; }
+  /** 받는 쪽 파일을 가리키는 열쇠 (다시 연결해도 같다) */
+  fileKey(job, dst) { return (job.direction === 'down' || !job.fsys.profile ? 'pc' : serverKey(job.fsys.profile)) + '|' + dst; }
+
+  /** 서버에 쓰기. 중간에 끊기면 그 파일에는 조각이 남았다고 기억해 둔다. ex: 있던 파일, sent(): 쓰기 시작했는지 */
+  async writeRemote(job, dst, write, ex, sent = () => false) {
+    const key = this.fileKey(job, dst), f = job.fsys;
+    try { await write(); } catch (e) {
+      this.half.add(key);
+      // 저장소(S3)는 다 올려야 바뀐다. 권한이 없어 열지도 못한 것은 그대로다
+      if (f.kind !== 's3' && (sent() || (ex && !f.closed && !sameFile(ex, await f.statFile(dst).catch(() => null) || ex)))) {
+        const name = posix.basename(dst);
+        if (ex) job.broken = dst;
+        if (!job.cancelled) e.message += ex ? `\n⚠ 서버의 ${name} 이(가) 중간까지만 바뀌었습니다. 다시 시도하면 마저 올립니다.` : `\n서버에 ${name} 의 앞부분만 올라가 있습니다. 다시 시도하면 이어서 올립니다.`;
+      }
+      throw e;
+    }
     this.half.delete(key);
     job.redo.delete(dst);
   }
+
+  /**
+   * 서버에 있던 큰 파일 바꾸기: 옆에 임시 이름으로 다 올린 다음 바꿔 끼운다. 도중에 끊기거나 취소해도 있던 파일은 그대로다.
+   * 그렇게 할 수 없는 파일이면 false (그 파일에 바로 쓴다). sig: 무엇을 올리는지 (끊긴 것에 이어 올릴 때 견준다. 없으면 처음부터)
+   * write(경로, 어디부터)
+   */
+  async swapRemote(job, dst, ex, item, sig, write) {
+    const f = job.fsys, key = this.fileKey(job, dst), old = this.parts.get(key);
+    if (!f.swapFile || !ex || ex.isLink || item.size < SWAP) return false;
+    let tmp = old && old.tmp, offset = 0;
+    if (old) {
+      const st = await f.statFile(tmp).catch((e) => { if (f.closed) throw e; });
+      if (sig && old.sig === sig && st && st.size && st.size <= item.size) offset = await this.goodUpTo(job, item, tmp, st.size);
+      if (!offset) { await this.dropRemote(job, tmp); this.parts.delete(key); tmp = null; }
+    }
+    if (!tmp) {
+      tmp = posix.join(posix.dirname(dst), `.rm-up-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+      if (this.leftovers) this.leftovers.begin(f, tmp);
+      const ok = await f.swapFile(dst, tmp).catch((e) => { this.endTemp(f, tmp, false); throw e; });
+      if (!ok) { this.endTemp(f, tmp, true); return false; }
+    } else if (this.leftovers) this.leftovers.begin(f, tmp);
+    let placing = false;
+    this.parts.set(key, { tmp, sig, was: { size: ex.size, mtime: ex.mtime }, agreed: job.agreed });
+    try {
+      if (offset) job.current = `${item.src}  (이어 올리기 ${Math.round((offset / item.size) * 100)}%부터)`;
+      if (offset < item.size) await write(tmp, offset);
+      if (job.cancelled) throw new Error('cancelled');
+      placing = true;
+      await f.swapIn(tmp, dst);
+    } catch (e) {
+      if (f.closed) this.endTemp(f, tmp, false); else { this.parts.delete(key); await this.dropRemote(job, tmp); }
+      if (!job.cancelled && !placing) e.message += `\n서버에 있던 ${posix.basename(dst)} 은(는) 그대로입니다.`;
+      throw e;
+    }
+    this.parts.delete(key);
+    this.endTemp(f, tmp, true);
+    if (offset) job.resumed++;
+    this.half.delete(key);
+    job.redo.delete(dst);
+    return true;
+  }
+  /** 우리가 올리다 끊긴 파일의 맞는 데까지. 빠른 전송은 마지막 TAIL 안에서 순서 없이 쓰므로 빈 곳은 거기에만 있다 */
+  async goodUpTo(job, src, tmp, size) {
+    if (await this.isPartial(job, src, tmp, size)) return size;
+    const start = Math.max(0, size - TAIL), read = job.direction === 'up' ? readLocalRange : (p, a, n) => job.srcFs.readRange(p, a, n);
+    if (start && !(await this.isPartial(job, src, tmp, start))) return 0;
+    const [a, b] = [await read(src.src, start, size - start), await job.fsys.readRange(tmp, start, size - start)], n = Math.min(a.length, b.length);
+    let i = 0;
+    while (i < n && a[i] === b[i]) i++;
+    return start + i;
+  }
+  /** 임시 파일 지우기. 끊겨서 못 지우면 다음에 연결할 때 */
+  async dropRemote(job, tmp) {
+    try { await job.fsys.discard(tmp); this.endTemp(job.fsys, tmp, true); } catch (_) { this.endTemp(job.fsys, tmp, false); }
+  }
+  endTemp(f, tmp, gone) { if (this.leftovers) this.leftovers.end(f, tmp, gone); }
+  /** 이어서 올리려고 두는 임시 파일인지 (그 일이 전송 목록에 남아 있는 동안) */
+  keeps(f, tmp) {
+    const head = serverKey(f.profile) + '|', on = new Set([...this.jobs.values()].map((j) => j.agreed));
+    return [...this.parts].some(([k, p]) => p.tmp === tmp && k.startsWith(head) && on.has(p.agreed));
+  }
+
+  /** 이 파일은 덮어쓰기로 정했다고 기억한다 */
+  agree(job, dst, ex) { job.agreed.set(dst, { size: ex.size, mtime: ex.mtime }); }
+  /** 올리다 끊긴 것을 다시 하는데, 있던 파일은 지난번에 보관한 그대로인지 (같은 내용을 또 보관하지 않게) */
+  kept(job, dst, ex) { const p = this.parts.get(this.fileKey(job, dst)); return !!(p && ex && p.agreed === job.agreed && sameFile(p.was, ex)); }
 
   /** 함께 고른 것들 가운데 하나만: 차례를 얻고, 놓는 함수를 돌려준다 */
   async takeTurn(group) {
@@ -615,10 +701,17 @@ class TransferManager {
       }
       take(dstPath, item);
       x.ready();
-      if (dstPath === item.dst && !offset && mayExist(dst, ex, listings, dstPath)) await this.keepOld(job, dstPath, item);
+      const over = dstPath === item.dst && !offset;
+      if (over && ex) this.agree(job, dstPath, ex);
+      if (over && mayExist(dst, ex, listings, dstPath) && !this.kept(job, dstPath, ex)) await this.keepOld(job, dstPath, item);
       job.current = item.src + ' → ' + dstPath + (offset ? `  (이어 보내기 ${Math.round((offset / item.size) * 100)}%부터)` : '');
       this.emit(job, true);
-      await this.pipeFile(job, src, dst, item, dstPath, offset, x.at, streams);
+      let wrote = 0;
+      const at = (n) => { wrote = n; x.at(n); };
+      const pipe = (to, from, into) => this.pipeFile(job, src, item, from, at, streams, (rs) => into(() => dst.writeFrom(rs, to, item.mtime, from, item.size)));
+      if (!over || !(await this.swapRemote(job, dstPath, ex, item, `${job.srcSessId ? serverKey(src.profile) : ''}|${item.src}|${item.size}|${item.mtime}`, (to, from) => pipe(to, from, (go) => go())))) {
+        await pipe(dstPath, offset, (go) => this.writeRemote(job, dstPath, go, over ? ex : null, () => wrote > offset));
+      }
       if (offset) job.resumed++;
       job.filesDone++;
       x.at(item.size);
@@ -633,8 +726,8 @@ class TransferManager {
     return streams;
   }
 
-  /** src 에서 읽는 대로 dst 에 쓴다. at(n): 이 파일을 어디까지 보냈는지, streams: 취소할 때 끊을 것들 */
-  async pipeFile(job, src, dst, item, dstPath, offset, at, streams) {
+  /** src 에서 읽는 대로 write(스트림) 로 쓴다. at(n): 이 파일을 어디까지 보냈는지, streams: 취소할 때 끊을 것들 */
+  async pipeFile(job, src, item, offset, at, streams, write) {
     const rs = await src.readStream(item.src, offset, item.size);
     streams.add(rs);
     if (job.cancelled) rs.destroy(new Error('cancelled'));
@@ -644,7 +737,7 @@ class TransferManager {
     });
     pipeline(rs, counter, () => {});
     try {
-      await this.writeRemote(job, dstPath, () => dst.writeFrom(counter, dstPath, item.mtime, offset, item.size));
+      await write(counter);
     } catch (e) {
       if (job.cancelled) throw new Error('cancelled');
       throw new Error(`${item.src}: ${e.message}`);
@@ -661,6 +754,7 @@ class TransferManager {
     if ((job.destDir + '/').startsWith(job.src + '/')) throw new Error('폴더를 자기 자신 안으로 복사할 수 없습니다.');
     if (it.tmp) await f.discard(it.tmp).catch(() => {}); // 다시 시도: 연결이 끊겨 못 지운 것
     const tmp = it.tmp = posix.join(job.destDir, `${f.oneWay ? '' : '.'}rm-copy-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`); // FTP 는 점으로 시작하는 이름을 목록에서 빼는 서버가 많다
+    if (this.leftovers) this.leftovers.begin(f, tmp);
     try {
       job.current = '서버에서 복사 중…';
       this.emit(job, true);
@@ -680,13 +774,15 @@ class TransferManager {
       if (it.over) await this.keepOld(job, to, { src: job.src, size: it.size || 0 });
       f.keepRawName(job.src, to);
       await f.rename(tmp, to, !!it.over);
+      this.endTemp(f, tmp, true);
       job.redo.delete(to);
       it.tmp = null;
       if (!job.viaPc) { job.doneBytes = job.totalBytes = Math.max(job.totalBytes, job.doneBytes); job.files = job.filesDone = 1; }
     } catch (e) {
       job.relayAbort = null;
+      this.endTemp(f, tmp, false);
       if (f.closed) throw new Error('복사하는 중에 연결이 끊겼습니다. 다시 시도하면 처음부터 복사합니다.');
-      try { await f.discard(tmp); it.tmp = null; } catch (_) {
+      try { await f.discard(tmp); it.tmp = null; this.endTemp(f, tmp, true); } catch (_) {
         if (!job.cancelled) throw new Error(`${e.message} (만들던 ${tmp} 이(가) 서버에 남아 있습니다)`);
       }
       throw e;
@@ -735,7 +831,7 @@ class TransferManager {
           await f.download(item.src, spool, half(0));
           if (job.cancelled) throw new Error('cancelled');
           await f.upload(spool, item.dst, half(Math.floor(item.size / 2)), item.mtime);
-        } else await this.pipeFile(job, f, f, item, item.dst, 0, (n) => { job.doneBytes = base + n; this.emit(job); }, streams);
+        } else await this.pipeFile(job, f, item, 0, (n) => { job.doneBytes = base + n; this.emit(job); }, streams, (rs) => f.writeFrom(rs, item.dst, item.mtime, 0, item.size));
         await chmod(item.dst, item.mode);
         job.doneBytes = base + item.size;
         job.filesDone++;
@@ -1035,9 +1131,15 @@ class TransferManager {
         } catch (_) { /* 변환 실패 시 원본 그대로 업로드 */ }
       }
       try {
-        if (dst === item.dst && !offset && mayExist(f, ex, listings, dst)) await this.keepOld(job, dst, { src: srcFile, size: tmp ? fs.statSync(tmp).size : item.size });
+        const over = dst === item.dst && !offset, size = tmp ? fs.statSync(tmp).size : item.size;
+        if (over && ex) this.agree(job, dst, ex);
+        if (over && mayExist(f, ex, listings, dst) && !this.kept(job, dst, ex)) await this.keepOld(job, dst, { src: srcFile, size });
         item.started = true;
-        await this.writeRemote(job, dst, () => f.upload(srcFile, dst, (n) => x.at(Math.min(n, item.size)), item.mtime, offset));
+        let wrote = 0;
+        const write = (to, from) => f.upload(srcFile, to, (n) => { wrote = n; x.at(Math.min(n, item.size)); }, item.mtime, from);
+        if (!over || !(await this.swapRemote(job, dst, ex, { src: srcFile, size }, tmp ? null : `${item.src}|${item.size}|${item.mtime}`, write))) {
+          await this.writeRemote(job, dst, () => write(dst, offset), dst === item.dst ? ex : null, () => wrote > offset);
+        }
         if (offset) job.resumed++;
       } finally {
         if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} }
@@ -1048,6 +1150,8 @@ class TransferManager {
     if (job.item.plan) await this.finishPlan(job, failed); else this.checkFailed(failed);
   }
 }
+
+const sameFile = (a, b) => a.size === b.size && Math.abs((a.mtime || 0) - (b.mtime || 0)) <= 2000;
 
 /**
  * 서버에 이 파일이 있을 수 있는지: 목록에 있거나, 목록을 못 읽었거나, 목록에 안 나올 수 있는 숨김 파일이거나,

@@ -266,7 +266,13 @@ const Transfers = {
     const by = (s) => all.filter((x) => x.status === s);
     const done = by('done'), err = by('error'), skip = by('skipped');
     const what = { up: '업로드', down: '다운로드', scopy: '복사' }[j.direction] || '전송';
-    const one = all.length === 1;
+    const one = all.length === 1, half = [...err, ...by('cancelled')].filter((x) => x.broken);
+    // 있던 서버 파일이 중간까지만 바뀐 것: 되돌릴 길을 바로 준다
+    if (half.length) {
+      const h = half[0], tab = FilesTabs.get(h.tabUid), name = h.broken.split('/').pop(), more = half.length > 1 ? ` 외 ${half.length - 1}개` : '';
+      return toastActs(`✘ ${h.status === 'cancelled' ? '올리다가 멈춰' : '올리다가 실패해'} 서버의 ${name}${more} 이(가) 중간까지만 바뀌었습니다.\n${h.status === 'cancelled' ? '이전 버전에서 되돌리거나 다시 시도하세요.' : h.error.split('\n')[0]}`,
+        [['다시 시도', () => this.retry(half)], tab && ['이전 버전…', () => Backups.versions(tab, h.broken)]].filter(Boolean), 'error', 15000);
+    }
     if (err.length) {
       return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000);
     }

@@ -708,6 +708,38 @@ class SftpFS extends BaseFS {
     });
   }
 
+  /**
+   * 있는 파일 dst 를 통째로 바꿀 때 먼저 올려 둘 빈 파일 tmp 를 만든다. 이름을 바꿔 끼워도 소유자와 권한이 그대로일 때만 true.
+   * 링크이거나, 남의 파일이거나, 폴더에 새 파일을 만들 수 없으면 false (그때는 그 파일에 바로 써야 한다)
+   */
+  async swapFile(dst, tmp) {
+    const s = this.sftp, raw = this.toRaw(tmp);
+    let made = false;
+    try {
+      const was = await sftpCall(s, 'lstat', this.toRaw(dst));
+      if (!was.isFile()) return false;
+      await sftpCall(s, 'close', await sftpCall(s, 'open', raw, 'wx'));
+      made = true;
+      let now = await sftpCall(s, 'lstat', raw);
+      if (now.uid === was.uid && now.gid !== was.gid) {
+        await sftpCall(s, 'chown', raw, was.uid, was.gid);
+        now = await sftpCall(s, 'lstat', raw);
+      }
+      if (now.uid === was.uid && now.gid === was.gid) {
+        await sftpCall(s, 'chmod', raw, was.mode & 0o7777);
+        this.remember(tmp, raw);
+        return true;
+      }
+    } catch (e) { if (this.closed) throw e; }
+    if (made) await sftpCall(s, 'unlink', raw);
+    return false;
+  }
+  /** 다 올린 tmp 를 dst 자리에. 서버가 할 수 있으면 한 번에 바꿔 끼운다 (잠깐이라도 파일이 없는 때가 없게) */
+  async swapIn(tmp, dst) {
+    try { return await sftpCall(this.sftp, 'ext_openssh_rename', this.toRaw(tmp), this.toRaw(dst)); } catch (e) { if (this.closed) throw e; }
+    await this.rename(tmp, dst, true);
+  }
+
   async chmod(p, mode) {
     await sftpCall(this.sftp, 'chmod', this.toRaw(p), mode);
   }
