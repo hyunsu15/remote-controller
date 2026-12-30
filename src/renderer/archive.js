@@ -7,9 +7,12 @@ const Archive = {
   RE: /(\.tar\.(?:gz|bz2|xz|zst)|\.(?:zip|jar|war|ear|tar|tgz|tbz2?|txz|tzst|7z|gz|bz2|xz|zst))$/i,
   seq: 0,
   jobs: new Map(),
+  opening: new Set(), // 더블클릭해서 풀고 있는 것
 
   /** 이 패널에서 풀 수 있는 압축 파일인지 */
   can(pane, e) { return !e.isDir && this.RE.test(e.name) && (pane.isRemote || !/\.(bz2|xz)$/i.test(e.name) || /\.tar\.(bz2|xz)$/i.test(e.name)); },
+  /** 더블클릭하면 바로 풀 것인지. jar·war 는 풀려고 여는 파일이 아니고, 이 파일이나 확장자를 열 프로그램을 따로 정해 두었으면 그것을 따른다 */
+  byOpen(pane, e) { return !!this.works(pane) && this.can(pane, e) && !/\.(jar|war|ear)$/i.test(e.name) && !['file', 'ext'].includes(OpenWith.resolve(pane, e).source); },
   works(pane) { return pane.cwd && pane.cwd !== '::drives' && (!pane.isRemote || pane.tab.isSSH); },
 
   /** 우클릭 메뉴 */
@@ -17,7 +20,7 @@ const Archive = {
     if (!s.length || !this.works(pane)) return [];
     const zips = s.filter((e) => this.can(pane, e));
     return [
-      zips.length === s.length && { label: s.length > 1 ? `📦 압축 풀기 (${s.length}개)` : '📦 압축 풀기', action: () => this.unpack(pane, s) },
+      zips.length === s.length && { label: s.length > 1 ? `📦 압축 풀기 (${s.length}개)` : '📦 압축 풀기', key: s.length === 1 && this.byOpen(pane, s[0]) ? 'Enter' : '', action: () => this.unpack(pane, s) },
       { label: '🗜 압축하기…', action: () => this.pack(pane, s) },
     ];
   },
@@ -69,6 +72,14 @@ const Archive = {
     localStorage.setItem(KEY, fmt);
     const name = input.value + fmt, r = await this.run(pane, dir, `${name} 만드는 중`, { op: 'pack', items: s.map((x) => x.path), dest: dir, name, password: (fmt === '.zip' && pw.value) || undefined });
     if (r) this.done(pane, dir, r, `${r.paths[0].split(pane.sep).pop()} 만듦${r.size ? ` (${fmtSize(r.size)})` : ''}`, '넣지');
+  },
+
+  /** 더블클릭 · Enter. 푸는 동안 또 눌러도 두 번 풀지 않는다 */
+  async open(pane, e) {
+    const k = (pane.isRemote ? pane.tab.fsId : 'pc') + '|' + e.path;
+    if (this.opening.has(k)) return;
+    this.opening.add(k);
+    try { await this.unpack(pane, [e]); } finally { this.opening.delete(k); }
   },
 
   /** here: 새 폴더 없이 지금 폴더에 바로 */

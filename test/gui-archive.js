@@ -24,6 +24,7 @@ T.run(async ({ win, js, until, check, quiet, shot, title, btn }) => {
   const act = async (re) => { await clear(); await js(`(() => { const all = ${pane}.menuItems().filter((x) => x !== '-').flatMap((x) => [x, ...(x.sub || [])]).filter(Boolean); all.find((x) => ${re}.test(x.label)).action(); return true; })()`); };
   const has = (n) => until(`${pane}.entries.some((e) => e.name === ${JSON.stringify(n)})`, 15000), idle = () => until(`Archive.jobs.size === 0`, 20000);
   const set = (q, v) => js(`(() => { const i = document.querySelector('.modal ${q}'); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const dbl = (n) => js(`(() => { const r = [...${pane}.el.querySelectorAll('.frow')].find((x) => x.querySelector('.fname')?.textContent === ${JSON.stringify(n)}); for (let i = 0; i < 2; i++) r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()`);
   const fmt = (x) => js(`document.querySelector('.modal .arc-fmt [data-x="${x}"]').click(); true`);
 
   // 내 PC
@@ -39,6 +40,13 @@ T.run(async ({ win, js, until, check, quiet, shot, title, btn }) => {
   await act(/^📦 압축 풀기/); await until(`document.querySelector('.modal')`); check('암호를 물음', /암호가 걸린/.test(await title())); await set('.input', '틀림'); await btn('풀기'); check('틀리면 다시', await until(`/맞지 않습니다/.test(document.querySelector('.modal')?.innerText)`)); await quiet(); await shot('02-password');
   await set('.input', 'abc 한글'); await btn('풀기'); check('맞으면 풀림', await has('비밀') && fs.existsSync(path.join(pc, '비밀', 'app', '보고서.txt')), await names()); await idle();
   await sel('비밀.zip'); await act(/바로 풀기/); await until(`document.querySelector('.modal')`); await btn('취소'); check('암호 창을 닫으면 그만', await js(`Archive.jobs.size`) === 0);
+  // 더블클릭 · Enter
+  const D = path.join(pc, '더블'); fs.mkdirSync(D); fs.copyFileSync(path.join(pc, 'app.zip'), path.join(D, '묶음.zip')); fs.copyFileSync(path.join(pc, 'app.zip'), path.join(D, 'lib.jar')); fs.writeFileSync(path.join(D, 'a.txt'), 'x');
+  await js(`window.opened = []; ${pane}.open = (e) => { opened.push(e.name); }; ${pane}.go(${JSON.stringify(D)}).then(() => true)`); await clear(); await dbl('묶음.zip');
+  check('더블클릭: 바로 풀고 새로고침해서 고름 (빨리 여러 번 눌러도 한 번)', await until(`${pane}.selected().map((e) => e.name).join() === 'app' && Archive.jobs.size === 0`, 15000) && await names() === 'a.txt,app,lib.jar,묶음.zip' && fs.readFileSync(path.join(D, 'app', '보고서.txt'), 'utf8') === '가나다', await names());
+  await dbl('lib.jar'); await dbl('a.txt'); check('jar 와 다른 파일은 전처럼 열기', await js(`opened.join()`) === 'lib.jar,lib.jar,a.txt,a.txt' && await js(`Archive.jobs.size`) === 0, await js(`opened`));
+  await sel('묶음.zip'); check('메뉴의 Enter 표시는 풀기에', await js(`${pane}.menuItems().filter((x) => x.key === 'Enter').map((x) => x.label).join()`) === '📦 압축 풀기');
+  await js(`window.rules0 = OpenWith.resolve; OpenWith.resolve = () => ({ opener: { program: 'x' }, source: 'ext' }); true`); check('확장자에 프로그램을 정해 두었으면 그것으로', !(await js(`Archive.byOpen(${pane}, ${pane}.selected()[0])`))); await js(`OpenWith.resolve = rules0; delete ${pane}.open; ${pane}.go(${JSON.stringify(pc)}).then(() => true)`);
   // 취소와 진행 줄
   const fd = fs.openSync(path.join(pc, '큰 것.bin'), 'w'), b = require('crypto').randomBytes(2e7); for (let i = 0; i < 10; i++) fs.writeSync(fd, b); fs.closeSync(fd);
   await js(`${pane}.refresh().then(() => true)`); await sel('큰 것.bin'); await act(/압축하기/); await until(`document.querySelector('.modal')`); await btn('압축하기');
@@ -49,6 +57,7 @@ T.run(async ({ win, js, until, check, quiet, shot, title, btn }) => {
   await js(`App.openFiles(Profiles.byId('a')); true`); pane = 'App.active.remote'; await until(`App.active.state === 'open' && ${pane}.cwd`, 12000); await quiet();
   await sel('app'); await act(/압축하기/); await until(`document.querySelector('.modal')`); await quiet(); check('서버: 처음에는 tar.gz, 암호 칸 없음', await js(`document.querySelector('.modal .arc-ext').textContent`) === '.tar.gz' && !(await js(`!!document.querySelector('.arc-pw')`))); await btn('압축하기'); check('서버에서 만듦', await has('app.tar.gz'), [await names(), await toasts()]); await idle();
   await until(`${pane}.selected()[0]?.name === 'app.tar.gz'`); await act(/^📦 압축 풀기/); check('서버에서 풂', await has('app (1)') && fs.readFileSync(path.join(root, 'app (1)', '보고서.txt'), 'utf8') === '가나다', [await names(), await toasts()]); await idle(); await quiet(); await shot('04-server');
+  await js(`${pane}.go('/다른 곳').then(() => true)`); fs.copyFileSync(path.join(root, 'app.tar.gz'), path.join(root, '다른 곳', 'b.tar.gz')); await js(`${pane}.refresh().then(() => true)`); await dbl('b.tar.gz'); check('서버: 더블클릭하면 서버에서 바로 풂', await until(`${pane}.selected().map((e) => e.name).join() === 'app' && Archive.jobs.size === 0`, 15000) && await names() === 'app,b.tar.gz', [await names(), await toasts()]); await js(`${pane}.go('/').then(() => true)`);
   await sel('app.tar.gz'); await act(/^📦 압축 풀기/); await js(`${pane}.go('/다른 곳'); true`); check('다른 폴더로 가 있으면 그 폴더 열기', await until(`[...document.querySelectorAll('.toast button')].some((x) => /그 폴더 열기/.test(x.textContent))`, 15000), await toasts());
   await js(`[...document.querySelectorAll('.toast button')].find((x) => /그 폴더 열기/.test(x.textContent)).click(); true`); check('누르면 그 폴더로', await until(`${pane}.cwd === '/'`)); check('임시 폴더가 남지 않음', !fs.readdirSync(root).some((x) => x.startsWith('.rm-arc')), fs.readdirSync(root));
   await js(`document.querySelector('#btnFind').click(); true`); await until(`document.querySelector('.qo-input')`); await js(`(() => { const i = document.querySelector('.qo-input'); i.value = '압축'; i.dispatchEvent(new Event('input')); return true; })()`); await quiet(); await btn('닫기');
