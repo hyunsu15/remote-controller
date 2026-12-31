@@ -713,7 +713,8 @@ const Profiles = {
     const pwRow = row('비밀번호', pwField(f.password, { reveal: p.has_password ? canReveal('profile') : null }),
       p.has_password ? el('label.check', f.clearPw, ' 저장된 비밀번호 삭제') : null);
     const listRow = row('비밀번호 목록', f.pwBox,
-      '접속할 때 위에서부터 차례로 시도하고, 성공한 비밀번호를 기억해 다음 접속 때 가장 먼저 씁니다. 비밀번호가 바뀌면 여기에 새로 추가만 하면 됩니다.');
+      '접속할 때 위에서부터 차례로 시도하고, 성공한 비밀번호를 기억해 다음 접속 때 가장 먼저 씁니다. 비밀번호가 바뀌면 여기에 새로 추가만 하면 됩니다.' +
+      (!Settings.get('autoPw') ? '' : ' 서버가 "비밀번호가 만료됐다"고 하면 서버의 비밀번호도 이 목록의 다른 것으로 바꿉니다. 원하지 않으면 ⚙ 설정 → 보안 에서 끌 수 있습니다.'));
     const syncPw = () => {
       const multi = multiPw(), key = byKey();
       keyRow.style.display = ppRow.style.display = key ? '' : 'none';

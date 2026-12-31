@@ -48,7 +48,7 @@ const TabSave = {
     return profile ? { ...rest, pid: profile.id } : rest;
   },
 
-  nameOf(x) { const p = x.pid && Profiles.byId(x.pid); return x.renamed || (p ? (x.kind === 'tail' ? '📜 ' + x.src.name : p.name || p.host) : { local: '내 PC', scripts: '스크립트', batch: '일괄 명령' }[x.kind]); },
+  nameOf(x) { const p = x.pid && Profiles.byId(x.pid); return x.renamed || (p ? (x.kind === 'tail' ? '📺 ' + x.src.name : p.name || p.host) : { local: '내 PC', scripts: '스크립트', batch: '일괄 명령' }[x.kind]); },
 
   /** 첫 화면의 안내 */
   draw() {

@@ -305,7 +305,7 @@ const App = {
     if ((tab.kind === 'term' || tab.kind === 'files') && tab.profile) {
       info = { kind: tab.kind, profile: tab.profile, title: tab.title, remoteDir: tab.kind === 'files' ? tab.lastRemote || tab.initialRemote : undefined, cwd: tab.kind === 'term' ? tab.cwd || tab.startCwd : undefined, view };
     } else if (tab.kind === 'tail' && tab.profile) {
-      info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^📜 /, '') } };
+      info = { kind: 'tail', profile: tab.profile, title: tab.title, src: { path: tab.path, raw: tab.raw, name: tab.title.replace(/^(📺|📜) /u, '') } };
     } else if (tab.kind === 'scripts' || tab.kind === 'batch' || tab.kind === 'local') info = { kind: tab.kind, title: tab.title, view };
     if (info && tab.origTitle) info.renamed = tab.title;
     if (info && tab.pinned) info.pinned = true;
@@ -444,7 +444,7 @@ const App = {
       tab.profile && { label: '◫ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
       this.split && { label: '좌우 바꾸기', action: () => this.swapSplit() },
       this.split && { label: '분할 해제', action: () => this.unsplit() },
-      tab.kind === 'term' && { label: '▶ 스크립트 실행…', action: () => tab.scriptMenu() },
+      tab.kind === 'term' && { label: '▶ 저장한 스크립트 실행…', action: () => tab.scriptMenu() },
       tab.kind === 'term' && { label: this.broadcast.has(tab) ? '📡 동시 입력에서 빼기' : '📡 동시 입력…', action: () => { const r = tab.btn.getBoundingClientRect(); this.broadcastMenu(tab, r.left, r.bottom); } },
       '-',
       tab.profile && tab.profile.temp && { label: '💾 서버 목록에 저장…', action: () => saveTempProfile(tab.profile) },

@@ -144,7 +144,7 @@ const Procs = {
         el('div.procs-time', el('div', fmtDuration(r.secs)), el('div.muted.small', { title: '딸린 프로그램까지 더한 CPU 사용량 (시작한 뒤 평균)' }, `CPU ${r.cpu}%`)),
         el('div.procs-under', el('div.procs-kids.muted.small', { title: r.kids.join('\n') }, kids ? `딸린 것 ${kids}개: ${names}` : ''),
           el('div.procs-acts',
-          (r.own ? r.logs.length : sudo) ? act('📜 출력', r.own ? `출력을 쓰고 있는 파일을 실시간으로 봅니다\n${r.logs.map((l) => l.path).join('\n')}` : '출력을 쓰고 있는 파일을 sudo 로 찾습니다', (b) => showLogs(r, b), { k: 'log' }) : null,
+          (r.own ? r.logs.length : sudo) ? act('📺 출력', r.own ? `출력을 쓰고 있는 파일을 실시간으로 봅니다\n${r.logs.map((l) => l.path).join('\n')}` : '출력을 쓰고 있는 파일을 sudo 로 찾습니다', (b) => showLogs(r, b), { k: 'log' }) : null,
           files && files.fsId && r.path ? act('📂 폴더로', '파일 화면에서 이 스크립트가 있는 폴더를 엽니다', () => leave(() => Everywhere.openFile(files.remote, { p: r.path }, true)), { k: 'dir' }) : null,
           files && files.fsId && r.path ? act('✎ 열기', '편집기로 봅니다', () => leave(() => Everywhere.openFile(files.remote, { p: r.path })), { k: 'edit' }) : null,
           act(this.watches.has(this.keyOf(host, r)) ? '🔔 알림 켜짐' : '🔔 끝나면 알리기', '끝났을 때 알려 줍니다 (성공했는지는 알 수 없습니다)', () => { this.toggleWatch(host, r); draw(); }, { k: 'bell', on: this.watches.has(this.keyOf(host, r)) }),
@@ -156,7 +156,7 @@ const Procs = {
       const shown = (rows || []).filter((r) => (all || r.own) && (!text || `${r.path} ${r.name} ${r.args}`.toLowerCase().includes(text)));
       for (const b of seg.children) { const v = !!b.dataset.all; b.classList.toggle('on', v === all); b.textContent = `${v ? '모든 계정' : '내 계정'}${rows ? ' ' + (v ? rows : mine).length : ''}`; }
       list.replaceChildren(...shown.map(rowOf));
-      if (!shown.length) list.append(el('div.muted.lp-none', !rows ? (problem || '⏳ 읽는 중…') : text ? '일치하는 것이 없습니다.' : all ? '실행 중인 셸 스크립트가 없습니다.' : `내 계정으로 실행 중인 스크립트가 없습니다.${rows.length ? ` 다른 계정 것은 ${rows.length}개 있습니다.` : ''}`));
+      if (!shown.length) list.append(el('div.muted.lp-none', !rows ? (problem || '⏳ 읽는 중…') : text ? '일치하는 것이 없습니다.' : all ? '서버에서 실행 중인 셸 스크립트가 없습니다.' : `내 계정으로 실행 중인 스크립트가 없습니다.${rows.length ? ` 다른 계정 것은 ${rows.length}개 있습니다.` : ''}`));
       foot.textContent = rows && problem ? `⚠ ${problem}` : '5초마다 새로 읽습니다. 셸(sh·bash·ksh 등)이 실행 중인 스크립트만 나오고, 서버의 보안 설정에 따라 다른 계정 것은 안 보일 수 있습니다.';
       list.scrollTop = top;
       if (at && at[0]) { const b = list.querySelector(`.procs-row[data-pid="${at[0]}"] [data-act="${at[1]}"]`); if (b) b.focus({ preventScroll: true }); }
@@ -214,7 +214,7 @@ const Procs = {
     timer = setInterval(() => { if (!document.hidden) load(); }, this.EVERY);
     try {
       await modal({
-        title: `▶ 실행 중인 스크립트 — ${host.profile.name || host.profile.host}`, width: Math.min(980, window.innerWidth - 40),
+        title: `🏃 서버에서 실행 중인 스크립트 — ${host.profile.name || host.profile.host}`, width: Math.min(980, window.innerWidth - 40),
         body: el('div', el('div.procs-top', seg, input, el('button.btn.small', { type: 'button', onclick: load }, '⟳ 새로 읽기')), list, foot),
         buttons: [{ label: '닫기', value: null }], onOpen: (_b, close) => { closeFn = close; },
       });

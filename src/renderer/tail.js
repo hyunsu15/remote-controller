@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 원격 로그 실시간 보기 탭 (tail -F).
- * 파일 관리자에서 파일 우클릭 → "📜 실시간 보기" 로 연다.
+ * 파일 관리자에서 파일 우클릭 → "📺 실시간 보기" 로 연다.
  *  - 필터(일치하는 줄만, 앞뒤 줄도 함께), 강조 단어, ERROR/WARN 색, 일시정지(그동안 온 줄 수 표시)
  *  - 위로 스크롤하면 자동 스크롤을 멈추고 "▼ 새 줄 N개" 버튼
  *  - 🔔 고른 글자가 새로 나오면 알림. 켜 두면 다른 탭을 보고 있어도 다시 연결한다
@@ -20,7 +20,7 @@ class TailTab {
     this.profile = src.profile;
     this.path = src.path;
     this.raw = src.raw;
-    this.title = '📜 ' + (src.name || src.path.split('/').pop());
+    this.title = '📺 ' + (src.name || src.path.split('/').pop());
     this.tailId = 'tail' + (++tailSeq) + '_' + Date.now().toString(36);
     this.lines = [];
     this.base = 0;            // 오래되어 버린 줄 수 (줄 번호 = base + 자리)

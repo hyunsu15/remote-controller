@@ -833,7 +833,7 @@ class Pane {
     const items = this.isRemote ? (s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: Archive.byOpen(this, one) ? '' : 'Enter', action: () => this.tab.editRemote(one) },
-      one && !one.isDir && this.tab.isSSH && { label: '📜 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
+      one && !one.isDir && this.tab.isSSH && { label: '📺 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       '-',
@@ -1475,7 +1475,7 @@ class FilesTab {
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       this.isSSH && { label: '🕒 서버에서 최근 바뀐 파일…', action: () => Recent.open(this.remote, this.remote.cwd) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
-      ...(this.isSSH ? [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
+      ...(this.isSSH ? [{ label: '🏃 서버에서 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',
