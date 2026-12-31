@@ -405,6 +405,15 @@ function registerIpc() {
     terms.set(id, t);
     return { id, ...t.encInfo() };
   });
+  /** 이미 열린 터미널의 연결로 셸을 하나 더. 그 연결로 안 되면 null (화면이 따로 접속한다) */
+  handle('term:openMore', async (mateId, cols, rows, cwd) => {
+    const m = terms.get(mateId);
+    if (!m || m.local || m.closed || m.released) return null;
+    const id = newId('t'), t = new TerminalSession(id, m.profile, send);
+    if (!(await t.openOn(m, cols, rows, cwd))) return null;
+    terms.set(id, t);
+    return { id, ...t.encInfo() };
+  });
   /* ---- 내 PC 터미널 ---- */
   handle('localterm:shells', () => localShells().map(({ id, label, short, desc }) => ({ id, label, short, desc })));
   handle('localterm:open', (shellId, cols, rows, cwd) => {

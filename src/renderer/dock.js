@@ -76,6 +76,8 @@ class Dock {
 
   /** 파일 쪽에 지금 열린 폴더 (터미널을 옮길 곳). 내 PC 는 LocalDock 이 바꿔 쓴다 */
   filesDir() { return this.files && this.files.remote.cwd; }
+  /** 터미널 쪽 (여러 개면 그 묶음의 주인). term 은 그 가운데 지금 보는 것 */
+  get termRoot() { return this.termHost ? this.host : this.panel; }
   makeTerm(opts) { return new TerminalTab(this.host.profile, opts); }
 
   cdTitle() {
@@ -118,7 +120,7 @@ class Dock {
     if (this.panel) Profiles.syncConn();
     for (const [kind, name] of [['files', '파일'], ['term', '터미널']]) {
       const b = this.viewBtns[kind], side = this[kind], on = this.visible(kind);
-      const live = !!side && side.state === 'open';
+      const live = !!side && tabState(kind === 'term' ? this.termRoot : side) === 'open';
       const key = kind === this.kind || this.hostHidden ? Keys.label('app.togglePanel') : '';
       b.classList.toggle('on', on);
       b.classList.toggle('connected', live);
@@ -147,7 +149,7 @@ class Dock {
     }
   }
 
-  get bothClosed() { return !!this.panel && this.host.state === 'closed' && this.panel.state === 'closed'; }
+  get bothClosed() { return !!this.panel && tabState(this.host) === 'closed' && tabState(this.panel) === 'closed'; }
 
   /**
    * 다시 연결. 끊긴 쪽만, 둘 다 끊겼으면 한 번에 둘 다 (터미널 먼저, 파일은 이어서).
@@ -159,8 +161,8 @@ class Dock {
       files.waitForTerm();
       return term.reconnect();
     }
-    const dead = [this.host, this.panel].find((x) => x && x.state === 'closed');
-    return (from || dead || (this.hostHidden ? this.panel : this.host)).reconnect();
+    const dead = [this.host, this.panel].map(curTerm).find((x) => x && x.state === 'closed');
+    return (from || dead || curTerm(this.hostHidden ? this.panel : this.host)).reconnect();
   }
 
   /** [⋯ 더보기] 에 넣을 항목. kind: 메뉴를 연 쪽. last: 메뉴 맨 아래에 둘 것 */
@@ -177,7 +179,8 @@ class Dock {
 
   /** 닫은 탭 다시 열기용: 지금 모양 */
   view() {
-    return { [this.kind]: this.shown, hostHidden: this.hostHidden, filesDir: this.files ? this.files.lastRemote || this.files.initialRemote : undefined };
+    const t = this.termRoot;
+    return { terms: t && t.deck ? t.deck.dirs() : undefined, [this.kind]: this.shown, hostHidden: this.hostHidden, filesDir: this.files ? this.files.lastRemote || this.files.initialRemote : undefined };
   }
 
   /** kind 쪽을 켜거나 끈다. 마지막 남은 하나를 끄면 다른 쪽이 대신 보인다 */
@@ -213,9 +216,9 @@ class Dock {
     const h = DockPrefs.termH;
     if (this.kind === 'term') {
       this.wrap.style.flex = `0 1 ${h}px`;
-    } else if (this.host.box) {
+    } else if (this.host.deck) {
       const tb = this.host.el.firstChild.offsetHeight || 32;
-      this.host.box.style.flex = this.shown ? `0 1 ${Math.max(40, h - tb)}px` : '';
+      this.host.deck.panes.style.flex = this.shown ? `0 1 ${Math.max(40, h - tb)}px` : '';
     }
     if (this.shown) this.fit();
   }
@@ -223,7 +226,7 @@ class Dock {
   /** 지금 보이는 터미널 높이 (툴바 포함) */
   termHeightNow() {
     if (this.kind === 'term') return this.wrap.getBoundingClientRect().height;
-    return this.host.el.firstChild.offsetHeight + this.host.box.getBoundingClientRect().height;
+    return this.host.el.firstChild.offsetHeight + this.host.deck.panes.getBoundingClientRect().height;
   }
 
   /** 경계선 더블클릭: 터미널을 작게(몇 줄만) ↔ 직전 크기 */
@@ -235,7 +238,7 @@ class Dock {
   }
   get paneName() { return '서버 패널'; }
   get termHost() { return this.host.kind === 'term'; }
-  get term() { return this.termHost ? this.host : this.panel; }
+  get term() { return curTerm(this.termRoot); }
   get files() { return this.termHost ? this.panel : this.host; }
 
   /** host.el 을 만든 뒤 호출 */
@@ -276,8 +279,8 @@ class Dock {
   }
 
   fit() {
-    const t = this.term;
-    if (t && t.doFit) setTimeout(() => t.doFit(), 0);
+    const t = this.termRoot;
+    if (t && t.doFit) setTimeout(() => (t.deck || t).doFit(), 0);
   }
 
   toggle(force) {
@@ -307,7 +310,7 @@ class Dock {
       this.panel = new FilesTab(h.profile, {
         embedded: true, link: this, onState,
         remoteDir: this.startDir || (this.term && this.term.cwd) || undefined,
-        waitTerm: h.state === 'connecting' || (h.state === 'open' && !h.ready),
+        waitTerm: this.term.state === 'connecting' || (this.term.state === 'open' && !this.term.ready),
       });
     } else {
       this.panel = this.makeTerm({
@@ -352,7 +355,7 @@ class Dock {
       App.openFiles(this.host.profile, { remoteDir: this.panel && this.panel.remote.cwd });
     } else {
       const f = this.files;
-      f.openTerminalHere(this.absDir(this.panel && this.panel.cwd) || f.remote.cwd);
+      f.openTerminalHere(this.absDir(this.term && this.term.cwd) || f.remote.cwd);
     }
   }
 
@@ -382,7 +385,7 @@ class Dock {
     this.applyPos();
     if (this.shown) this.applyHeight();
     if (this.panel && this.shown) {
-      this.panel.retry.onShow();
+      curTerm(this.panel).retry.onShow();
       this.fit();
       if (this.hostHidden && this.panel.focusMain) this.panel.focusMain();
     }
@@ -413,6 +416,13 @@ class Dock {
     }
     t.sendText(`cd ${shellQuote(dir)}\r`);
     if (!quiet) t.term.focus();
+  }
+
+  /** 단축키: 새 터미널. 꺼져 있었으면 켜는 것이 곧 새 터미널 */
+  newTerm() {
+    const had = !!this.termRoot;
+    if (!this.visible('term')) this.setVisible('term', true);
+    if (had && this.termRoot.deck) this.termRoot.deck.add();
   }
 
   /** 파일 패널(원격)의 폴더가 바뀜 */

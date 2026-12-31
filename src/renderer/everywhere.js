@@ -101,7 +101,7 @@ const Everywhere = {
 
   /** 어느 서버의 비밀번호를 바꿀지: 보고 있는 서버, 없으면 고르게 */
   changePw(a) {
-    if (a && a.kind === 'term') return PwChange.open(a, { reason: 'manual' });
+    if (a && a.kind === 'term') return PwChange.open(curTerm(a), { reason: 'manual' });
     const now = a && a.profile && Profiles.byId(a.profile.id);
     if (now && Profiles.isSSH(now)) return PwChange.forProfile(now);
     const list = State.profiles.filter((p) => Profiles.isSSH(p));
@@ -141,6 +141,7 @@ const Everywhere = {
     app('app.reopenTab', () => App.reopenClosed(), !!App.closedStack.length);
     app('app.split', () => (App.split ? App.unsplit() : App.splitNew(App.active)), !!a);
     app('app.togglePanel', () => a.dock.toggleKey(), !!(a && a.dock));
+    app('app.newTerm', () => a.dock.newTerm(), !!(a && a.dock));
     app('app.reconnect', () => (a.dock ? a.dock.reconnect() : a.reconnect()), !!(a && a.reconnect));
     app('app.procs', () => Procs.open(a), Procs.can(a));
     more('⚡ 일괄 명령', () => App.openBatch(), '여러 서버 명령 batch');

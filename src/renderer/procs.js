@@ -20,7 +20,7 @@ const Procs = {
     if (!tab || tab.kind === 'local') return {};
     if (tab.kind === 'edit') return { files: Editors.filesOf(tab.profile.id) };
     const d = tab.dock || tab.link;
-    return d ? { files: d.files, term: d.term } : tab.kind === 'files' ? { files: tab } : tab.kind === 'term' ? { term: tab } : {};
+    return d ? { files: d.files, term: d.term } : tab.kind === 'files' ? { files: tab } : tab.kind === 'term' ? { term: curTerm(tab) } : {};
   },
   /** 명령을 보낼 연결. 파일이 열려 있으면 그쪽, 아니면 터미널 */
   idOf(tab) { const { files, term } = this.sides(tab); return (files && files.isSSH && files.fsId) || (term && !term.isLocal && term.state === 'open' && term.termId) || null; },

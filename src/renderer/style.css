@@ -312,7 +312,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 /* 창이 작으면 터미널부터 줄여 파일 목록이 몇 줄은 보이게 (너무 작으면 터미널도 두세 줄 남김) */
 .has-dock > .dock-wrap.grow { min-height: min(21rem, calc(100% - 8rem)); }
 .has-dock > .files-body, .has-dock > .pc-body { min-height: min(18rem, calc(100% - 11rem)); }
-.has-dock > .term-box { min-height: 3.2rem; }
+.has-dock > .lt-panes { min-height: 3.2rem; }
 @media (max-height: 700px) {
   .has-dock > .dock-wrap.grow { min-height: min(25rem, calc(100% - 10rem)); }
   .has-dock > .files-body, .has-dock > .pc-body { min-height: min(22rem, calc(100% - 13rem)); }
@@ -355,7 +355,7 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .toolbar.has-view, .toolbar.compact.has-view { padding: 5px 8px; min-height: 2.9rem; box-sizing: border-box; }
 .has-view .panel-title .pt-name { display: none; } /* 앞의 버튼과 같은 말 반복하지 않게 */
 /* 탭 본체를 끄고 붙은 패널만 보는 상태 */
-.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .pc-tip.term-tip:not(.hidden), .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .pc-tip.one-line:not(.hidden), .host-hidden > .dock-split { display: none; }
+.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .pc-tip.term-tip:not(.hidden), .host-hidden > .lt-panes, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .pc-tip.one-line:not(.hidden), .host-hidden > .dock-split { display: none; }
 .host-hidden > .dock-wrap { flex: 1 1 0 !important; border: 0; }
 .has-dock > .toolbar, .toolbar.compact { cursor: grab; }
 .has-dock > .toolbar .btn, .toolbar.compact .btn, .toolbar select { cursor: pointer; }
@@ -761,7 +761,7 @@ details.help pre { background: var(--input); border: 1px solid var(--line); padd
 .tab.news::after { content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .tab.in-split .tab-title::before { content: '◫ '; color: var(--fg2); }
 .tab.broadcast .tab-title::after { content: ' 📡'; }
-.term-view.broadcasting .term-box { box-shadow: inset 0 0 0 2px var(--warn); }
+.term-view.broadcasting .lt-pane.active .term-box { box-shadow: inset 0 0 0 2px var(--warn); }
 .term-view.broadcasting > .toolbar { background: color-mix(in srgb, var(--warn) 14%, var(--bg)); }
 
 /* ---------- 예약 실행 ---------- */
@@ -1018,6 +1018,18 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .lt-panes { flex: 1; display: flex; min-height: 0; }
 .lt-pane { display: none; min-width: 0; }
 .lt-pane.show { display: flex; }
+/* 서버 터미널 여러 개 (termdeck.js): 색만 다르다 */
+.srv-deck { --pc: var(--accent); --pc-soft: color-mix(in srgb, var(--accent) 22%, transparent); }
+.srv-pane { flex: 1 1 0; flex-direction: column; min-height: 0; }
+.lt-strip { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 2rem; }
+.lt-strip > .lt-add { flex: none; }
+.slim .lt-strip > .lt-add > .wide, .slim.many > .btn > .wide { display: none; }
+.slim.many .lt-name { min-width: 2.5em; }
+.toolbar.compact > .panel-title { flex: none; white-space: nowrap; }
+/* 좁은데 탭이 여럿: 탭 자리부터. 어느 서버인지는 위 탭에 있다 */
+.slim.many > .panel-title > .pt-name, .slim.many > .term-tools > .status.open { display: none; }
+.term-tools { display: contents; }
+.term-tools.hidden { display: none; }
 .lt-handle { order: 1; flex: none; cursor: col-resize; }
 .lt-handle.hidden { display: none; }
 /* 나란히: 입력이 들어가는 쪽에 색 줄, 다른 쪽은 살짝 흐리게 */

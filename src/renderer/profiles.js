@@ -234,7 +234,7 @@ const Profiles = {
     const rank = { closed: 1, connecting: 2, open: 3 };
     for (const t of App.tabs) {
       if (!t.profile) continue;
-      for (const st of [t.state, t.dock && t.dock.panel && t.dock.panel.state]) {
+      for (const st of [tabState(t), t.dock && tabState(t.dock.panel)]) {
         if ((rank[st] || 0) > (rank[best.get(t.profile.id)] || 0)) best.set(t.profile.id, st);
       }
     }
@@ -284,7 +284,7 @@ const Profiles = {
     const STATE = { open: '연결됨', connecting: '연결 중', closed: '끊김' };
     const what = (t) => {
       const d = t.dock, side = d && d.hostHidden && d.panel ? d.panel : t;
-      return [d ? NAME[d.both ? 'both' : d.visible('term') ? 'term' : 'files'] : '', STATE[side.state], t === App.active ? '보는 중' : ''].filter(Boolean).join(' · ');
+      return [d ? NAME[d.both ? 'both' : d.visible('term') ? 'term' : 'files'] : '', STATE[tabState(side)], t === App.active ? '보는 중' : ''].filter(Boolean).join(' · ');
     };
     const def = Settings.get('openMode');
     return [

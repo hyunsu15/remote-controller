@@ -164,7 +164,7 @@ const App = {
   },
 
   broadcastMenu(tab, x, y) {
-    const terms = this.tabs.filter((t) => t.kind === 'term' && t.state === 'open');
+    const terms = this.tabs.filter((t) => t.kind === 'term' && tabState(t) === 'open');
     const visTerms = this.split ? [this.split.left, this.split.right].filter((t) => t.kind === 'term') : [];
     showMenu(x, y, [
       { label: '📡 동시 입력', header: true },
@@ -246,7 +246,7 @@ const App = {
         t.colorEl.style.background = t.color || 'transparent';
       }
       // 주소는 다시 연결할 때 바뀐다 (지금 연결된 곳은 옛 주소). 접속하면서 묻거나 고친 사용자 이름만 채운다
-      for (const x of [t, t.dock && t.dock.panel]) {
+      for (const x of [t, t.dock && t.dock.panel].flatMap((x) => (x && x.deck ? [...new Set([x, ...x.deck.terms])] : [x]))) {
         if (!x || !x.profile || x.profile.id !== p.id) continue;
         x.profile = { ...x.profile, name: p.name, color: p.color, group: p.group, username: x.loginUser === p.username ? p.username : x.profile.username || p.username };
         const s = x.statusEl || x.status;
@@ -277,7 +277,7 @@ const App = {
     const skipped = includePinned ? 0 : list.filter((t) => t.pinned).length;
     list = list.filter((t) => includePinned || !t.pinned);
     if (!list.length) { if (skipped) toast('고정된 탭은 일괄 닫기에서 제외됩니다.', 'info', 1800); return; }
-    const live = list.filter((t) => t.kind === 'term' && t.state === 'open').length;
+    const live = list.filter((t) => t.kind === 'term' && tabState(t) === 'open').length;
     const pc = list.find((t) => t.kind === 'local' && t.dock.panel); // 실행 중인 내 PC 명령은 따로 확인
     if (pc && !(await pc.dock.panel.okToKill('탭 닫기', '닫기'))) return;
     const files = list.map((t) => (t instanceof FilesTab ? t : t.kind === 'term' && t.dock && t.dock.files)).filter(Boolean), busy = Transfers.stopNote(files);
@@ -343,12 +343,15 @@ const App = {
     const v = info.view || {};
     let tab;
     if (info.kind === 'term') {
-      tab = v.files ? this.openBoth(p, { remoteDir: v.filesDir, cwd: info.cwd }) : this.openTerminal(p, info.cwd);
+      const cwd = (Array.isArray(v.terms) && v.terms[0]) || info.cwd;
+      tab = v.files ? this.openBoth(p, { remoteDir: v.filesDir, cwd }) : this.openTerminal(p, cwd);
     } else {
       tab = this.openFiles(p, { remoteDir: info.remoteDir });
       if (v.term) tab.dock.toggle(true);
     }
     if (v.hostHidden) tab.dock.setHost(false);
+    const deck = tab.dock && tab.dock.termRoot && tab.dock.termRoot.deck;
+    if (deck && Array.isArray(v.terms)) deck.restore(v.terms.slice(1, 20)); // 함께 열어 두었던 터미널은 고를 때 연결한다
     return tab;
   },
 
@@ -390,7 +393,7 @@ const App = {
   updateTab(tab) {
     if (!tab.btn) return;
     // 점은 서버 연결 상태만 뜻한다. 스크립트·일괄 명령·편집기 탭은 연결이 아니므로 점이 없음
-    tab.dotEl.className = 'tab-dot ' + (['scripts', 'batch', 'edit'].includes(tab.kind) ? 'hidden' : tab.state || '');
+    tab.dotEl.className = 'tab-dot ' + (['scripts', 'batch', 'edit'].includes(tab.kind) ? 'hidden' : tabState(tab) || '');
     if (tab.dock) tab.dock.syncView();
     Profiles.syncConn();
     TabSave.touch();
@@ -424,7 +427,7 @@ const App = {
   tabMenu(tab, e) {
     const idx = this.tabs.indexOf(tab);
     const sameCount = tab.profile ? this.tabs.filter((t) => t.profile && t.profile.id === tab.profile.id).length : 0;
-    const deadCount = this.tabs.filter((t) => t.state === 'closed').length;
+    const deadCount = this.tabs.filter((t) => tabState(t) === 'closed').length;
     const ssh = tab.profile && Profiles.isSSH(tab.profile);
     const n = this.tabs.length;
     // 자주 쓰는 것부터. 지금 쓸 수 없는 것은 흐리게 두지 않고 뺀다
@@ -435,22 +438,22 @@ const App = {
       { label: '탭 이름 바꾸기…', action: () => this.renameTab(tab) },
       { label: tab.pinned ? '📌 고정 해제' : '📌 탭 고정', action: () => this.togglePin(tab) },
       '-',
-      { label: ['term', 'files'].includes(tab.kind) && tab.profile && tab.state !== 'closed' ? '⏏ 연결 끊기 (탭 닫기)' : '닫기', key: Keys.label('app.closeTab', !!document.activeElement?.closest('.xterm')), action: () => this.closeTab(tab) },
+      { label: ['term', 'files'].includes(tab.kind) && tab.profile && tabState(tab) !== 'closed' ? '⏏ 연결 끊기 (탭 닫기)' : '닫기', key: Keys.label('app.closeTab', !!document.activeElement?.closest('.xterm')), action: () => this.closeTab(tab) },
       n > 1 && { label: '다른 탭 모두 닫기', action: () => this.closeTabs(this.tabs.filter((t) => t !== tab)) },
-      deadCount && { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, action: () => this.closeTabs(this.tabs.filter((t) => t.state === 'closed')) },
+      deadCount && { label: `연결 끊긴 탭 모두 닫기 (${deadCount})`, action: () => this.closeTabs(this.tabs.filter((t) => tabState(t) === 'closed')) },
       this.closedStack.length && { label: '닫은 탭 다시 열기', key: Keys.label('app.reopenTab'), action: () => this.reopenClosed() },
       '-',
       n > 1 && !(this.split && this.isVisible(tab) && tab === this.split.right) && { label: '◫ 오른쪽에 나란히 보기', action: () => this.splitWith(tab) },
       tab.profile && { label: '◫ 같은 연결로 오른쪽 분할', action: () => this.splitNew(tab) },
       this.split && { label: '좌우 바꾸기', action: () => this.swapSplit() },
       this.split && { label: '분할 해제', action: () => this.unsplit() },
-      tab.kind === 'term' && { label: '▶ 저장한 스크립트 실행…', action: () => tab.scriptMenu() },
+      tab.kind === 'term' && { label: '▶ 저장한 스크립트 실행…', action: () => curTerm(tab).scriptMenu() },
       tab.kind === 'term' && { label: this.broadcast.has(tab) ? '📡 동시 입력에서 빼기' : '📡 동시 입력…', action: () => { const r = tab.btn.getBoundingClientRect(); this.broadcastMenu(tab, r.left, r.bottom); } },
       '-',
       tab.profile && tab.profile.temp && { label: '💾 서버 목록에 저장…', action: () => saveTempProfile(tab.profile) },
       tab.profile && !tab.profile.temp && { label: '서버 편집', action: () => Profiles.edit(Profiles.byId(tab.profile.id)) },
       tab.profile && { label: '주소 복사', action: () => { const p = tab.profile; api.call('clip:write', isCloud(p) ? cloudUrl(p) + (p.bucket ? '/' + p.bucket : '') : `${p.username ? p.username + '@' : ''}${p.host}:${p.port}`); toast('복사됨', 'info', 900); } },
-      tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(tab, { reason: 'manual' }) },
+      tab.kind === 'term' && { label: '🔑 이 서버 비밀번호 변경…', action: () => PwChange.open(curTerm(tab), { reason: 'manual' }) },
       ssh && tab.kind === 'term' && { label: '파일 관리자 새 탭으로 열기', action: () => this.openFiles(tab.profile) },
       ssh && tab.kind === 'files' && { label: '터미널 새 탭으로 열기', action: () => this.openTerminal(tab.profile) },
       '-',
@@ -734,7 +737,7 @@ async function init() {
     else if (M('app.localFiles')) run(() => App.openLocal());
     else if (M('app.reconnect') && App.active && App.active.reconnect) run(() => (App.active.dock ? App.active.dock.reconnect() : App.active.reconnect()));
     else if (M('app.procs')) run(() => Procs.open());
-    else if (M('app.newTerm') && App.active && App.active.kind === 'local') run(() => App.active.dock.newTerm());
+    else if (M('app.newTerm') && App.active && App.active.dock) run(() => App.active.dock.newTerm());
     // 내 PC 탭: 터미널 두 개를 나란히. 창을 나눠 보는 중이면 터미널을 누르고 있을 때만
     else if (M('app.split') && App.active && App.active.kind === 'local' && App.active.dock.shown && (inTerm || !App.split)) run(() => App.active.dock.panel.toggleSplit());
     else if (M('app.split')) run(() => { if (App.split) App.unsplit(); else if (App.active) App.splitNew(App.active); });

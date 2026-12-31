@@ -251,17 +251,38 @@ class TerminalSession {
     this.conn = await connectSSH(this.profile, ctx);
     // 스크립트의 {password} 로 쓸 실제 로그인 비밀번호
     this.password = this.conn.authCandidate ? this.conn.authCandidate.password : (this.profile.password || '');
-    this.conn.on('close', () => this.onClosed('연결이 종료되었습니다.', 'lost'));
     this.conn.on('error', (e) => this.send('term:data', this.id, `\r\n\x1b[31m[오류] ${e.message}\x1b[0m\r\n`));
+    await this.shell(cols, rows, cwd);
+  }
+
+  /** 다른 터미널(mate)의 연결로 셸만 하나 더. 서버가 한 연결에 셸을 하나만 허용하면 false */
+  async openOn(mate, cols, rows, cwd) {
+    this.password = mate.password;
+    this.conn = hold(mate.conn);
+    this.conn.setMaxListeners(0);
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('응답 없음')), 8000); });
+    try { await Promise.race([this.shell(cols, rows, cwd), late]); return true; } catch (_) {
+      this.closed = true;
+      try { this.stream && this.stream.close(); } catch (_2) {}
+      this.release();
+      return false;
+    } finally { clearTimeout(timer); }
+  }
+
+  async shell(cols, rows, cwd) {
+    this.gone = () => this.onClosed('연결이 종료되었습니다.', 'lost');
+    this.conn.on('close', this.gone);
     await new Promise((resolve, reject) => {
       this.conn.shell({ term: 'xterm-256color', cols: cols || 120, rows: rows || 32 }, (err, stream) => {
         if (err) {
           // 로그인은 됐지만 셸이 없는 계정: 연결을 남기지 않는다
           this.closed = true;
-          try { this.conn.end(); } catch (_) {}
+          this.release();
           return reject(new Error('이 계정으로는 셸을 열 수 없습니다: ' + err.message));
         }
         this.stream = stream;
+        if (this.closed) { stream.close(); return reject(new Error('닫힘')); } // 너무 늦게 열림
         this.openedAt = Date.now(); // 첫 출력보다 먼저 (로그인 직후의 만료 안내를 놓치지 않게)
         stream.on('data', (d) => this.onData(d));
         stream.stderr.on('data', (d) => this.onData(d));
@@ -380,6 +401,7 @@ class TerminalSession {
   release() {
     if (this.released || !this.conn) return;
     this.released = true;
+    if (this.gone) this.conn.removeListener('close', this.gone);
     letGo(this.conn);
   }
 
