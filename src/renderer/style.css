@@ -1041,7 +1041,9 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .tail-out .tl { white-space: pre; min-height: 1.4em; }
 .tail-out.wrap .tl { white-space: pre-wrap; word-break: break-all; }
 .tail-out .tl.err { color: #ff7b72; }
+html.light .tail-out .tl.err { color: var(--err); }
 .tail-out .tl.warn { color: #e3b341; }
+html.light .tail-out .tl.warn { color: var(--warn); }
 .tail-out .tl.mark { color: var(--muted, #888); font-style: italic; }
 .tail-out mark { background: #f2cc60; color: #000; border-radius: 2px; padding: 0; line-height: 1; }
 .tail-out .tl.near { opacity: .62; }

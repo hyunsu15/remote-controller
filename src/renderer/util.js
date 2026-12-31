@@ -424,8 +424,8 @@ function encodingSelect(value, onchange) {
   }, autoOpt, State.encodings.map((e) => el('option', { value: e.id }, e.label)));
   s.value = value || 'auto';
   let found = null;
-  s.sync = () => { if (s.wrap) s.wrap.classList.toggle('hidden', s.value === 'auto' && (!found || found === 'utf8')); };
-  s.setDetected = (d) => { found = d; autoOpt.textContent = d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; s.sync(); };
+  s.sync = () => { if (s.wrap) s.wrap.classList.toggle('hidden', !s.always && s.value === 'auto' && (!found || found === 'utf8')); };
+  s.setDetected = (d) => { found = d; autoOpt.textContent = d === 'mixed' ? '자동 (UTF-8 · EUC-KR 섞임)' : d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; s.sync(); };
   /** ⋯ 더보기 에 넣는 항목 */
   s.menuItem = () => ({
     label: `한글 인코딩: ${s.selectedOptions[0].textContent}`,

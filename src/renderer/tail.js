@@ -59,6 +59,8 @@ class TailTab {
       [100, 500, 2000, 10000].map((n) => el('option', { value: n }, `마지막 ${n}줄`)));
     this.linesSel.value = String([100, 500, 2000, 10000].includes(this.initial) ? this.initial : 500);
     this.encSel = encodingSelect('auto', (v) => { this.encoding = v; this.restart(true); });
+    this.encSel.always = true; // 이 탭에는 대신 고를 ⋯ 더보기 가 없다
+    this.encSel.title = '로그의 한글 인코딩. "자동"은 줄마다 판단하므로 UTF-8 과 EUC-KR 이 섞여 있어도 읽힙니다. 그래도 깨지면 직접 고르세요.';
     this.countEl = el('span.muted.small');
     this.bellEl = el('button.linkish.small.hidden', { type: 'button', title: '마지막으로 나온 곳으로', onclick: () => this.toBell() });
     this.out = el('div.tail-out', { tabindex: 0 });
