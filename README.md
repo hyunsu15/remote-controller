@@ -161,6 +161,10 @@ git push origin main v1.5.0-beta.1
   - `Ctrl+C` 는 두 방식 모두 글자를 선택했으면 복사, 아니면 명령 중단입니다. `Ctrl+Z`, `Ctrl+D`, `Ctrl+R`, `Ctrl+L` 등은 윈도우식에서도 셸로 갑니다
   - vi·screen 같은 전체 화면 프로그램 안에서는 복사·붙여넣기 말고는 `Ctrl` 키를 그대로 넘깁니다. 윈도우식에서 vi 의 블록 선택(`Ctrl+V`)은 `Ctrl+Q` 를 쓰세요
 - **🔍 출력에서 찾기** (`Ctrl+Shift+F`, 윈도우식은 `Ctrl+F` 도, 우클릭 메뉴·⋯ 터미널 더보기): 지나간 출력까지 **최근 것부터** 찾아 색칠하고 개수를 보여 줍니다. `Enter` 위로(이전 출력), `Shift+Enter` 아래로, `Esc` 닫기. `Aa` 대소문자 구분, `.*` 정규식(`error|fail`). 글자를 선택하고 열면 그 글자로 바로 찾습니다. 색칠과 개수는 1000개까지입니다
+- **{ } JSON 보기 좋게**: 터미널이나 📺 로그 실시간 보기에 나온 JSON 에 마우스를 대면 **{ } 보기 좋게** 가 뜨고, 누르면 줄을 나누고 색을 입힌 창이 열립니다 (접기, 찾기, 복사). 원래 출력은 그대로입니다
+  - 로그 중간에 섞인 JSON, 화면 폭 때문에 꺾인 JSON 도 읽습니다. 일부만 고른 뒤 우클릭 → **JSON 보기 좋게** 도 됩니다
+  - 긴 숫자와 값은 글자 그대로이고, `\uc548` 처럼 적힌 한글은 읽히게 풀어 줍니다. 끊기거나 형식이 틀리면 읽은 데까지만 정리하고 알립니다
+  - ⚙ 환경 설정 → 연결 · 터미널에서 버튼을 끌 수 있습니다 (우클릭 메뉴는 그대로)
 - **오류 줄에서 바로 열기**: 컴파일 오류나 스택 추적의 `src/Order.java:42`, `File "a.py", line 3`, `(Order.java:42)` 위에서 `Ctrl` 을 누르면(맥은 `⌘`) 밑줄이 생기고, 클릭하면 편집기가 그 줄을 엽니다 (서버 터미널). 폴더 없이 이름만 나오면 터미널과 파일 화면의 폴더 아래에서 찾고, 여러 곳에 있으면 고르게 합니다. ⚙ 설정 → 연결 · 터미널에서 끌 수 있습니다
 - 스크롤: `Ctrl+Shift+↑/↓` 한 줄씩, `Shift+PgUp/PgDn` 한 화면씩
 - 글자 크기: `Ctrl+마우스 휠`, `Ctrl+=` / `Ctrl+-`, 툴바 **A- 14 A+** (가운데 숫자를 누르면 기본 14로)
@@ -606,6 +610,7 @@ src/renderer/autorefresh.js  저절로 새로 고침 (src/main/localwatch.js 가
 src/renderer/editor.js  내장 편집기 탭 · diffview.js 두 내용 비교 창 · compare.js 파일·폴더 비교
 src/renderer/editassist.js 편집기의 편한 기능 · editlang.js 언어별 규칙 · editrun.js 실행 칸 · drafts.js 임시 보관 · everywhere.js 통합 검색
 src/renderer/termlinks.js 터미널의 파일:줄 을 Ctrl+클릭으로 편집기에서 열기
+src/renderer/jsonview.js 터미널·로그의 JSON 정리해서 보기 · cuttip.js …로 잘린 글자 바로 보기 · termdeck.js 터미널 여러 개
 src/renderer/recent.js  최근 바뀐 파일 찾기 (서버 폴더 아래)
 src/renderer/serverpick.js 여러 서버 고르기 (일괄 명령, 스크립트)
 src/renderer/backups.js 이전 버전·삭제한 파일 창 · deploy.js 배포 도우미

@@ -68,12 +68,14 @@ class TailTab {
     this.newBtn = el('button.btn.small.tail-new.hidden', { onclick: () => this.toBottom() });
     this.out.addEventListener('scroll', () => {
       const atEnd = this.out.scrollHeight - this.out.scrollTop - this.out.clientHeight < 30;
+      JsonView.hideChip(this.out);
       if (atEnd !== this.follow) { this.follow = atEnd; if (atEnd) { this.unseen = 0; this.drawNew(); } }
     });
     this.out.addEventListener('keydown', (e) => {
       if (e.key === ' ' && !e.ctrlKey) { e.preventDefault(); this.setPaused(!this.paused); }
       else if (e.key === 'End') { e.preventDefault(); this.toBottom(); }
     });
+    JsonView.watch(this.out, (e) => JsonView.underLog(this.out, e), () => this.profile);
     this.out.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const sel = String(window.getSelection() || '').trim();
@@ -82,6 +84,7 @@ class TailTab {
         sel && sel.length < 80 && { label: `"${sel.slice(0, 30)}" 로 필터`, action: () => { this.filter.value = sel; this.redraw(); } },
         sel && sel.length < 80 && { label: `"${sel.slice(0, 30)}" 강조`, action: () => { this.hl.value = [this.hl.value, sel].filter(Boolean).join(', '); this.redraw(); } },
         sel && sel.length < 80 && !/[\r\n]/.test(sel) && { label: `🔔 "${sel.slice(0, 30)}" 나오면 알리기`, action: () => this.setBell(sel) },
+        JsonView.menuItem(sel, JsonView.underLog(this.out, e), this.profile),
         '-',
         { label: '보이는 줄 모두 복사', action: () => api.call('clip:write', this.visibleLines().join('\n')) },
         { label: '💾 보이는 줄을 파일로 저장…', action: () => this.save() },

@@ -957,6 +957,20 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .cut-tip { position: fixed; z-index: 320; box-sizing: border-box; pointer-events: none; max-width: min(900px, calc(100vw - 8px)); padding: 1px 5px; background: var(--popup); color: var(--strong); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 3px 12px var(--shadow); display: flex; flex-direction: column; justify-content: center; }
 .cut-tip.hidden { display: none; }
 .cut-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 터미널·로그의 JSON (jsonview.js) */
+.json-chip { position: fixed; z-index: 90; padding: 1px 9px; border: 1px solid var(--accent); border-radius: 5px; background: var(--popup); color: var(--strong); font: inherit; font-size: .85rem; line-height: 1.45; cursor: pointer; box-shadow: 0 3px 12px var(--shadow); }
+.json-chip:hover { background: var(--accent2); color: #fff; }
+.json-view { display: flex; flex-direction: column; gap: 6px; }
+.json-head { display: flex; align-items: center; gap: 6px; }
+.json-find { flex: 0 1 20rem; min-width: 8rem; }
+.json-n { min-width: 4em; }
+.json-note { margin: 0; }
+.json-host .CodeMirror { height: 62vh; border: 1px solid var(--line); }
+.json-host .CodeMirror-foldgutter { width: 1.2em; }
+.json-host .CodeMirror-foldgutter-open, .json-host .CodeMirror-foldgutter-folded { color: var(--fg2); cursor: pointer; }
+.json-host .CodeMirror-foldmarker { margin: 0 3px; padding: 0 6px; border-radius: 4px; background: var(--bg4); color: var(--fg); text-shadow: none; font-family: inherit; font-size: .85em; line-height: inherit; }
+.json-view:has(.json-note) .CodeMirror { height: calc(62vh - 2.2rem); }
+.json-hit { background: color-mix(in srgb, var(--warn) 40%, transparent); }
 .cut-more { margin: 2px 0 3px; color: var(--fg2); font-size: .85rem; font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
 .drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--accent); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
 .drag-hint.move { border-color: var(--warn); }

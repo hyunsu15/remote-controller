@@ -87,6 +87,7 @@ const Everywhere = {
     ['editorDraft', '편집기: 고치던 내용 임시 보관', 'draft 복구'], ['editorDiff', '편집기: 저장 전에 바뀐 줄 보기', 'diff'],
     ['autoLocal', '내 PC 폴더가 바뀌면 저절로 새로 고침', 'refresh 자동 갱신'], ['autoRemote', '터미널에서 명령을 실행하면 서버 파일 새로 고침', 'refresh 자동 갱신'],
     ['termLinks', '터미널의 파일:줄 을 Ctrl+클릭으로 열기', 'link stack trace 오류 줄'],
+    ['termJson', '터미널·로그의 JSON 에 [{ } 보기 좋게] 보이기', 'json 정렬 포맷 pretty format'],
     ['autoPw', '비밀번호가 만료되면 목록의 다른 것으로 바꾸기', 'password 암호 자동 변경'],
     ['procCount', '서버에서 실행 중인 스크립트 개수 표시', 'process 상태 줄'], ['procMark', '실행 중인 스크립트 표시와 저장 전 알림', 'process 점'], ['procSudo', '실행 중인 스크립트: 다른 계정 것은 sudo 로', 'process root'],
   ],

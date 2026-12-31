@@ -28,7 +28,7 @@ function hasFont(name) {
 /** 설정의 편집기 쪽에 있는 켜고 끄는 것들 */
 const EDITOR_SETTINGS = ['editorComplete', 'editorColor', 'editorBrackets', 'editorSame', 'editorFold', 'editorAutoClose', 'editorDraft', 'shiftShift'];
 /** 설정 창에서 켜고 끄기만 하는 것 모두 (PROC_SETTINGS 는 procs.js, AUTO_SETTINGS 는 autorefresh.js) */
-const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS, ...PW_SETTINGS];
+const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS, ...PW_SETTINGS, 'termJson'];
 
 const Settings = {
   defaults: {
@@ -50,6 +50,7 @@ const Settings = {
     confirmPaste: true,     // 터미널에 여러 줄을 붙여넣기 전에 확인
     termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
     termLinks: true,        // 터미널에 나온 파일:줄 을 Ctrl+클릭으로 편집기에서 열기
+    termJson: true,         // 터미널·로그의 JSON 에 마우스를 대면 [{ } 보기 좋게]
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
     restoreTabs: 'ask',     // 켤 때 지난번 탭: ask(첫 화면에서 묻기) | auto(바로 열기) | off (tabsave.js)
@@ -246,6 +247,7 @@ const Settings = {
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
       row('', el('label.check', termLnk, ` 터미널에 나온 파일:줄 을 ${PC.mac ? '⌘' : 'Ctrl'}+클릭으로 편집기에서 열기`), '컴파일 오류나 스택 추적에 나온 파일의 그 줄을 엽니다.'),
+      row('', mark('termJson', '터미널·로그의 JSON 에 마우스를 대면 [{ } 보기 좋게] 보이기'), '꺼도 우클릭 메뉴에서 볼 수 있습니다.'),
       row('서버에서 실행 중인 스크립트', el('div', mark('procCount', '서버 파일 아래에 개수 표시'), mark('procMark', '실행 중인 파일에 점을 찍고, 저장하거나 덮어쓰기 전에 알리기'), mark('procSudo', '다른 계정이 실행한 것도 sudo 로 멈추기·출력 보기')),
         '⋯ 더보기 → 🏃 서버에서 실행 중인 스크립트, 또는 ' + Keys.label('app.procs') + ' 로 엽니다.', '개수는 보고 있는 탭의 서버에만 1분마다 물어봅니다. sudo 는 이 계정에 권한이 있는 서버에서만 됩니다. 켜도 다른 계정 것을 멈추거나 출력을 볼 때만 쓰고, 비밀번호는 접속해 있는 동안만 기억합니다.'))],
       perf: ['고급', el('div.set-page',

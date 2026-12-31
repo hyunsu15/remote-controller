@@ -147,6 +147,7 @@ class TerminalTab {
     this.suggest = new TermSuggest(this);
     this.find = new TermFind(this);
     TermLinks.attach(this);
+    JsonView.attach(this);
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
@@ -377,11 +378,13 @@ class TerminalTab {
   }
 
   rightClick(e) {
+    JsonView.hideChip();
     showMenu(e.clientX, e.clientY, [
       { label: '복사', key: Keys.label('term.copy'), disabled: !this.term.hasSelection(), action: () => this.copy() },
       { label: '붙여넣기', key: Keys.label('term.paste'), action: () => this.paste() },
       { label: '모두 선택', key: Keys.label('term.selectAll'), action: () => this.term.selectAll() },
       { label: '출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
+      JsonView.menuItem(this.term.getSelection(), JsonView.underTerm(this, e), this.profile),
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
       this.saveItem(),
