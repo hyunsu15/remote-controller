@@ -442,6 +442,7 @@ class LocalDock extends Dock {
     this.viewBtns.term.title = (this.visible('term') ? '터미널 숨기기 — 실행 중인 명령은 계속됩니다' : this.panel ? '터미널 보이기 — 숨겨 둔 터미널이 그대로 나옵니다' : '터미널 보이기 — 지금 고른 패널의 폴더에서 ' + (PC.win ? 'PowerShell · cmd · Git Bash' : '셸(zsh, bash 등)을 엽니다')) + ` (${key})`;
     this.viewBtns.term.classList.toggle('connected', !!this.panel && this.panel.terms.some((t) => t.state === 'open'));
     if (this.panel) this.panel.fitBar();
+    if (App.active && App.active.dock === this) Dock.drawBar(); // 설명을 바꿨으므로 한 번 더
   }
 
   menuItems() {

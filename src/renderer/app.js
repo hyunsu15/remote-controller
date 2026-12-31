@@ -102,6 +102,7 @@ const App = {
       t.btn.classList.toggle('in-split', !!sp && vis);
     }
     $('#splitHandle').classList.toggle('hidden', !sp);
+    Dock.drawBar();
     Profiles.syncConn();
   },
 
@@ -416,7 +417,7 @@ const App = {
     if (this.active === tab) {
       this.active = null;
       const next = this.tabs[Math.min(i, this.tabs.length - 1)];
-      if (next) this.activate(next); else $('#welcome').style.display = '';
+      if (next) this.activate(next); else { $('#welcome').style.display = ''; Dock.drawBar(); }
     }
   },
 

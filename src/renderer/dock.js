@@ -9,6 +9,7 @@
  *    경계선을 끌면 언제나 터미널 높이가 바뀌고, 나머지는 파일이 채운다.
  *  - 파일·터미널은 [🗂 파일][⌨ 터미널] 버튼으로 각각 켜고 끈다 (둘 중 하나는 항상 보임).
  *    버튼은 맨 위에 보이는 툴바의 맨 앞에 두어, 무엇을 켜고 끄든 늘 탭 왼쪽 위 같은 자리에 있다.
+ *    맨 아래 전송 줄의 오른쪽에도 같은 버튼이 있다(Dock.drawBar): 아래에서 닫고 그 자리에서 다시 켠다.
  *    탭 본체를 끄면 본체(툴바 포함)만 숨기고 붙은 패널이 탭 전체를 쓴다. 숨겨도 연결은 유지된다.
  *  - 터미널이 연결되는 중에 파일을 붙이면 터미널이 준비된 뒤 같은 비밀번호로 이어서 연결한다
  *  - 열 때 먼저 열린 쪽 폴더에 맞춘다: 터미널에서 파일을 열면 터미널 폴더에서 시작,
@@ -123,6 +124,26 @@ class Dock {
       b.classList.toggle('connected', live);
       b.setAttribute('aria-pressed', String(on));
       b.title = (on ? `${name} 숨기기 — 연결은 유지됩니다` : `${name} 보이기${live ? ' — 연결되어 있음' : ''}`) + (key ? ` (${key})` : '');
+    }
+    if (App.active && App.active.dock === this) Dock.drawBar();
+  }
+
+  /** 맨 아래 줄의 [🗂 파일][⌨ 터미널]: 지금 보는 탭 것을 켜고 끈다. 파일·터미널이 없는 탭이면 숨긴다 */
+  static drawBar() {
+    const box = $('#barView'), d = App.active && App.active.dock;
+    box.classList.toggle('hidden', !d);
+    if (!d) return;
+    if (!box.firstChild) {
+      for (const [k, icon, name] of [['files', '🗂', '파일'], ['term', '⌨', '터미널']]) {
+        box.append(el('button.btn.small.view-btn', { type: 'button', dataset: { view: k }, onclick: () => App.active && App.active.dock && App.active.dock.flip(k) }, icon, el('span.wide', ' ' + name)));
+      }
+    }
+    for (const b of box.children) {
+      const top = d.viewBtns[b.dataset.view];
+      for (const c of ['on', 'connected']) b.classList.toggle(c, top.classList.contains(c));
+      b.title = top.title;
+      b.setAttribute('aria-label', top.textContent);
+      b.setAttribute('aria-pressed', top.getAttribute('aria-pressed'));
     }
   }
 

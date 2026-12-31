@@ -344,10 +344,18 @@ select.input, .enc-select { background: var(--input); border: 1px solid var(--li
 .toolbar .view-btn:first-child { border-radius: 5px 0 0 5px; }
 .toolbar .view-btn:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
 .toolbar .view-btn.on { color: var(--strong); font-weight: 600; position: relative; }
+/* 맨 아래 줄에 있는 같은 버튼: 아래에서 닫고 그 자리에서 다시 켠다 */
+#barView { display: inline-flex; flex: none; }
+#barView.hidden { display: none; }
+#barView .view-btn { color: var(--fg2); position: relative; }
+#barView .btn.connected:not(.on)::after { position: absolute; top: 0; right: 3px; } /* 점이 붙어도 버튼이 밀리지 않게 */
+#barView .view-btn:first-child { border-radius: 5px 0 0 5px; }
+#barView .view-btn:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
+#barView .view-btn.on { color: var(--strong); z-index: 1; }
 .toolbar.has-view, .toolbar.compact.has-view { padding: 5px 8px; min-height: 2.9rem; box-sizing: border-box; }
 .has-view .panel-title .pt-name { display: none; } /* 앞의 버튼과 같은 말 반복하지 않게 */
 /* 탭 본체를 끄고 붙은 패널만 보는 상태 */
-.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .term-tip, .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .dock-split { display: none; }
+.host-hidden > .toolbar, .host-hidden > .srv-tip, .host-hidden > .pc-tip.term-tip:not(.hidden), .host-hidden > .term-box, .host-hidden > .files-body, .host-hidden > .pc-body, .host-hidden > .pc-tip, .host-hidden > .pc-tip.one-line:not(.hidden), .host-hidden > .dock-split { display: none; }
 .host-hidden > .dock-wrap { flex: 1 1 0 !important; border: 0; }
 .has-dock > .toolbar, .toolbar.compact { cursor: grab; }
 .has-dock > .toolbar .btn, .toolbar.compact .btn, .toolbar select { cursor: pointer; }
