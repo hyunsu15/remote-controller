@@ -90,6 +90,8 @@ class LocalFilesTab {
   build() {
     this.a = new Pane(this, 'local', { id: 'pcA', title: '왼쪽', cls: 'local' });
     this.b = new Pane(this, 'local', { id: 'pcB', title: '오른쪽', cls: 'local2' });
+    // 경로 칸에 치거나 찾기 칸을 쓴 쪽도 "고른 패널" 이다
+    for (const p of [this.a, this.b]) p.el.addEventListener('focusin', () => { this.activePane = p; });
     for (const pn of [this.a, this.b]) this.setupPlaceDrop(pn);
     this._active = this.a;
 

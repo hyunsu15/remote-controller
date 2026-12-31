@@ -1010,7 +1010,11 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .lt-new .lt-add { border-radius: 5px 0 0 5px; }
 .lt-new .lt-pickshell { border-radius: 0 5px 5px 0; margin-left: -1px; padding: 1px 6px; }
 .lt-re, .lt-bar > .btn, .lt-bar > .link-tools { flex: none; }
-.lt-bar.narrow > .link-tools > .btn:first-child { display: none; } /* 📂 는 ⋯ 더보기 로 */
+.cd-sides { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.cd-pair { display: inline-flex; }
+.cd-pair .btn:first-child { border-radius: 5px 0 0 5px; }
+.cd-pair .btn:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
+.lt-bar.narrow > .link-tools > .cd-sides { display: none; } /* 📂 는 ⋯ 더보기 로 */
 .lt-panes { flex: 1; display: flex; min-height: 0; }
 .lt-pane { display: none; min-width: 0; }
 .lt-pane.show { display: flex; }

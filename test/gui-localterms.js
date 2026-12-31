@@ -68,7 +68,7 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   await shot('02-two');
 
   /* ---------- 폴더 맞추기는 고른 터미널에만 ---------- */
-  await js(`T.activePane = T.a; T.dock.cdBtn.click(); true`);
+  await js(`T.dock.cdSides.a.click(); true`);
   check('📂 는 고른 터미널에만', await ready(1, left));
   check('이름이 같으면 번호', (await names()).join() === 'PowerShell · api,PowerShell · api 2', await names());
   await js(`DockPrefs.follow = 'both'; T.activePane = T.b; T.b.go(${J(third)})`);
@@ -93,7 +93,7 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   check('최근에 본 터미널로 돌아가고 커서도', await activeIs(1) && await until(`G().terms[1].el.contains(document.activeElement)`));
 
   /* ---------- 나란히 ---------- */
-  await js(`T.dock.cdBtn.click(); true`); await ready(1, right);
+  await js(`T.dock.cdSides.b.click(); true`); await ready(1, right);
   await click(`G().splitBtn`);
   const w = await js(`G().terms.map(t => [t.box.getBoundingClientRect().left, t.box.clientWidth, t.term.cols])`);
   check('나란히: 둘 다 보이고 왼쪽·오른쪽', w[0][0] < w[1][0] && Math.abs(w[0][1] - w[1][1]) < 30 && w.every((x) => x[1] > 300 && x[2] > 30), w);
@@ -158,7 +158,7 @@ T.run(async ({ win, js, until, quiet, shot, check }) => {
   check('좁아도 한 줄, ＋·나란히·더보기와 고른 탭이 보임', fit.h < 40 && fit.add && fit.split && fit.more && !fit.cd && fit.active, fit);
   check('좁으면 탭에 폴더 이름만', fit.name.startsWith('문서 모음'), fit.name);
   await js(`G().bar.querySelector('.more-btn').click(); true`);
-  const mm = await menu(); check('📂 는 더보기로, 모두 끄기', mm.includes('📂 터미널도 이 폴더로 이동') && mm.includes('⏏ 터미널 7개 모두 끄기'), mm); await js(`hideMenu(); true`);
+  const mm = await menu(); check('📂 는 더보기로, 모두 끄기', mm.includes('📂 왼쪽 폴더로 이동') && mm.includes('📂 오른쪽 폴더로 이동') && mm.includes('⏏ 터미널 7개 모두 끄기'), mm); await js(`hideMenu(); true`);
   await js(`T.dock.viewBtns.files.click(); true`); await quiet(); await shot('05b-term-only');
   check('터미널만 볼 때도 한 줄', await js(`G().bar.offsetHeight < 50`), await js(`G().bar.offsetHeight`));
   await js(`T.dock.viewBtns.files.click(); true`); win.setSize(1366, 800); await quiet();

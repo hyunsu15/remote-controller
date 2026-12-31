@@ -403,7 +403,7 @@ class LocalTerms {
   moreItems(btn) {
     const L = this.dock, dock = L.menuItems('term'), t = this.active;
     return [
-      L.both && this.bar.classList.contains('narrow') && { label: '📂 터미널도 이 폴더로 이동', action: () => L.termCd(L.filesDir()) },
+      ...(L.both && this.bar.classList.contains('narrow') ? [['a', '왼쪽'], ['b', '오른쪽']].map(([k, n]) => ({ label: `📂 ${n} 폴더로 이동`, key: (L.dirOf(k) || '').split(/[\\/]/).filter(Boolean).pop() || '', action: () => L.termCd(L.dirOf(k)) })) : []),
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => t.find.open() },
       { label: '이 터미널의 셸 바꾸기', sub: t.shellItems() },
       { label: '⟳ 새로 시작', key: Keys.label('app.reconnect'), action: () => t.askReconnect() },
@@ -423,17 +423,27 @@ class LocalTerms {
 
 /** 💻 내 PC 탭의 파일 ↔ 터미널 결합. 파일 쪽 폴더 = 지금 활성인 패널(왼쪽/오른쪽)의 폴더 */
 class LocalDock extends Dock {
-  constructor(host) { super(host, 'term'); }
+  constructor(host) {
+    super(host, 'term');
+    // 폴더가 둘이므로 어느 쪽으로 옮길지 바로 고른다 (서버 화면은 버튼 하나)
+    const side = (k, label) => el('button.btn.small', { type: 'button', dataset: { side: k }, onclick: () => this.termCd(this.dirOf(k)), onmouseenter: (e) => { e.currentTarget.title = this.sideTitle(k); }, title: this.sideTitle(k) }, label);
+    this.cdSides = { a: side('a', '◀ 왼쪽'), b: side('b', '오른쪽 ▶') };
+    this.cdBtn = el('span.cd-sides', el('span.muted.small', '📂 이 폴더로'), el('span.cd-pair', this.cdSides.a, this.cdSides.b));
+  }
   makeTerm(opts) { return new LocalTerms(this, opts.onState); }
 
-  filesDir() {
-    const d = this.host.activePane && this.host.activePane.cwd;
+  filesDir() { return this.realDir(this.host.activePane); }
+  /** 왼쪽(a) · 오른쪽(b) 패널에 열린 폴더 */
+  dirOf(k) { return this.realDir(this.host[k]); }
+  realDir(pane) {
+    const d = pane && pane.cwd;
     return !d || d === '::drives' || /^\\\\[^\\]+\\?$/.test(d) ? null : d; // 드라이브 목록·공유 목록은 폴더가 아님
   }
   takeStartDir() { const d = this.pendingCd; this.pendingCd = null; return d; }
 
   get paneName() { return '고른 패널'; }
-  cdTitle() { const d = this.filesDir(); return `지금 고른 패널에 열린 폴더로 터미널을 한 번 옮깁니다${d ? '\n' + d : ''}\n${FOLLOW_TIP}`; }
+  cdTitle() { return ''; }
+  sideTitle(k) { const d = this.dirOf(k); return `${k === 'a' ? '왼쪽' : '오른쪽'} 패널에 열린 폴더로 터미널을 한 번 옮깁니다${d ? '\n' + d : ''}\n${FOLLOW_TIP}`; }
 
   syncView() {
     super.syncView();

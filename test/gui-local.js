@@ -28,7 +28,7 @@ dialog.showMessageBoxSync = (_w, o) => { quitAsked = o.message; return 1; }; // 
 
 const J = JSON.stringify;
 
-T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, check }) => {
+T.run(async ({ win, js, until, wait, quiet, clickXY, sleep, title, toasts, menu, shot, check }) => {
   const untilFs = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await sleep(80); } return false; };
   const btn = (t) => js(`[...document.querySelectorAll('.modal-btns button')].find(b=>b.textContent===${J(t)}).click(); true`);
   const modal = () => js(`document.querySelector('.modal-back:last-child')?.textContent || ''`);
@@ -177,8 +177,13 @@ T.run(async ({ win, js, until, wait, quiet, sleep, title, toasts, menu, shot, ch
   };
   await oddTrip('PowerShell');
   // 📂 터미널도 이 폴더로 이동: 활성 패널 기준
-  await js(`T.activePane = T.b; T.dock.cdBtn.click(); true`);
-  check('📂 는 고른 패널의 폴더로', await cwdIs(right), await js(`T.dock.panel.cwd`));
+  const cdHit = async (k) => { const p = await js(`(() => { const r = T.dock.cdSides.${k}.getBoundingClientRect(); return r.width ? [r.x + r.width / 2, r.y + r.height / 2] : null; })()`); if (p) await clickXY(...p); return !!p; };
+  await js(`T.activePane = T.a; true`); check('📂 버튼 둘이 보임', await cdHit('b'));
+  check('📂 오른쪽 ▶ 은 왼쪽을 보고 있어도 오른쪽 폴더로', await cwdIs(right), await js(`T.dock.panel.cwd`));
+  await cdHit('a'); check('📂 ◀ 왼쪽 은 왼쪽 폴더로', await cwdIs(left), await js(`T.dock.panel.cwd`));
+  check('어디로 갈지 설명에 보임', (await js(`T.dock.sideTitle('b')`)).includes(right), await js(`T.dock.sideTitle('b')`));
+  await js(`T.activePane = T.a; T.b.filterEl ? T.b.filterEl.focus() : T.b.el.querySelector('input').focus(); true`); check('오른쪽 칸을 쓰면 오른쪽이 고른 패널', await js(`T.activePane === T.b`));
+  await cdHit('b'); await cwdIs(right);
   // 따라가기
   await js(`DockPrefs.follow = 'both'; T.b.go(${J(path.join(right, '폴더10'))})`);
   check('파일 → 터미널 따라가기', await cwdIs(path.join(right, '폴더10')), await js(`T.dock.panel.cwd`));
