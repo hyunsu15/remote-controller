@@ -222,6 +222,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
         if (to) to.focus();
         return;
       }
+      if (t.modalKey && t.modalKey(e)) return; // 창의 Enter(기본 버튼)·Esc(닫기) 대신 그 칸이 처리
       if (e.key === 'Escape' && dismissable) { e.preventDefault(); e.stopPropagation(); dismiss(); return; }
       if (e.key === 'Enter' && !e.isComposing && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'BUTTON') {
         const prim = buttons.findIndex((b) => b.primary);
@@ -247,6 +248,12 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
     setTimeout(() => { const to = home(); if (!to) return; to.focus(); if (to === first && first.select) first.select(); }, 0);
     onOpen && onOpen(box, close);
   });
+}
+
+/** 파일 경로 복사 (여러 개면 한 줄에 하나씩) */
+async function copyPaths(...paths) {
+  await api.call('clip:write', paths.join('\n'));
+  toast(paths.length > 1 ? `경로 ${paths.length}개를 복사했습니다.` : '경로를 복사했습니다.', 'info', 1200);
 }
 
 async function promptText(title, label, value = '', opts = {}) {

@@ -33,7 +33,7 @@ class BatchTab {
 
   build() {
     this.cmd = el('textarea.input.mono.batch-cmd', {
-      placeholder: '실행할 명령 (Ctrl+Enter 실행)\n예) df -h; free -m; uptime',
+      placeholder: `실행할 명령 (Ctrl+Enter 실행, ${PC.mac ? '⌥' : 'Alt+'}↑↓ 지난 명령)\n예) df -h; free -m; uptime`,
       rows: 3,
       onkeydown: (e) => {
         if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); this.run(); }
@@ -41,7 +41,7 @@ class BatchTab {
       },
     });
     this.timeout = el('input.input.port', { type: 'number', value: 60, min: 5, max: 3600, title: '서버별 제한 시간(초)' });
-    this.histSel = el('select.input.hist', { onchange: () => { if (this.histSel.value) this.cmd.value = this.histSel.value; this.histSel.value = ''; this.cmd.focus(); } });
+    this.histSel = el('select.input.hist', { onchange: () => { if (this.histSel.value) this.histTo(this.histSel.selectedIndex - 1); this.histSel.value = ''; this.cmd.focus(); } });
     this.runBtn = el('button.btn.primary', { onclick: () => this.run() }, '▶ 실행');
     this.results = el('div.batch-results');
     this.hosts = new ServerPick({ picked: this.checked, cls: 'batch-hosts', onChange: () => { this.save(); this.drawRun(); } });
@@ -79,9 +79,17 @@ class BatchTab {
     for (const h of this.history) this.histSel.append(el('option', { value: h }, h.length > 60 ? h.slice(0, 60) + '…' : h));
   }
 
-  histNav(d) {
-    this.hi = Math.max(-1, Math.min(this.history.length - 1, (this.hi ?? -1) + d));
-    this.cmd.value = this.hi >= 0 ? this.history[this.hi] : '';
+  /** Alt+↑ 이전 명령, Alt+↓ 다음 명령. 끝까지 내려오면 쓰던 글 */
+  histNav(d) { this.histTo(this.keepDraft() + d); }
+  histTo(i) {
+    this.keepDraft();
+    this.hi = Math.max(-1, Math.min(this.history.length - 1, i));
+    this.cmd.value = this.hi >= 0 ? this.history[this.hi] : this.draft;
+  }
+  /** 직접 쓴 글(지난 명령을 불러와 고친 것도)이면 기억해 둔다. 반환: 지금 몇 번째 지난 명령인지, 쓰던 글이면 -1 */
+  keepDraft() {
+    if (!(this.hi >= 0 && this.cmd.value === this.history[this.hi])) { this.hi = -1; this.draft = this.cmd.value; }
+    return this.hi;
   }
 
   /** 버튼에 몇 대에서 돌릴지 보인다 */

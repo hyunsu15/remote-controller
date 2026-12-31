@@ -846,7 +846,7 @@ class Pane {
       '-',
       one && !one.isDir && { label: '🕘 이전 버전…', action: () => Backups.versions(this.tab, one.path) },
       Compare.menu(this, one),
-      { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
+      { label: '경로 복사', action: () => copyPaths(...s.map((x) => x.path)) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
       { label: '더보기', sub: [
@@ -873,7 +873,7 @@ class Pane {
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this.tab, this.cwd) },
-      { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
+      { label: '경로 복사', action: () => copyPaths(this.cwd) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
@@ -890,7 +890,7 @@ class Pane {
       { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       Compare.menu(this, one),
-      { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
+      { label: '경로 복사', action: () => copyPaths(...s.map((x) => x.path)) },
       { label: '더보기', sub: [
         ...Archive.menuMore(this, s),
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
@@ -909,7 +909,7 @@ class Pane {
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
-      { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
+      { label: '경로 복사', action: () => copyPaths(this.cwd) },
       { label: PC.files + '에서 보기', action: () => api.call('local:reveal', this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ];

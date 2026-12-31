@@ -547,7 +547,7 @@ class EditorTab {
       '-',
       ...this.assistMenu(),
       '-',
-      { label: '서버 경로 복사', action: () => api.call('clip:write', this.path) },
+      { label: '서버 경로 복사', action: () => copyPaths(this.path) },
     ]));
   }
 

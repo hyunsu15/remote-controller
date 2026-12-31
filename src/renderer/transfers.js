@@ -251,7 +251,7 @@ const Transfers = {
       again && (j.left || []).length && { label: '남은 앞부분 지우기', action: () => this.dropPart([j]) },
       '-',
       j.error && { label: '오류 내용 복사', action: () => api.call('clip:write', `${j.name}: ${j.error}`) },
-      { label: '받는 쪽 경로 복사', action: () => api.call('clip:write', j.out || j.destDir) },
+      { label: '받는 쪽 경로 복사', action: () => copyPaths(j.out || j.destDir) },
     ]));
   },
 

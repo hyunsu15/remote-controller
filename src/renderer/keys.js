@@ -164,6 +164,8 @@ const KEY_FIXED = [
   ['내장 편집기', 'Alt+Shift+클릭 / Alt+끌기', '커서 하나 더 / 네모나게 고르기 (Esc: 커서 하나로)'],
   ['이름으로 찾기', 'Enter / Ctrl+Enter / Shift+Enter', '그 위치로 이동 / 열기 / 전송'],
   ['스크립트 편집', 'Ctrl+Enter / Ctrl+S', '실행 / 저장'],
+  ['일괄 명령', `Ctrl+Enter / ${PC.mac ? '⌥' : 'Alt+'}↑ ↓`, '실행 / 지난 명령 불러오기 (끝까지 내려오면 쓰던 글)'],
+  ['환경 설정', '↑ ↓ / Enter / Esc', '찾은 설정 고르기 / 그 자리로 가기 / 찾기 지우기'],
 ];
 
 const Keys = {

@@ -307,12 +307,51 @@ const Settings = {
   async open(at) {
     const { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, termLnk, autoRe, bak, boot } = this.form();
     const tabs = el('div.seg.set-tabs');
+    let cur;
     const show = (k) => {
+      cur = k;
+      hits.classList.add('hidden');
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
       for (const [id, [, page]] of Object.entries(pages)) page.classList.toggle('hidden', id !== k);
     };
+    // 찾기: 치는 동안에는 찾은 것이 설정 자리에 나오고, 고르면 그 탭의 그 줄로 간다
+    const q = el('input.input.set-find', { type: 'search', spellcheck: false, placeholder: '설정 찾기 — 예) 글꼴, 다운로드', 'aria-label': '설정 찾기' });
+    const hits = el('div.set-hits.hidden'), st = { active: 0 };
+    let found = [];
+    const goTo = (h, focus) => {
+      show(h.tab);
+      for (const r of body.querySelectorAll('.form-row.found')) r.classList.remove('found');
+      const r = pages[h.tab][1].querySelectorAll('.form-row')[h.i];
+      if (!r) return;
+      r.classList.add('found');
+      r.scrollIntoView({ block: 'center' });
+      const c = focus && r.querySelector('input:not([disabled]), select:not([disabled]), button');
+      if (c) c.focus({ preventScroll: true });
+    };
+    const find = () => {
+      const words = wordsOf(q.value);
+      if (!words.length) return show(cur);
+      found = this.search(q.value, pages);
+      st.active = 0;
+      for (const [, page] of Object.values(pages)) page.classList.add('hidden');
+      for (const b of tabs.children) b.classList.remove('on');
+      hits.classList.remove('hidden');
+      hits.replaceChildren(...found.map((h, i) => pickRow({ name: h.label, sub: h.tabLabel }, !i, words, () => goTo(h, true))));
+      if (!found.length) hits.append(el('div.muted.lp-none', '맞는 설정이 없습니다. 다른 말로 찾아 보세요.'));
+    };
+    q.addEventListener('input', find);
+    q.addEventListener('click', () => { if (q.value) find(); }); // 고른 뒤에 다시 누르면 찾은 것을 또 보인다
+    pickKeys(q, hits, st, () => { if (!hits.classList.contains('hidden') && found[st.active]) goTo(found[st.active], true); });
+    // Enter 로 저장되거나 Esc 로 창이 닫히지 않게. 찾는 말이 없을 때의 Esc 는 그대로 창을 닫는다
+    q.modalKey = (e) => {
+      if (e.key === 'Enter' || e.isComposing) return true; // 한글을 조합하는 중의 Esc 는 입력기 것
+      if (e.key !== 'Escape' || !q.value) return false;
+      e.preventDefault(); e.stopPropagation();
+      q.value = ''; find();
+      return true;
+    };
     for (const [k, [label]] of Object.entries(pages)) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
-    const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
+    const body = el('div.form.settings-grid', el('div.set-top', tabs, q), hits, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
     const snap = () => JSON.stringify([d, CHECKS().map((k) => marks[k].checked), termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
@@ -320,10 +359,7 @@ const Settings = {
 
     const ok = await modal({
       title: '⚙ 환경 설정', width: 720, body, dirty: () => snap() !== opened,
-      onOpen: () => {
-        const r = at && pages[at.tab][1].querySelectorAll('.form-row')[at.i];
-        if (r) { r.classList.add('found'); r.scrollIntoView({ block: 'center' }); }
-      },
+      onOpen: () => { if (at) goTo(at); },
       buttons: [{ label: '취소', value: false }, { label: '저장', primary: true, value: true }],
     });
     if (!ok) {
