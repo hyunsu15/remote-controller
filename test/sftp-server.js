@@ -69,6 +69,7 @@ do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey
  * opts.noExec: true = 명령 실행 거부 (SFTP 전용 계정), 'other' = 셸이 SFTP 와 다른 폴더를 봄 (chroot)
  * opts.maxOpen: 한 번에 열 수 있는 파일 수 (넘으면 FAILURE), opts.oneChannel: 연결 하나에 통로 하나만 허용
  * opts.sh: { env, out(글자) } 진짜 sh 로 돌리는 명령의 환경 변수와, 나온 내용을 고쳐 보낼 함수 (procs 시험)
+ * opts.lag: 올린 조각을 받았다고 답하기 전에 쉬는 시간(ms). 도중에 바꿀 수 있다 (취소 시험)
  * opts.watch: { ok, bad, clients:Set, size } 를 주면 로그인 성공/실패 횟수, 접속 목록, 터미널 크기를 기록
  * 비밀번호는 서버마다 메모리에 두고, 바뀌면 다음 접속부터 새 비밀번호로만 들어간다.
  */
@@ -403,7 +404,7 @@ function startServer(port, enc, root, opts = {}) {
           sftp.on('WRITE', (id, h, off, data) => {
             const o = getH(h);
             if (!o || o.fd == null) return sftp.status(id, STATUS_CODE.FAILURE, 'invalid handle');
-            fs.write(o.fd, data, 0, data.length, off, (e) => (e ? err(id, e) : sftp.status(id, STATUS_CODE.OK)));
+            fs.write(o.fd, data, 0, data.length, off, (e) => { const ok = () => (e ? err(id, e) : sftp.status(id, STATUS_CODE.OK)); if (opts.lag) setTimeout(ok, opts.lag); else ok(); });
           });
           sftp.on('CLOSE', (id, h) => {
             const k = h.readUInt32BE(0);

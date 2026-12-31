@@ -1307,7 +1307,7 @@ class Pane {
       else if (ex) {
         const folder = !!(ex.isDir || x.isDir), waiting = todo.slice(i + 1).filter((y) => have.has(y.name) && !(copy && here(y))).length;
         const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
-          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', onServer: true, server: this.tab.profile, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: fresh() });
+          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', onServer: true, server: this.tab.profile, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, several: todo.length > 1, waiting, newName: fresh() });
         if (!r || r.action === 'cancel') { cancelled = true; break; }
         if (r.applyAll) all = r.action;
         if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;

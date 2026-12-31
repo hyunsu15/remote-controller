@@ -95,7 +95,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   // 7. 같은 이름 창
   const names = () => js(`[...${top}.querySelectorAll('.modal-btns button')].map(b => b.textContent).join()`);
   await js(`App.active.dock.files.local.xferBtn.click(); true`); await until(`document.querySelector('.modal-back')`); let n = await names();
-  check('파일 하나: 헷갈리는 선택이 없음', n === '작업 취소,둘 다 두기 — 같은 (1).txt,서버 파일 바꾸기,올리지 않기' && !(await boxes()).length, n); await btn('작업 취소'); await quiet();
+  check('파일 하나: 헷갈리는 선택이 없음', n === '둘 다 두기 — 같은 (1).txt,서버 파일 바꾸기,올리지 않기' && !(await boxes()).length, n); await btn('올리지 않기'); await quiet();
   await pick('local', '폴더'); await js(`App.active.dock.files.local.xferBtn.click(); true`); await until(`document.querySelector('.modal-back')`); n = await names();
   check('폴더: 바뀐 파일만 덮어쓰기와 설명', /바뀐 파일만 덮어쓰기/.test(n) && (await boxes()).length === 1 && /더 최신/.test(await js(`${top}.textContent`)), n); await shot('05-conflict'); await btn('전체 취소'); await quiet();
 

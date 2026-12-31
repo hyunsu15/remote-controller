@@ -201,6 +201,7 @@ const Transfers = {
         el('div.xnums.muted', { onmouseenter: (e) => { e.currentTarget.title = e.currentTarget.textContent; } }, (j.direction === 'scopy' && !j.totalBytes ? fmtSize(j.doneBytes) : `${fmtSize(j.doneBytes)} / ${fmtSize(j.totalBytes)}`) +
           ((j.files > 1 || j.isDir) && !(j.direction === 'scopy' && !j.viaPc) ? `  ·  파일 ${j.filesDone}/${j.files}` : '') +
           (j.already ? `  ·  전에 보냄 ${j.already}` : '') +
+          (this.cut(j) ? `  ·  ${this.cut(j)}` : '') +
           (this.left(j) ? `  ·  건너뜀 ${this.left(j)}` : '') +
           (j.renamed && !j.savedAs ? `  ·  새 이름으로 ${j.renamed}` : '') +
           (j.deleted ? `  ·  삭제 ${j.deleted}` : '') +
@@ -247,6 +248,7 @@ const Transfers = {
       done && { label: j.out || isLocalJob(j) ? `폴더 열기 (${PC.files})` : '서버의 그 폴더로 가기', action: () => this.show(j) },
       LIVE.includes(j.status) && { label: '취소', action: () => api.call('xfer:cancel', j.id) },
       again && { label: '다시 시도', action: () => this.retry([j]) },
+      again && (j.left || []).length && { label: '남은 앞부분 지우기', action: () => this.dropPart([j]) },
       '-',
       j.error && { label: '오류 내용 복사', action: () => api.call('clip:write', `${j.name}: ${j.error}`) },
       { label: '받는 쪽 경로 복사', action: () => api.call('clip:write', j.out || j.destDir) },
@@ -256,7 +258,22 @@ const Transfers = {
   /** 같은 이름이 있어 건너뛴 파일 수 (다시 시도할 때 이미 보내 둔 것과, 비교한 뒤 바뀐 것은 빼고) */
   left(j) { return Math.max(0, (j.skipped || 0) - (j.already || 0) - (/^폴더 동기화/.test(j.name) ? j.changed || 0 : 0)); },
 
-  /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 알리지 않는다 */
+  /** 취소하고 남은 앞부분: "앞부분 29.8 MB 만 남음" */
+  cut(j) {
+    const a = j.left || [], n = a.reduce((s, x) => s + (x.size || 0), 0);
+    return a.length ? `앞부분${n ? ` ${fmtSize(n)}` : ''}만 남음${a.length > 1 ? ` (파일 ${a.length}개)` : ''}` : '';
+  },
+  async dropPart(jobs) {
+    const bad = [];
+    for (const j of jobs) {
+      const tab = FilesTabs.get(j.tabUid);
+      try { await api.call('xfer:dropPart', j.id, (tab && tab.fsId && tab.fsId !== j.sessId && j.direction !== 'down' && tab.fsId) || null); } catch (e) { bad.push(e.message); }
+      if (tab) for (const p of [tab.local, tab.remote]) if (p && p.cwd === j.destDir) p.refresh();
+    }
+    if (bad.length) toast('남은 앞부분을 지우지 못했습니다.\n' + bad[0], 'error', 7000); else toast('남은 앞부분을 지웠습니다.', 'ok', 2500);
+  },
+
+  /** 서버와 주고받은 묶음이 모두 끝나면 한 번만 알린다. 직접 취소한 것은 덜 보낸 파일이 남았을 때만 알린다 */
   tellDone(j) {
     const key = [j.tabUid, j.direction, j.destDir].join('|');
     const live = LIVE.includes(j.status);
@@ -276,6 +293,13 @@ const Transfers = {
       const h = half[0], tab = FilesTabs.get(h.tabUid), name = h.broken.split('/').pop(), more = half.length > 1 ? ` 외 ${half.length - 1}개` : '';
       return toastActs(`✘ ${h.status === 'cancelled' ? '올리다가 멈춰' : '올리다가 실패해'} 서버의 ${name}${more} 이(가) 중간까지만 바뀌었습니다.\n${h.status === 'cancelled' ? '이전 버전에서 되돌리거나 다시 시도하세요.' : h.error.split('\n')[0]}`,
         [['다시 시도', () => this.retry(half)], tab && ['이전 버전…', () => Backups.versions(tab, h.broken)]].filter(Boolean), 'error', 15000, true);
+    }
+    // 취소했어도 덜 보낸 파일이 진짜 이름으로 남아 있다: 다 된 파일로 알지 않게
+    const cut = by('cancelled').filter((x) => (x.left || []).length);
+    if (cut.length && !err.length && (j.direction === 'down' || FilesTabs.get(j.tabUid))) {
+      const files = cut.flatMap((x) => x.left), at = j.direction === 'down' ? '내 PC' : j.direction === 'relay' ? '받는 서버' : '서버', n = files.reduce((s, x) => s + (x.size || 0), 0);
+      return toastActs(`⚠ 취소했습니다. ${at}에 ${files[0].path.split(/[\\/]/).pop()}${files.length > 1 ? ` 외 ${files.length - 1}개` : ''} 의 앞부분${n ? `(${fmtSize(n)})` : ''}만 남아 있습니다.${done.length ? `\n${done.length}개는 끝까지 보냈습니다.` : ''}`,
+        [['남은 것 지우기', () => this.dropPart(cut)], ['이어서 보내기', () => this.retry(cut)]], 'info', 15000);
     }
     if (err.length) {
       return toast((one ? `✘ ${err[0].name} ${what} 실패` : `✘ ${all.length}개 중 ${err.length}개 ${what} 실패`) + `\n${one ? '' : err[0].name + ': '}${err[0].error}`, 'error', 7000, true);
@@ -439,7 +463,8 @@ const Transfers = {
           q.folder ? null :
           el('div.hint', `바뀐 파일만 덮어쓰기: 크기가 다르거나 ${mine}이 더 최신인 것만 덮어쓰고 나머지는 건너뜁니다. 남은 파일에도 묻지 않고 적용합니다.`)] : null),
       buttons: [
-        { label: q.many ? '전체 취소' : '작업 취소', value: () => ({ action: 'cancel' }) },
+        // 정말 하나면 [올리지 않기] 와 같은 뜻이므로 넣지 않는다 (Esc 는 그대로). several: 물을 것은 마지막이지만 함께 고른 것이 더 있다
+        (q.many || q.several) && { label: '전체 취소', value: () => ({ action: 'cancel' }) },
         { label: ['둘 다 두기', el('span.btn-name', { title: q.newName }, ` — ${q.newName}`)], value: () => ({ action: 'rename', applyAll: applyAll.checked }) },
         q.many && !q.folder && { label: '바뀐 파일만 덮어쓰기', lose: !over.kept, value: () => ({ action: 'newer', applyAll: true }) },
         q.canResume && { label: '⏩ ' + resume, value: () => ({ action: 'resume', applyAll: applyAll.checked }) },

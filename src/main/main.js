@@ -685,6 +685,7 @@ function registerIpc() {
   });
   handle('xfer:cancel', (jid) => transfers.cancel(jid));
   handle('xfer:retry', (jid, sessId, opts) => transfers.retry(jid, sessId ? getFs(sessId) : null, sessId, (sid) => getFs(sid), opts));
+  handle('xfer:dropPart', (jid, sessId) => transfers.dropPart(jid, sessId ? getFs(sessId) : null));
   handle('xfer:local', (opts) => transfers.enqueueLocal(opts));
   handle('xfer:undo', (ids) => transfers.undo(ids));
   handle('xfer:clear', () => transfers.clearFinished());
