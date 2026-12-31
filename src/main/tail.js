@@ -18,9 +18,8 @@ class TailSession {
     this.raw = rawPath;
     this.lines = Math.max(0, Math.min(100000, parseInt(opts.lines, 10) || 0));
     this.want = enc.isAuto(opts.encoding) ? profile.encoding : opts.encoding;
-    this.encoding = enc.isAuto(this.want) ? null : enc.norm(this.want); // null: 내용을 보고 정함
+    this.encoding = enc.isAuto(this.want) ? null : enc.norm(this.want); // null: 줄마다 내용을 보고 정함
     this.send = send;
-    this.pending = [];
     this.stopped = false;
     this.mode = 'tail';
   }
@@ -121,33 +120,28 @@ class TailSession {
     this.timer = setTimeout(tick, 1000);
   }
 
-  /** 받은 바이트 → 글자. 인코딩이 '자동'이면 한글이 나올 때 정한다 */
+  /** 받은 바이트 → 글자. 인코딩이 '자동'이면 줄마다 판단한다 (한 로그에 UTF-8 과 EUC-KR 이 섞일 수 있다) */
   push(buf) {
     if (this.stopped) return;
-    if (!this.encoding) {
-      this.pending.push(buf);
-      const all = Buffer.concat(this.pending);
-      const e = enc.detectKorean(all, true);
-      if (!e && all.length < 65536) {
-        // 한글이 아직 없음: ASCII 부분은 바로 보여도 되지만 멀티바이트가 잘릴 수 있으니 줄 단위까지만
-        const nl = all.lastIndexOf(10);
-        if (nl < 0) return;
-        let high = false;
-        for (let i = 0; i <= nl; i++) if (all[i] >= 0x80) { high = true; break; }
-        if (high) return;
-        this.pending = [all.subarray(nl + 1)];
-        this.emit(all.subarray(0, nl + 1).toString('latin1'));
-        return;
-      }
-      this.encoding = e || 'utf8';
-      this.pending = [];
-      this.send('tail:encoding', this.id, this.encoding);
-      buf = all;
+    if (this.encoding) {
+      if (!this.dec) this.dec = enc.streamDecoder(this.encoding);
+      const s = this.dec.write(buf);
+      if (s) this.emit(s);
+      return;
     }
-    if (!this.dec) this.dec = enc.streamDecoder(this.encoding);
-    const s = this.dec.write(buf);
+    if (!this.dec) this.dec = new enc.LineDecoder();
+    this.put(this.dec.write(buf));
+    // 줄바꿈이 오지 않은 한글 줄: 잠깐 기다렸다가 온 데까지 보인다
+    clearTimeout(this.restTimer);
+    if (this.dec.buf.length > 65536) this.put(this.dec.rest());
+    else if (this.dec.buf.length) this.restTimer = setTimeout(() => this.put(this.dec.rest()), 500);
+  }
+  put(s) {
+    if (this.dec.seen && this.dec.seen !== this.told) { this.told = this.dec.seen; this.send('tail:encoding', this.id, this.told); }
     if (s) this.emit(s);
   }
+  /** 기다리던 것까지 모두 */
+  drain() { clearTimeout(this.restTimer); if (this.dec && this.dec.rest) this.put(this.dec.rest(true)); this.flush(); }
 
   /** 빠르게 쌓이는 로그는 잠깐(80ms) 모아 한 번에 보낸다. 쉬다가 처음 온 줄은 바로 */
   emit(s) {
@@ -165,13 +159,13 @@ class TailSession {
     this.sentAt = Date.now();
     this.send('tail:data', this.id, s);
   }
-  info(msg) { this.flush(); this.send('tail:info', this.id, msg); }
+  info(msg) { this.drain(); this.send('tail:info', this.id, msg); }
 
   end(msg) {
     if (this.stopped) return;
     this.stopped = true;
     clearTimeout(this.timer);
-    this.flush();
+    this.drain();
     this.send('tail:end', this.id, msg || '');
     this.close();
   }
@@ -180,6 +174,7 @@ class TailSession {
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.flushTimer);
+    clearTimeout(this.restTimer);
     this.close();
   }
 

@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 원격 로그 실시간 보기 탭 (tail -F).
- * 파일 관리자에서 파일 우클릭 → "📜 실시간 보기" 로 연다.
+ * 파일 관리자에서 파일 우클릭 → "📺 실시간 보기" 로 연다.
  *  - 필터(일치하는 줄만, 앞뒤 줄도 함께), 강조 단어, ERROR/WARN 색, 일시정지(그동안 온 줄 수 표시)
  *  - 위로 스크롤하면 자동 스크롤을 멈추고 "▼ 새 줄 N개" 버튼
  *  - 🔔 고른 글자가 새로 나오면 알림. 켜 두면 다른 탭을 보고 있어도 다시 연결한다
@@ -20,7 +20,7 @@ class TailTab {
     this.profile = src.profile;
     this.path = src.path;
     this.raw = src.raw;
-    this.title = '📜 ' + (src.name || src.path.split('/').pop());
+    this.title = '📺 ' + (src.name || src.path.split('/').pop());
     this.tailId = 'tail' + (++tailSeq) + '_' + Date.now().toString(36);
     this.lines = [];
     this.base = 0;            // 오래되어 버린 줄 수 (줄 번호 = base + 자리)
@@ -59,6 +59,8 @@ class TailTab {
       [100, 500, 2000, 10000].map((n) => el('option', { value: n }, `마지막 ${n}줄`)));
     this.linesSel.value = String([100, 500, 2000, 10000].includes(this.initial) ? this.initial : 500);
     this.encSel = encodingSelect('auto', (v) => { this.encoding = v; this.restart(true); });
+    this.encSel.always = true; // 이 탭에는 대신 고를 ⋯ 더보기 가 없다
+    this.encSel.title = '로그의 한글 인코딩. "자동"은 줄마다 판단하므로 UTF-8 과 EUC-KR 이 섞여 있어도 읽힙니다. 그래도 깨지면 직접 고르세요.';
     this.countEl = el('span.muted.small');
     this.bellEl = el('button.linkish.small.hidden', { type: 'button', title: '마지막으로 나온 곳으로', onclick: () => this.toBell() });
     this.out = el('div.tail-out', { tabindex: 0 });
@@ -66,12 +68,14 @@ class TailTab {
     this.newBtn = el('button.btn.small.tail-new.hidden', { onclick: () => this.toBottom() });
     this.out.addEventListener('scroll', () => {
       const atEnd = this.out.scrollHeight - this.out.scrollTop - this.out.clientHeight < 30;
+      JsonView.hideChip(this.out);
       if (atEnd !== this.follow) { this.follow = atEnd; if (atEnd) { this.unseen = 0; this.drawNew(); } }
     });
     this.out.addEventListener('keydown', (e) => {
       if (e.key === ' ' && !e.ctrlKey) { e.preventDefault(); this.setPaused(!this.paused); }
       else if (e.key === 'End') { e.preventDefault(); this.toBottom(); }
     });
+    JsonView.watch(this.out, (e) => JsonView.underLog(this.out, e), () => this.profile);
     this.out.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const sel = String(window.getSelection() || '').trim();
@@ -80,6 +84,7 @@ class TailTab {
         sel && sel.length < 80 && { label: `"${sel.slice(0, 30)}" 로 필터`, action: () => { this.filter.value = sel; this.redraw(); } },
         sel && sel.length < 80 && { label: `"${sel.slice(0, 30)}" 강조`, action: () => { this.hl.value = [this.hl.value, sel].filter(Boolean).join(', '); this.redraw(); } },
         sel && sel.length < 80 && !/[\r\n]/.test(sel) && { label: `🔔 "${sel.slice(0, 30)}" 나오면 알리기`, action: () => this.setBell(sel) },
+        JsonView.menuItem(sel, JsonView.underLog(this.out, e), this.profile),
         '-',
         { label: '보이는 줄 모두 복사', action: () => api.call('clip:write', this.visibleLines().join('\n')) },
         { label: '💾 보이는 줄을 파일로 저장…', action: () => this.save() },

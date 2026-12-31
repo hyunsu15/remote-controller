@@ -8,9 +8,11 @@
 function rowScore(row, words) {
   if (!words.length) return 0;
   const name = row.name.toLowerCase(), tight = name.replace(/\s+/g, ''), rest = `${name} ${row.tag || ''} ${row.sub || ''} ${row.find || ''}`.toLowerCase();
+  const known = new Set((row.find || '').toLowerCase().split(/\s+/));
   let total = 0;
   for (const w of words) {
     if (name.startsWith(w)) total += 100;
+    else if (known.has(w)) total += 85; // "로그" 는 "프로그램" 보다 실시간 보기
     else if (name.includes(w) || tight.includes(w)) total += 70;
     else if (rest.includes(w)) total += 40;
     else if (hasWord(rest, w)) total += 25;
@@ -85,9 +87,33 @@ const Everywhere = {
     ['editorDraft', '편집기: 고치던 내용 임시 보관', 'draft 복구'], ['editorDiff', '편집기: 저장 전에 바뀐 줄 보기', 'diff'],
     ['autoLocal', '내 PC 폴더가 바뀌면 저절로 새로 고침', 'refresh 자동 갱신'], ['autoRemote', '터미널에서 명령을 실행하면 서버 파일 새로 고침', 'refresh 자동 갱신'],
     ['termLinks', '터미널의 파일:줄 을 Ctrl+클릭으로 열기', 'link stack trace 오류 줄'],
+    ['termJson', '터미널·로그의 JSON 에 [{ } 보기 좋게] 보이기', 'json 정렬 포맷 pretty format'],
     ['autoPw', '비밀번호가 만료되면 목록의 다른 것으로 바꾸기', 'password 암호 자동 변경'],
-    ['procCount', '실행 중인 스크립트 개수 표시', 'process 상태 줄'], ['procMark', '실행 중인 스크립트 표시와 저장 전 알림', 'process 점'], ['procSudo', '실행 중인 스크립트: 다른 계정 것은 sudo 로', 'process root'],
+    ['procCount', '서버에서 실행 중인 스크립트 개수 표시', 'process 상태 줄'], ['procMark', '실행 중인 스크립트 표시와 저장 전 알림', 'process 점'], ['procSudo', '실행 중인 스크립트: 다른 계정 것은 sudo 로', 'process root'],
   ],
+
+  /** 사람마다 다르게 부르는 말 [메뉴 이름, 함께 찾는 말] */
+  ALIAS: [
+    [/실시간 보기/, '로그 log tail 꼬리 보기 알림'], [/이전 버전|삭제한 파일/, '백업 복원 복구 되돌리기 살리기 지운 파일 backup restore undo'], [/한글 인코딩/, '한글 깨짐 깨져 깨진 글자 euc-kr cp949 utf-8 encoding charset'],
+    [/스크립트 실행/, '배치 sh script run'], [/실행 중인 스크립트/, '프로세스 ps kill 배치 sh process'], [/압축|풀기/, 'zip tar gz 7z unzip 압축 해제 archive'], [/비교/, 'diff compare 다른 점 차이'],
+    [/권한/, 'chmod permission 실행 권한'], [/최근 바뀐/, 'recent 변경 수정된 파일'], [/동기화/, 'sync 맞추기'], [/동시 입력/, 'broadcast 여러 서버 함께'], [/숨김/, 'hidden 점 파일 안 보임'],
+  ],
+  alias(where, name) { const s = `${where.split('›').slice(1).join(' ')} ${name}`; return this.ALIAS.filter(([re]) => re.test(s)).map((x) => x[1]).join(' '); },
+
+  /** 어느 서버의 비밀번호를 바꿀지: 보고 있는 서버, 없으면 고르게 */
+  changePw(a) {
+    if (a && a.kind === 'term') return PwChange.open(curTerm(a), { reason: 'manual' });
+    const now = a && a.profile && Profiles.byId(a.profile.id);
+    if (now && Profiles.isSSH(now)) return PwChange.forProfile(now);
+    const list = State.profiles.filter((p) => Profiles.isSSH(p));
+    return ListPick.open({ title: '🔑 어느 서버의 비밀번호를 바꿀까요?', placeholder: '서버 이름이나 주소', rows: list.map((p) => ({ icon: '🖥', name: p.name || p.host, sub: Profiles.who(p), run: () => PwChange.forProfile(p) })) });
+  },
+  /** 파일을 고르지 않고 "로그" 를 찾았을 때: 지금 폴더의 파일에서 고르게. 로그 같은 것과 최근에 바뀐 것부터 */
+  pickLog(pane) {
+    const log = (e) => /\.(log|out|err)(\.|$)|log/i.test(e.name), list = pane.entries.filter((e) => !e.isDir).sort((x, y) => log(y) - log(x) || (y.mtime || 0) - (x.mtime || 0));
+    return ListPick.open({ title: '📺 어느 파일을 실시간으로 볼까요?', placeholder: '파일 이름', note: `${pane.cwd} 의 ${list.length ? '파일입니다. 다른 폴더의 로그는 그 폴더를 연 다음 파일을 우클릭 → 실시간 보기' : '폴더에는 파일이 없습니다. 로그가 있는 폴더를 먼저 여세요.'}`,
+      rows: list.map((e) => ({ icon: '📄', name: e.name, sub: [fmtSize(e.size), e.mtime && fmtDate(e.mtime)].filter(Boolean).join(' · '), run: () => pane.tab.openTail(e) })) });
+  },
 
   /** 지금 보고 있는 파일 화면의 패널 (없으면 null) */
   pane() {
@@ -107,6 +133,7 @@ const Everywhere = {
     more('⚙ 환경 설정', () => Settings.open(), 'settings preferences 옵션');
     more('🔔 지난 알림', () => Notices.open(), '오류 에러 실패 기록 로그 error log notification history');
     more('단축키 보기·바꾸기', () => Help.open('keys'), 'keymap shortcut 키 변경');
+    more('🔑 서버 비밀번호 변경…', () => this.changePw(a), '비번 암호 바꾸기 password passwd change', '', State.profiles.some((p) => Profiles.isSSH(p)));
     app('app.help', () => Help.open());
     app('app.newServer', () => Profiles.edit(null));
     more('서버 추가·편집: 지금 서버', () => Profiles.edit(Profiles.byId(a.profile.id)), '서버 정보 수정', '', !!(a && a.profile && Profiles.byId(a.profile.id)));
@@ -115,10 +142,12 @@ const Everywhere = {
     app('app.reopenTab', () => App.reopenClosed(), !!App.closedStack.length);
     app('app.split', () => (App.split ? App.unsplit() : App.splitNew(App.active)), !!a);
     app('app.togglePanel', () => a.dock.toggleKey(), !!(a && a.dock));
+    app('app.newTerm', () => a.dock.newTerm(), !!(a && a.dock));
     app('app.reconnect', () => (a.dock ? a.dock.reconnect() : a.reconnect()), !!(a && a.reconnect));
     app('app.procs', () => Procs.open(a), Procs.can(a));
     more('⚡ 일괄 명령', () => App.openBatch(), '여러 서버 명령 batch');
-    more('📜 스크립트', () => App.openScripts(), '예약 배포 자동 실행 script');
+    more('📜 스크립트', () => App.openScripts(), '예약 배포 자동 실행 cron crontab 크론 스케줄 schedule script');
+    if (pane && !ed && pane.isRemote && pane.tab.isSSH && !pane.selected().some((e) => !e.isDir)) more('📺 로그 실시간 보기…', () => this.pickLog(pane), 'log tail 꼬리 보기');
     if (pane && !ed) {
       app('files.quickOpen', () => QuickOpen.open(pane));
       app('files.grep', () => ContentSearch.open(pane), !pane.isRemote || pane.tab.isSSH);
@@ -130,7 +159,7 @@ const Everywhere = {
     for (const [where, items, last] of this.menus(a, pane, ed)) this.flat(items, where, seen, last ? out : here);
     out.unshift(...here); // 지금 화면에서 할 수 있는 일부터
     for (const r of out) { const m = /^([^\p{L}\p{N}("]+)(.+)$/u.exec(r.name); if (m) { r.icon = m[1].trim(); r.name = m[2]; } }
-    for (const [k, name, find] of this.TOGGLES) out.push({ icon: '◐', name, find: find + ' 켜기 끄기 설정', state: Settings.get(k) ? '켜짐' : '꺼짐', stay: true, run: () => Settings.set(k, !Settings.get(k)) });
+    for (const [k, name, find] of this.TOGGLES) out.push({ icon: '◐', name, find: find + ' 켜기 끄기 설정', state: Settings.get(k) ? '켜짐' : '꺼짐', stay: true, set: k, run: () => Settings.set(k, !Settings.get(k)) });
     return out;
   },
 
@@ -154,7 +183,7 @@ const Everywhere = {
       const m = /^([^\p{L}\p{N}("]*)(.*)$/u.exec(it.label), name = m[2].trim(), id = name.replace(/[\s….]/g, '') + (/›/.test(where) ? where : '');
       if (!name || seen.has(id)) continue;
       seen.add(id);
-      out.push({ icon: m[1].trim() || '⚙', name, sub: where, key: it.key, run: it.action });
+      out.push({ icon: m[1].trim() || '⚙', name, sub: where, key: it.key, find: this.alias(where, name), run: it.action });
     }
   },
 
@@ -215,7 +244,8 @@ const Everywhere = {
         for (const e of index) { let n = 0; for (const t of toks) { const s = scoreOf(e, t); if (s < 0) { n = -1; break; } n += s; } if (n >= 0) hit.push([n - e.lrel.length * 0.3 - (e.d ? 5 : 0), e]); }
         return hit.sort((a, b) => b[0] - a[0]).slice(0, 200).map(([, e]) => ({ icon: e.d ? '📁' : '📄', name: e.rel.split(/[\\/]/).pop(), sub: e.rel, file: e, run: () => this.openFile(pane, e) }));
       }
-      return src[kind].map((r) => [rowScore(r, words), r]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0] || !!a[1].dim - !!b[1].dim).map((x) => x[1]);
+      // 켜고 끄는 설정은 하는 일보다 아래에: "비밀번호" 를 치고 Enter 했는데 설정이 꺼지지 않게
+      return src[kind].map((r) => [rowScore(r, words), r]).filter((x) => x[0] >= 0).map(([n, r]) => [r.stay ? n - 100 * Math.max(1, words.length) : n, r]).sort((a, b) => b[0] - a[0] || !!a[1].dim - !!b[1].dim).map((x) => x[1]);
     };
     const draw = (keep) => {
       const words = wordsOf(input.value), was = shown[st.active];
@@ -247,7 +277,13 @@ const Everywhere = {
     const choose = async (e) => {
       const r = shown[st.active];
       if (!r) return;
-      if (r.stay) { r.run(); src.acts = this.acts(); const i = st.active; draw(); st.active = i; return mark(); } // 켜고 끄기: 창을 닫지 않는다
+      if (r.stay) { // 켜고 끄기: 창을 닫지 않고, 무엇이 바뀌었는지 알린다
+        const again = () => { src.acts = this.acts(); if (!list.isConnected) return; const i = st.active; draw(); st.active = i; mark(); };
+        const on = r.state !== '켜짐';
+        r.run(); again();
+        toastActs(`설정을 ${on ? '켰습니다' : '껐습니다'}: ${r.name}`, [['되돌리기', () => { Settings.set(r.set, !on); again(); }]], 'info', 7000);
+        return;
+      }
       closeFn(null);
       if (r.file && e && e.ctrlKey) return this.openFile(pane, r.file, true);
       return r.run();

@@ -222,6 +222,7 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
         if (to) to.focus();
         return;
       }
+      if (t.modalKey && t.modalKey(e)) return; // 창의 Enter(기본 버튼)·Esc(닫기) 대신 그 칸이 처리
       if (e.key === 'Escape' && dismissable) { e.preventDefault(); e.stopPropagation(); dismiss(); return; }
       if (e.key === 'Enter' && !e.isComposing && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'BUTTON') {
         const prim = buttons.findIndex((b) => b.primary);
@@ -247,6 +248,12 @@ function modal({ title, body, buttons = [{ label: '확인', value: true, primary
     setTimeout(() => { const to = home(); if (!to) return; to.focus(); if (to === first && first.select) first.select(); }, 0);
     onOpen && onOpen(box, close);
   });
+}
+
+/** 파일 경로 복사 (여러 개면 한 줄에 하나씩) */
+async function copyPaths(...paths) {
+  await api.call('clip:write', paths.join('\n'));
+  toast(paths.length > 1 ? `경로 ${paths.length}개를 복사했습니다.` : '경로를 복사했습니다.', 'info', 1200);
 }
 
 async function promptText(title, label, value = '', opts = {}) {
@@ -424,8 +431,8 @@ function encodingSelect(value, onchange) {
   }, autoOpt, State.encodings.map((e) => el('option', { value: e.id }, e.label)));
   s.value = value || 'auto';
   let found = null;
-  s.sync = () => { if (s.wrap) s.wrap.classList.toggle('hidden', s.value === 'auto' && (!found || found === 'utf8')); };
-  s.setDetected = (d) => { found = d; autoOpt.textContent = d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; s.sync(); };
+  s.sync = () => { if (s.wrap) s.wrap.classList.toggle('hidden', !s.always && s.value === 'auto' && (!found || found === 'utf8')); };
+  s.setDetected = (d) => { found = d; autoOpt.textContent = d === 'mixed' ? '자동 (UTF-8 · EUC-KR 섞임)' : d ? `자동 (${encLabel(d).replace(' (MS949)', '')})` : '자동 감지'; s.sync(); };
   /** ⋯ 더보기 에 넣는 항목 */
   s.menuItem = () => ({
     label: `한글 인코딩: ${s.selectedOptions[0].textContent}`,
@@ -482,8 +489,9 @@ class AutoReconnect {
     this.pending = false;
     this.cancelBtn = el('button.btn.small.hidden', { type: 'button', title: '이번 자동 연결을 멈춥니다', onclick: () => this.stop(true) }, '자동 연결 취소');
   }
-  /** 보고 있지 않아도 바로 다시 연결할지: 로그에서 글자를 지켜보는 탭 */
-  get visible() { return !!this.tab.keepAwake || !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
+  /** 보고 있지 않아도 바로 다시 연결할지: 로그에서 글자를 지켜보는 탭, 이 서버의 파일을 편집기에서 고치는 중 */
+  get visible() { return !!this.tab.keepAwake || this.editing || !!this.tab.el && this.tab.el.isConnected && this.tab.el.offsetParent !== null; }
+  get editing() { const a = App.active; return !!a && a.kind === 'edit' && this.tab instanceof FilesTab && a.profile.id === this.tab.profile.id; }
   clear() { clearTimeout(this.timer); clearInterval(this.tick); this.timer = this.tick = null; }
   /** byUser: 사용자가 취소 */
   stop(byUser) {

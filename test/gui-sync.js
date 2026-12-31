@@ -77,7 +77,7 @@ T.run(async ({ win, js, until, quiet, sleep, toasts, menu, shot, check }) => {
     const top = await js(`[...[...document.querySelectorAll('.tabview.active .toolbar.has-view')].find(t => t.offsetParent).querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
     check('맨 위 줄은 그대로', top.join() === '🗂 파일,⌨ 터미널,⟳,🔍 이름으로 찾기,⋯ 파일 더보기', top);
     const termBar = await js(`[...[...App.active.dock.term.el.querySelectorAll('.toolbar')].find(t => t.offsetParent && !t.classList.contains('has-view')).querySelectorAll('button, select')].filter(b => b.offsetParent).map(b => b.textContent.trim())`);
-    check('터미널 줄은 [터미널도 이 폴더로 이동][터미널 더보기]만', termBar.join() === '📂 터미널도 이 폴더로 이동,⋯ 터미널 더보기', termBar);
+    check('터미널 줄은 [새 터미널][터미널도 이 폴더로 이동][터미널 더보기]만', termBar.join() === '＋ 새 터미널,📂 터미널도 이 폴더로 이동,⋯ 터미널 더보기', termBar);
     const tools = (p) => js(`(() => { const e = App.active.dock.files.${p}; return [e.head, e.tools].map(x => [...x.querySelectorAll('button')].filter(b => b.offsetParent && getComputedStyle(b).visibility === 'visible' && !b.closest('.path-box')).map(b => b.textContent).join(' ')).join(' | '); })()`);
     const t0 = [await tools('local'), await tools('remote')];
     check('패널 버튼 (고르기 전)', /^← → ↑ ⟳ ★ \| ＋ 새로 만들기 [^ ]*\s?업로드[^ ]*( ▶)?$/.test(t0[0]) && /^← → ↑ ⟳ ★ \| ＋ 새로 만들기 .*다운로드$/.test(t0[1]), t0);

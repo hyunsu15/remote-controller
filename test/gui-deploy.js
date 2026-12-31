@@ -94,7 +94,7 @@ T.run(async ({ win, js, until, quiet, btn, title, shot, check }) => {
   check('폴더와 명령이 두 줄로', await js(`${area}.value`) === `@local cd ${local}\n@local echo 빌드`, await js(`${area}.value`));
 
   // 문법 오류·없는 파일은 접속 전에
-  const run = () => click('.sc-actions .btn', '서버에서 실행');
+  const run = () => click('.sc-actions .btn', '에서 실행'); // 한 대면 그 서버 이름
   await type('ls\n@upload x'); await run(); await until(`document.querySelector('.toast.error')`); check('문법 오류: 줄 번호, 접속 안 함', /2번째 줄/.test(await toasts()) && await terms() === 0, await toasts()); await clear();
   await type(`@upload ${path.join(local, '없음')} => /www`); await run(); await until(`document.querySelector('.toast.error')`); check('없는 파일도 접속 전에', /없습니다/.test(await toasts()) && await terms() === 0, await toasts()); await clear();
 

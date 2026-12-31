@@ -36,17 +36,10 @@ class LocalTerm extends TerminalTab {
     const set = this.reBtn.setState;
     this.reBtn.setState = (st) => { set(st); this.reBtn.textContent = '⟳ 다시 열기'; this.reBtn.title = `셸을 다시 엽니다 (${Keys.label('app.reconnect')})`; };
     this.reBtn.setState('connecting');
-    // 탭은 한 번만 만들고 글자만 고친다 (누르는 사이 다시 그려 클릭을 놓치지 않게)
+    this.group.makeTab(this, () => this.tabItems());
     this.shellEl = el('span.lt-shell'); // 자리가 모자라면 숨기고 폴더 이름만 남긴다
     this.dirEl = el('span');
-    this.nameEl = el('span.lt-name', this.shellEl, this.dirEl);
-    this.tagEl = el('span.lt-tag.hidden');
-    this.tabEl = el('div.lt-tab',
-      el('button.lt-pick', { type: 'button', role: 'tab', onclick: () => this.group.activate(this) }, this.nameEl, this.tagEl),
-      el('button.lt-x', { type: 'button', title: '이 터미널 끝내기', onclick: () => this.group.askClose(this) }, '✕'));
-    this.tabEl.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // 가운데 단추의 자동 스크롤 막기
-    this.tabEl.addEventListener('auxclick', (e) => { if (e.button === 1) this.group.askClose(this); });
-    this.tabEl.addEventListener('contextmenu', (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, this.tabItems()); });
+    this.nameEl.append(this.shellEl, this.dirEl);
   }
 
   get shell() { return (LocalShells.list || []).find((s) => s.id === this.shellId); }
@@ -198,22 +191,16 @@ class LocalTerm extends TerminalTab {
 api.on('localterm:busy', (id, on) => { const t = TermRegistry.get(id); if (t && t.setRunning) t.setRunning(on); });
 
 /** 터미널 탭 묶음. 툴바: [탭…][＋ 새 터미널][▾] … [◫ 나란히][⋯] */
-class LocalTerms {
+class LocalTerms extends TermDeck {
   constructor(dock, onState) {
+    super('pcTermSplit');
     this.dock = this.link = dock;
     this.onState = onState;
     this.kind = 'term';
-    this.terms = [];
-    this.active = null;
-    this.split = null; // [왼쪽, 오른쪽]
-    this.uses = 0;
     this.retry = { onShow() {} }; // 끊길 일이 없어 자동 재연결도 없다 (Dock 이 부름)
     this.newBtn = el('button.btn.small.lt-add', { type: 'button', onclick: () => this.add() });
     this.pickBtn = el('button.btn.small.lt-pickshell', { type: 'button', title: '셸을 골라 새 터미널 열기', onclick: (e) => this.shellMenu(e.currentTarget) }, '▾');
-    this.splitBtn = el('button.btn.small', { type: 'button', onclick: () => this.toggleSplit() });
     this.linkBox = el('span.inline.link-tools.hidden');
-    this.tabs = el('div.lt-tabs', { role: 'tablist' });
-    this.tabs.addEventListener('wheel', (e) => { if (e.deltaY && !e.ctrlKey) { e.preventDefault(); this.tabs.scrollLeft += e.deltaY; } }, { passive: false });
     this.reBox = el('span.lt-re');
     this.bar = el('div.toolbar.compact.lt-bar',
       el('span.panel-title', { title: '끌어서 파일과 위/아래 자리 바꾸기' }, '⠿', el('span.pt-name', ' ⌨ 터미널')),
@@ -221,18 +208,6 @@ class LocalTerms {
       this.room = el('span.spacer'),
       this.linkBox, this.splitBtn,
       moreBtn('터미널', (btn) => this.moreItems(btn)));
-    this.handle = el('div.splitter-v.inner.lt-handle.hidden', { title: '끌어서 두 터미널의 폭 조절' });
-    makeSplitter(this.handle, {
-      cursor: 'col-resize',
-      onMove: (_dx, _dy, ev) => {
-        const r = this.panes.getBoundingClientRect();
-        this.ratio = Math.min(0.85, Math.max(0.15, (ev.clientX - r.left) / r.width));
-        localStorage.setItem('pcTermSplit', String(this.ratio));
-        this.layout();
-      },
-    });
-    this.ratio = parseFloat(localStorage.getItem('pcTermSplit')) || 0.5;
-    this.panes = el('div.lt-panes', this.handle);
     this.el = el('div.term-panel', this.bar, this.panes);
     this.ro = new ResizeObserver(() => { this.fitBar(); this.reveal(); });
     this.ro.observe(this.bar);
@@ -242,14 +217,13 @@ class LocalTerms {
   get state() { return this.active ? this.active.state : 'connecting'; }
   get cwd() { return this.active ? this.active.cwd : null; }
   get term() { return this.active.term; }
-  doFit() { for (const t of this.split || [this.active]) if (t) t.doFit(); }
   focusMain() { if (this.active) this.active.focusMain(); }
   applySettings() { for (const t of this.terms) t.applySettings(); }
   askReconnect() { return this.active && this.active.askReconnect(); }
   onShow() {
     if (!this.terms.length) return this.add(this.dock.takeStartDir());
     this.layout();
-    this.active.onShow();
+    this.active.showTerm();
   }
 
   /** 실행 중인 명령이 있으면 모두 끝내도 되는지 한 번만 묻는다 */
@@ -284,89 +258,23 @@ class LocalTerms {
 
   add(dir, shell) { const t = this.make(dir, shell); this.activate(t); return t; }
 
-  /** t 를 활성으로. 나란히 보는 중에 다른 탭을 고르면 보던 쪽 자리에 들어온다 */
-  activate(t, focus = true) {
-    if (!this.terms.includes(t)) return;
-    if (t !== this.active) {
-      if (this.split && !this.split.includes(t)) this.split[Math.max(0, this.split.indexOf(this.active))] = t;
-      this.active = t;
-      t.used = ++this.uses;
-      this.layout();
-      this.reveal();
-    }
-    if (focus) t.onShow();
-  }
-
   async askClose(t) {
     if (!(await t.okToKill('터미널 끝내기', '끝내기')) || !this.terms.includes(t)) return;
     if (this.terms.length === 1) return this.dock.closeAll(); // 마지막이면 터미널 칸을 접는다
     this.remove(t);
   }
 
-  /** 묶음에서 빼고 셸을 끝낸다. 나란히 보던 중이면 남은 쪽 하나로 */
-  remove(t) {
-    const i = this.terms.indexOf(t);
-    if (i < 0) return;
-    const hadFocus = t.el.contains(document.activeElement) || t.tabEl.contains(document.activeElement);
-    const left = this.split && this.split.includes(t) ? this.split.find((x) => x !== t) : null;
-    this.terms.splice(i, 1);
-    if (left) this.split = null;
-    if (this.active === t) this.active = left || this.recent();
-    t.el.remove();
-    t.onClose().catch(() => {});
-    this.layout();
-    // 다른 곳(파일 목록 등)에서 일하던 중이면 커서는 그대로
-    if (this.dock.visible('term')) { if (hadFocus || document.activeElement === document.body) this.active.onShow(); else this.doFit(); }
-    this.onState();
-  }
-
-  /** 가장 최근에 본 터미널 (except 말고) */
-  recent(except) { return this.terms.filter((x) => x !== except).sort((a, b) => (b.used || 0) - (a.used || 0))[0] || null; }
-
-  /** ◫ 두 개를 나란히 ↔ 하나로. 하나뿐이면 새로 열어 오른쪽에 */
-  toggleSplit() {
-    if (this.split) { this.split = null; this.layout(); return this.active.onShow(); }
-    const cur = this.active, other = this.recent(cur);
-    if (!other) {
-      const t = this.make();
-      this.split = [cur, t];
-      return this.activate(t);
-    }
-    this.split = [cur, other].sort((a, b) => this.terms.indexOf(a) - this.terms.indexOf(b)); // 탭 순서대로
-    this.layout();
-    cur.onShow();
-  }
+  remove(t) { if (super.remove(t)) this.onState(); }
+  drop(t) { t.el.remove(); t.onClose().catch(() => {}); }
+  onScreen() { return this.dock.visible('term'); }
 
   /* ---------- 그리기 ---------- */
-  layout() {
-    const sp = this.split;
-    this.panes.classList.toggle('split', !!sp);
-    this.handle.classList.toggle('hidden', !sp);
-    for (const t of this.terms) {
-      const at = sp ? sp.indexOf(t) : t === this.active ? 0 : -1;
-      t.el.classList.toggle('show', at >= 0);
-      t.el.classList.toggle('active', t === this.active);
-      t.el.style.order = at === 1 ? 2 : 0;
-      t.el.style.flex = sp && at >= 0 ? `${at ? 1 - this.ratio : this.ratio} 1 0` : '';
-    }
-    this.draw();
-  }
-
   draw() {
-    const seen = new Map(), many = this.terms.length > 1;
-    for (const t of this.terms) {
-      const n = (seen.get(t.label) || 0) + 1;
-      seen.set(t.label, n);
-      t.drawTab(n);
-      t.tabEl.classList.toggle('active', t === this.active);
-      t.tabEl.classList.toggle('in-split', !!this.split && this.split.includes(t));
-      t.tabEl.firstChild.setAttribute('aria-selected', String(t === this.active));
-    }
+    const many = this.terms.length > 1;
+    this.drawTabs();
     const key = Keys.label('app.newTerm'), sk = termSplitKey();
     this.newBtn.textContent = many ? '＋' : '＋ 새 터미널';
     this.newBtn.title = `터미널을 하나 더 엽니다 — 지금 고른 패널의 폴더에서${key ? ` (${key})` : ''}`;
-    this.splitBtn.textContent = this.split ? '◫ 하나로 보기' : '◫ 나란히';
-    this.splitBtn.classList.toggle('on', !!this.split);
     this.splitBtn.title = (this.split ? '고른 터미널만 크게 봅니다 — 다른 터미널은 탭에 그대로 있습니다' : many ? '터미널 두 개를 좌우로 나란히 봅니다' : '터미널을 하나 더 열어 좌우로 나란히 봅니다') + (sk ? ` (터미널에서 ${sk})` : '');
     const re = this.active && this.active.reBtn;
     if (re && this.reBox.firstChild !== re) this.reBox.replaceChildren(re);
@@ -378,14 +286,6 @@ class LocalTerms {
     if (!this.bar.clientWidth) return;
     this.bar.classList.remove('narrow');
     this.bar.classList.toggle('narrow', this.room.clientWidth < 4); // 빈 자리가 없으면 탭이 줄어들기 시작한 것
-  }
-
-  /** 고른 탭이 보이게 (탭이 많아 옆으로 밀려 있을 때) */
-  reveal() {
-    if (!this.active) return;
-    const t = this.active.tabEl.getBoundingClientRect(), b = this.tabs.getBoundingClientRect();
-    if (t.left < b.left) this.tabs.scrollLeft -= b.left - t.left;
-    else if (t.right > b.right) this.tabs.scrollLeft += t.right - b.right;
   }
 
   /* ---------- 메뉴 ---------- */
@@ -403,7 +303,7 @@ class LocalTerms {
   moreItems(btn) {
     const L = this.dock, dock = L.menuItems('term'), t = this.active;
     return [
-      L.both && this.bar.classList.contains('narrow') && { label: '📂 터미널도 이 폴더로 이동', action: () => L.termCd(L.filesDir()) },
+      ...(L.both && this.bar.classList.contains('narrow') ? [['a', '왼쪽'], ['b', '오른쪽']].map(([k, n]) => ({ label: `📂 ${n} 폴더로 이동`, key: (L.dirOf(k) || '').split(/[\\/]/).filter(Boolean).pop() || '', action: () => L.termCd(L.dirOf(k)) })) : []),
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => t.find.open() },
       { label: '이 터미널의 셸 바꾸기', sub: t.shellItems() },
       { label: '⟳ 새로 시작', key: Keys.label('app.reconnect'), action: () => t.askReconnect() },
@@ -423,17 +323,27 @@ class LocalTerms {
 
 /** 💻 내 PC 탭의 파일 ↔ 터미널 결합. 파일 쪽 폴더 = 지금 활성인 패널(왼쪽/오른쪽)의 폴더 */
 class LocalDock extends Dock {
-  constructor(host) { super(host, 'term'); }
+  constructor(host) {
+    super(host, 'term');
+    // 폴더가 둘이므로 어느 쪽으로 옮길지 바로 고른다 (서버 화면은 버튼 하나)
+    const side = (k, label) => el('button.btn.small', { type: 'button', dataset: { side: k }, onclick: () => this.termCd(this.dirOf(k)), onmouseenter: (e) => { e.currentTarget.title = this.sideTitle(k); }, title: this.sideTitle(k) }, label);
+    this.cdSides = { a: side('a', '◀ 왼쪽'), b: side('b', '오른쪽 ▶') };
+    this.cdBtn = el('span.cd-sides', el('span.muted.small', '📂 이 폴더로'), el('span.cd-pair', this.cdSides.a, this.cdSides.b));
+  }
   makeTerm(opts) { return new LocalTerms(this, opts.onState); }
 
-  filesDir() {
-    const d = this.host.activePane && this.host.activePane.cwd;
+  filesDir() { return this.realDir(this.host.activePane); }
+  /** 왼쪽(a) · 오른쪽(b) 패널에 열린 폴더 */
+  dirOf(k) { return this.realDir(this.host[k]); }
+  realDir(pane) {
+    const d = pane && pane.cwd;
     return !d || d === '::drives' || /^\\\\[^\\]+\\?$/.test(d) ? null : d; // 드라이브 목록·공유 목록은 폴더가 아님
   }
   takeStartDir() { const d = this.pendingCd; this.pendingCd = null; return d; }
 
   get paneName() { return '고른 패널'; }
-  cdTitle() { const d = this.filesDir(); return `지금 고른 패널에 열린 폴더로 터미널을 한 번 옮깁니다${d ? '\n' + d : ''}\n${FOLLOW_TIP}`; }
+  cdTitle() { return ''; }
+  sideTitle(k) { const d = this.dirOf(k); return `${k === 'a' ? '왼쪽' : '오른쪽'} 패널에 열린 폴더로 터미널을 한 번 옮깁니다${d ? '\n' + d : ''}\n${FOLLOW_TIP}`; }
 
   syncView() {
     super.syncView();
@@ -442,6 +352,7 @@ class LocalDock extends Dock {
     this.viewBtns.term.title = (this.visible('term') ? '터미널 숨기기 — 실행 중인 명령은 계속됩니다' : this.panel ? '터미널 보이기 — 숨겨 둔 터미널이 그대로 나옵니다' : '터미널 보이기 — 지금 고른 패널의 폴더에서 ' + (PC.win ? 'PowerShell · cmd · Git Bash' : '셸(zsh, bash 등)을 엽니다')) + ` (${key})`;
     this.viewBtns.term.classList.toggle('connected', !!this.panel && this.panel.terms.some((t) => t.state === 'open'));
     if (this.panel) this.panel.fitBar();
+    if (App.active && App.active.dock === this) Dock.drawBar(); // 설명을 바꿨으므로 한 번 더
   }
 
   menuItems() {

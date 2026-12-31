@@ -234,7 +234,7 @@ const Profiles = {
     const rank = { closed: 1, connecting: 2, open: 3 };
     for (const t of App.tabs) {
       if (!t.profile) continue;
-      for (const st of [t.state, t.dock && t.dock.panel && t.dock.panel.state]) {
+      for (const st of [tabState(t), t.dock && tabState(t.dock.panel)]) {
         if ((rank[st] || 0) > (rank[best.get(t.profile.id)] || 0)) best.set(t.profile.id, st);
       }
     }
@@ -284,7 +284,7 @@ const Profiles = {
     const STATE = { open: '연결됨', connecting: '연결 중', closed: '끊김' };
     const what = (t) => {
       const d = t.dock, side = d && d.hostHidden && d.panel ? d.panel : t;
-      return [d ? NAME[d.both ? 'both' : d.visible('term') ? 'term' : 'files'] : '', STATE[side.state], t === App.active ? '보는 중' : ''].filter(Boolean).join(' · ');
+      return [d ? NAME[d.both ? 'both' : d.visible('term') ? 'term' : 'files'] : '', STATE[tabState(side)], t === App.active ? '보는 중' : ''].filter(Boolean).join(' · ');
     };
     const def = Settings.get('openMode');
     return [
@@ -412,6 +412,7 @@ const Profiles = {
     const pw = el('input.input', { type: 'password' });
     const save = el('input', { type: 'checkbox', checked: !!this.wantSave.get(p.id) });
     const user = this.noUser(p) && this.userInput(), needPw = !this.hasSecret(p), L = this.loginLabels(p);
+    let blank = false;
     const v = await modal({
       title: `${p.name || p.host} ${user ? '로그인' : L.pw}`,
       body: el('div',
@@ -419,7 +420,12 @@ const Profiles = {
         !needPw ? null : [el('div.field-label', user ? L.pw : `${isCloud(p) ? this.fullAddr(p) : (p.username ? p.username + '@' : '') + p.host} 의 ${L.pw}`), pwField(pw)],
         !needPw ? null : p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ` 접속되면 이 ${L.pw} 저장 (이 PC 에 암호화)`)),
       buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }),
-        validate: () => !user || !!user.value.trim() || fieldError(user, `${L.userObj} 입력하세요.`) }],
+        validate: () => {
+          if (user && !user.value.trim()) return fieldError(user, `${L.userObj} 입력하세요.`);
+          // 비워 두고 Enter 를 누르면 "거부"만 나온다. 비밀번호가 없는 서버도 있으므로 두 번째는 그대로 연결한다
+          if (needPw && !pw.value && !blank && (this.isSSH(p) || p.protocol === 's3')) { blank = true; return fieldError(pw, `${L.pw} 칸이 비어 있습니다. 비밀번호 없이 로그인하는 서버면 [연결]을 한 번 더 누르세요.`); }
+          return true;
+        } }],
     });
     if (!v) return null;
     if (!needPw) return this.saveIfOk(p, { username: user.value.trim() });
@@ -713,7 +719,8 @@ const Profiles = {
     const pwRow = row('비밀번호', pwField(f.password, { reveal: p.has_password ? canReveal('profile') : null }),
       p.has_password ? el('label.check', f.clearPw, ' 저장된 비밀번호 삭제') : null);
     const listRow = row('비밀번호 목록', f.pwBox,
-      '접속할 때 위에서부터 차례로 시도하고, 성공한 비밀번호를 기억해 다음 접속 때 가장 먼저 씁니다. 비밀번호가 바뀌면 여기에 새로 추가만 하면 됩니다.');
+      '접속할 때 위에서부터 차례로 시도하고, 성공한 비밀번호를 기억해 다음 접속 때 가장 먼저 씁니다. 비밀번호가 바뀌면 여기에 새로 추가만 하면 됩니다.' +
+      (!Settings.get('autoPw') ? '' : ' 서버가 "비밀번호가 만료됐다"고 하면 서버의 비밀번호도 이 목록의 다른 것으로 바꿉니다. 원하지 않으면 ⚙ 설정 → 보안 에서 끌 수 있습니다.'));
     const syncPw = () => {
       const multi = multiPw(), key = byKey();
       keyRow.style.display = ppRow.style.display = key ? '' : 'none';

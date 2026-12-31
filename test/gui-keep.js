@@ -49,5 +49,5 @@ T.run(async ({ win, js, until, quiet, sleep, btn, title, body, toasts, clear, sh
   // 일괄 명령
   await js(`App.openBatch(); true`); await quiet(); await js(`(() => { const t = App.active; t.hosts.allBtn.click(); t.cmd.value = 'uptime'; t.run(); return true; })()`); await until(`document.querySelector('.bcard')`); await clear(); await js(`App.closeTab(App.active); true`); await until(`!App.tabs.length`);
   await until(`/일괄 실행 완료/.test(document.querySelector('#toasts').textContent)`, 20000); await js(`[...document.querySelectorAll('#toasts button')].find((b) => b.textContent === '결과 보기').click(); true`); await quiet();
-  check('닫은 뒤에 끝나도 결과를 볼 수 있음', await js(`document.querySelectorAll('.bcard').length`) === 1 && !/실행 중|대기/.test(await js(`document.querySelector('.bcard').textContent`)) && /개 서버에서 실행/.test(await js(`App.active.runBtn.textContent`)) && await js(`App.active.cmd.value`) === 'uptime', await js(`document.querySelector('.batch-view').textContent`)); await shot('06-batch');
+  check('닫은 뒤에 끝나도 결과를 볼 수 있음', await js(`document.querySelectorAll('.bcard').length`) === 1 && !/실행 중|대기/.test(await js(`document.querySelector('.bcard').textContent`)) && /운영 에서 실행/.test(await js(`App.active.runBtn.textContent`)) && await js(`App.active.cmd.value`) === 'uptime', await js(`document.querySelector('.batch-view').textContent`)); await shot('06-batch');
 });

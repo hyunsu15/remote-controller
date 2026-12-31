@@ -51,11 +51,13 @@ class TerminalTab {
   /**
    * opts.embedded: 파일 탭에 붙는 터미널 패널 (탭 목록에 안 나옴)
    * opts.link: 파일과 묶어 주는 Dock
+   * opts.deck: 이 터미널이 들어갈 묶음 (ServerTerms. 처음 연 터미널은 스스로 만든다: this.deck)
    * opts.onOpen: 연결될 때마다 호출, opts.onState: 상태 변경 알림
    */
   constructor(profile, opts = {}) {
     this.opts = opts;
     this.embedded = !!opts.embedded;
+    this.deck = null;
     this.link = opts.link || null;
     this.kind = 'term';
     this.profile = profile;
@@ -69,12 +71,17 @@ class TerminalTab {
     this.build();
   }
 
+  /** 이 터미널이 든 묶음, 묶음의 첫 터미널(탭·툴바의 주인), 그 탭에서 지금 보는 터미널인지 */
+  get group() { return this.deck || this.opts.deck || null; }
+  get root() { return this.opts.deck ? this.opts.deck.main : this; }
+  get isCur() { const g = this.group; return !g || g.active === this; }
+
   build() {
     this.status = el('span.status.connecting', '연결 중…');
     this.encSel = encodingSelect(this.encoding, (v) => this.setEncoding(v));
     this.scriptChip = el('span.script-chip.hidden');
     this.scriptStop = el('button.btn.small.danger.hidden', { title: '스크립트 중지', onclick: () => this.termId && api.call('term:stopScript', this.termId) }, '■ 중지');
-    const E = this.embedded;
+    const E = this.embedded, extra = !!this.opts.deck;
     this.reBtn = reconnectBtn(() => this.askReconnect(), E, true);
     this.retry = new AutoReconnect(this, (st) => {
       if (st.left) this.setStatus('closed', `연결 끊김 · ${st.left}초 후 다시 연결`);
@@ -82,24 +89,31 @@ class TerminalTab {
       else if (st.cancelled) { this.setStatus('closed', '연결 끊김'); this.term.write('\x1b[90m[자동 연결을 취소했습니다. Enter 를 누르면 다시 연결합니다.]\x1b[0m\r\n'); }
     });
     // 파일과 묶인 경우 📂 터미널을 이 폴더로 · 🔗 따라가기 (Dock 이 채움)
-    this.linkBox = el('span.inline.link-tools.hidden');
+    this.linkBox = extra ? this.root.linkBox : el('span.inline.link-tools.hidden');
+    this.pwChip = el('button.btn.small.pw-chip.hidden', { onclick: () => PwChange.open(this, { reason: 'warn' }) });
+    this.box = el('div.term-box');
+    this.toolsA = el('span.term-tools', this.status, this.reBtn, this.retry.cancelBtn, this.scriptChip, this.scriptStop, this.pwChip);
+    this.toolsB = el('span.term-tools', labeledEnc(this.encSel));
+    if (!this.isLocal) this.pane = el('div.lt-pane.srv-pane', this.box);
+    if (!this.isLocal && !extra) this.deck = new ServerTerms(this);
     if (!E) this.link = this.dock = new Dock(this, 'files');
-    this.el = el(E ? 'div.term-panel' : 'div.tabview.term-view',
+    this.el = extra ? this.pane : el(E ? 'div.term-panel' : 'div.tabview.term-view',
       el('div.toolbar' + (E ? '.compact' : ''),
         E ? el('span.panel-title', { title: '끌어서 파일과 위/아래 자리 바꾸기' }, '⠿', el('span.pt-name', ' ⌨ 터미널')) : null,
-        this.status,
-        this.reBtn, this.retry.cancelBtn,
-        this.scriptChip, this.scriptStop,
-        this.pwChip = el('button.btn.small.pw-chip.hidden', { onclick: () => PwChange.open(this, { reason: 'warn' }) }),
+        this.deck && this.deck.strip,
+        this.toolsA,
         el('span.spacer'),
         this.linkBox,
         this.bcBtn = el('button.btn.small.on.hidden', { title: '여러 터미널에 같은 입력을 보내는 중 — 눌러서 바꾸거나 끄기', onclick: (e) => this.bcMenu(e.currentTarget) }),
-        labeledEnc(this.encSel),
+        this.deck && this.deck.splitBtn,
+        this.toolsB,
         moreBtn('터미널', (btn) => this.moreItems(btn))),
       this.tipEl = this.buildTip(),
-      this.box = el('div.term-box'),
+      this.deck ? this.deck.panes : this.box,
       // 같은 서버 파일 관리자 패널 (파일 탭의 터미널 패널과 같은 Dock)
       ...(this.dock ? [this.dock.split, this.dock.wrap] : []));
+    if (this.isLocal) this.pane = this.el;
+    if (!this.isLocal) this.box.addEventListener('focusin', () => this.group.activate(this, false)); // 나란히 볼 때 누른 쪽이 지금 터미널
     if (this.dock) this.dock.attach();
 
     this.term = new Terminal({
@@ -119,9 +133,9 @@ class TerminalTab {
         else if (d === '\x1b' && this.retry.pending) this.retry.stop(true);
         return;
       }
-      if (!this.embedded && App.broadcast.has(this)) {
+      if (this.broadcasting) {
         this.suggest.onInput(d);
-        for (const t of App.broadcast) if (t.termId && t.state === 'open') { AutoRefresh.typed(t, d); api.termWrite(t.termId, d); }
+        for (const t of [...App.broadcast].map(curTerm)) if (t.termId && t.state === 'open') { AutoRefresh.typed(t, d); api.termWrite(t.termId, d); }
         return;
       }
       if (this.termId) {
@@ -133,6 +147,7 @@ class TerminalTab {
     this.suggest = new TermSuggest(this);
     this.find = new TermFind(this);
     TermLinks.attach(this);
+    JsonView.attach(this);
     this.watchCwd();
     this.term.onResize(({ cols, rows }) => { if (this.termId) api.termResize(this.termId, cols, rows); });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
@@ -148,25 +163,35 @@ class TerminalTab {
     this.box.addEventListener('contextmenu', (e) => { e.preventDefault(); this.rightClick(e); });
     this.ro = new ResizeObserver(() => this.doFit());
     this.ro.observe(this.box);
+    if (this.deck) this.deck.watch(this.el.firstChild);
   }
 
+  /** 이 터미널에 치는 것이 여러 탭에 함께 들어가는지 (탭마다 지금 보는 터미널 하나씩) */
+  get broadcasting() { const r = this.root; return !r.embedded && this.isCur && App.broadcast.has(r); }
   bcMenu(btn) { const r = btn.getBoundingClientRect(); App.broadcastMenu(this, r.left, r.bottom + 2); }
 
-  /** 툴바 [⋯ 더보기] */
+  /** 툴바 [⋯ 더보기]. 여러 개면 지금 보는 터미널 것 */
   moreItems(btn) {
-    const E = this.embedded, L = this.link;
+    const c = curTerm(this);
+    if (c !== this) return c.termItems(btn, this);
+    return this.termItems(btn, this);
+  }
+  /** host: 탭·툴바의 주인 */
+  termItems(btn, host) {
+    const E = host.embedded, L = this.link;
     return [
       { label: '🔍 출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
-      { label: '▶ 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
-      ...(this.isLocal ? [] : [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), disabled: this.state !== 'open', action: () => Procs.open(this) }]),
+      { label: '▶ 저장한 스크립트 실행…', action: () => this.scriptMenu({ target: btn }) },
+      ...(this.isLocal ? [] : [{ label: '🏃 서버에서 실행 중인 스크립트…', key: Keys.label('app.procs'), disabled: this.state !== 'open', action: () => Procs.open(this) }]),
       this.saveItem(),
       this.quietItem(),
       this.encSel.menuItem(),
       { label: '⟳ 다시 연결', key: Keys.label('app.reconnect'), action: () => this.askReconnect() },
       '-',
-      !E && { label: '＋ 같은 서버 터미널 하나 더', action: () => App.openTerminal(this.profile) },
-      !E && { label: '◫ 오른쪽에 나란히 열기', key: Keys.label('app.split'), action: () => App.splitNew(this) },
-      !E && { label: '📡 여러 터미널에 동시 입력…', action: () => this.bcMenu(btn) },
+      ...(this.group && !this.isLocal ? [this.group.newItem(), this.group.splitItem()] : []),
+      !E && { label: '↗ 같은 서버 터미널을 새 탭으로', action: () => App.openTerminal(this.profile) },
+      !E && { label: '◫ 새 탭으로 오른쪽에 나란히', key: Keys.label('app.split'), action: () => App.splitNew(host) },
+      !E && { label: '📡 여러 터미널에 동시 입력…', action: () => host.bcMenu(btn) },
       '-',
       L && L.both && { label: `🔗 폴더 자동으로 맞추기: ${FOLLOW_LABEL[DockPrefs.follow]}…`, action: () => L.followMenu({ currentTarget: btn }) },
       ...(L ? L.menuItems('term').filter((x) => x === '-' || !x.last) : []),
@@ -187,7 +212,7 @@ class TerminalTab {
 
   /* ---------- 처음 한 번만 보이는 안내 ---------- */
   buildTip() {
-    if (this.isLocal || localStorage.getItem('termTipDone')) return null;
+    if (this.isLocal || this.opts.deck || localStorage.getItem('termTipDone')) return null;
     const done = () => { localStorage.setItem('termTipDone', '1'); document.querySelectorAll('.term-tip').forEach((x) => x.remove()); };
     const B = (cls, label, fn) => el('button.btn.small' + cls, { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => { done(); fn(); } }, label);
     return el('div.pc-tip.term-tip.hidden', el('span.srv-tip-text', '💡 여기는 서버에 ', el('b', '명령을 입력하는 곳'), '입니다. 파일만 옮길 거라면 닫아도 됩니다.'),
@@ -219,14 +244,15 @@ class TerminalTab {
   get filesShown() { return !!this.dock && this.dock.shown; }
   toggleFiles(force) { if (this.dock) this.dock.toggle(force); }
   closeFiles() { return this.dock ? this.dock.close() : undefined; }
-  focusMain() { setTimeout(() => this.term.focus(), 0); }
+  focusMain() { setTimeout(() => curTerm(this).term.focus(), 0); }
 
   /** 프롬프트·창 제목에서 읽은 현재 폴더 */
   setCwd(d) {
     if (d) this.markReady(); // 프롬프트가 떴다
     if (!d || d === this.cwd) return;
     this.cwd = d;
-    if (this.link) this.link.onTermCwd(d);
+    if (this.group) this.group.draw(); // 탭 이름
+    if (this.link && this.isCur) this.link.onTermCwd(d); // 다른 터미널의 cd 는 파일을 옮기지 않는다
   }
 
   /* ---------- 준비됨: 셸을 쓸 수 있게 된 시점 (같이 연 파일 패널이 이때 이어서 연결) ---------- */
@@ -336,7 +362,7 @@ class TerminalTab {
     const lines = s.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/);
     if (lines.length < 2 || !Settings.get('confirmPaste') || this.term.buffer.active.type !== 'normal') return true;
     const never = el('input', { type: 'checkbox' });
-    const n = !this.embedded && App.broadcast.has(this) ? App.broadcast.size : 1;
+    const n = this.broadcasting ? App.broadcast.size : 1;
     const SHOW = 200;
     const ok = await modal({
       title: `${lines.length}줄을 붙여넣을까요?`, width: 620,
@@ -352,17 +378,22 @@ class TerminalTab {
   }
 
   rightClick(e) {
+    JsonView.hideChip();
     showMenu(e.clientX, e.clientY, [
       { label: '복사', key: Keys.label('term.copy'), disabled: !this.term.hasSelection(), action: () => this.copy() },
       { label: '붙여넣기', key: Keys.label('term.paste'), action: () => this.paste() },
       { label: '모두 선택', key: Keys.label('term.selectAll'), action: () => this.term.selectAll() },
       { label: '출력에서 찾기', key: Keys.label('term.find'), action: () => this.find.open() },
+      JsonView.menuItem(this.term.getSelection(), JsonView.underTerm(this, e), this.profile),
       '-',
       { label: '화면 지우기', action: () => this.term.clear() },
       this.saveItem(),
       this.quietItem(),
       this.commandItems(),
       { label: '다시 연결', action: () => this.askReconnect() },
+      '-',
+      this.group.newItem(),
+      this.group.splitItem(),
       '-',
       { label: '🔑 이 서버 비밀번호 변경…', disabled: this.state !== 'open', action: () => PwChange.open(this, { reason: 'manual' }) },
       '-',
@@ -387,6 +418,7 @@ class TerminalTab {
     this.term.options.scrollback = Settings.get('termScrollback');
     if (this.term.wakeCursor) this.term.wakeCursor();
     this.doFit();
+    if (this.deck) for (const t of this.deck.terms) if (t !== this) t.applySettings();
     if (this.files) this.files.applySettings();
   }
 
@@ -449,7 +481,7 @@ class TerminalTab {
   }
 
   doFit() {
-    if (!this.el.isConnected || this.el.offsetParent === null) return;
+    if (!this.box.isConnected || this.box.offsetParent === null) return;
     try { this.fit.fit(); } catch (_) {}
   }
 
@@ -464,10 +496,43 @@ class TerminalTab {
   }
 
   onShow() {
+    curTerm(this).showTerm();
+    if (this.dock) this.dock.onHostShow();
+  }
+  /** 이 터미널이 보이게 됨: 처음이면 연결하고, 미뤄 둔 다시 연결도 한다 */
+  showTerm() {
     this.mount();
     setTimeout(() => { this.doFit(); this.term.focus(); }, 0);
     this.retry.onShow();
-    if (this.dock) this.dock.onHostShow();
+  }
+
+  /* ---------- 터미널 여러 개 (termdeck.js) ---------- */
+  /** 탭 이름: 보고 있는 폴더. 모르면 "터미널" */
+  get label() { const d = this.cwd || this.startCwd; return d ? d.replace(/\/+$/, '').split('/').pop() || '/' : '터미널'; }
+  drawTab(no) {
+    const name = this.label + (no > 1 ? ` ${no}` : ''), lost = this.opened && this.state === 'closed';
+    const tag = lost ? '끊김' : this.opened && this.state === 'connecting' ? '연결 중' : this.news ? '새 출력' : '';
+    if (this.nameEl.textContent !== name) this.nameEl.textContent = name;
+    if (this.tagEl.textContent !== tag) this.tagEl.textContent = tag;
+    this.tagEl.className = 'lt-tag' + (tag ? '' : ' hidden') + (lost ? ' closed' : '');
+    this.nameEl.parentNode.title = [this.cwd || this.startCwd, this.profile.name || this.profile.host].filter(Boolean).join('\n');
+  }
+  /** 셸이 명령을 기다리는 중인지 (커서가 있는 줄이 프롬프트로 끝남) */
+  atPrompt() {
+    const b = this.term.buffer.active, l = b.getLine(b.baseY + b.cursorY);
+    return b.type === 'normal' && !!l && /[$#%>❯]\s*$/.test(l.translateToString(true, 0, b.cursorX));
+  }
+  /** 이미 연결된 옆 터미널 (그 연결을 같이 쓴다) */
+  mate() { const g = this.group; return (g && !this.isLocal && g.terms.find((t) => t !== this && t.state === 'open' && t.termId)) || null; }
+  /** 묶음에서 빠진 첫 터미널: 탭은 남기고 셸만 끝낸다 */
+  sleep() {
+    this.gone = true;
+    this.retry.stop();
+    this.quietOn = false;
+    for (const x of [this.readyTimer, this.promptTimer, this.quietTimer]) clearTimeout(x);
+    if (this.termId) { TermRegistry.delete(this.termId); api.call('term:close', this.termId).catch(() => {}); }
+    this.termId = null;
+    this.state = 'closed';
   }
 
   /* ---------- 현재 폴더 추적 (재연결 때 그 폴더로 돌아가기) ---------- */
@@ -524,7 +589,7 @@ class TerminalTab {
     this.reBtn.setState(state);
     this.syncTip();
     if (state !== 'open') this.setPwWarn(null); // 다시 연결하면 서버가 새로 알려 준다
-    if (this.embedded) { if (this.opts.onState) this.opts.onState(state); } else App.updateTab(this);
+    if (this.deck) this.deck.changed(); else if (this.embedded) { if (this.opts.onState) this.opts.onState(state); } else App.updateTab(this);
   }
 
   /** auto: 끊긴 뒤 자동 재연결 시도 */
@@ -538,6 +603,9 @@ class TerminalTab {
     const cwd = this.everOpen ? this.cwd : this.startCwd || null; // startCwd: 다시 연 탭이 있던 폴더
     const opts = { cwd };
     try {
+      // 옆에 연결된 터미널이 있으면 그 연결로 셸만 하나 더 연다 (다시 로그인하지 않게). 서버가 막으면 따로 연결한다
+      const mate = this.mate(), more = mate && await api.call('term:openMore', mate.termId, this.term.cols, this.term.rows, cwd).catch(() => null);
+      if (more) return await this.afterOpen(more, { username: mate.loginUser }, cwd, true);
       const override = await Profiles.credentialsFor(p);
       if (override == null) {
         this.setStatus('closed', '취소됨 — Enter 로 다시 연결');
@@ -558,21 +626,8 @@ class TerminalTab {
         used = ov;
         r = await api.call('term:open', p.id, this.term.cols, this.term.rows, ov, opts);
       }
-      this.termId = r.id;
-      this.loginUser = used.username;
       Profiles.keepPassword(p, used);
-      api.termResize(r.id, this.term.cols, this.term.rows); // 접속하는 사이 패널이 붙어 크기가 바뀌었을 수 있음
-      if (this.everOpen) this.writeSeparator(cwd);
-      this.everOpen = true;
-      this.lostAt = null;
-      this.retry.reset();
-      this.tail = '';
-      if (this.encoding !== r.encoding) await api.call('term:setEncoding', r.id, this.encoding);
-      this.setStatus('open', this.openLabel());
-      this.armReady(used);
-      registerTerm(r.id, this);
-      this.term.focus();
-      if (this.opts.onOpen) this.opts.onOpen(this);
+      await this.afterOpen(r, used, cwd);
     } catch (e) {
       const { title, why, steps, hint, raw } = Profiles.failInfo(p, e.message), msg = title + (why ? ` — ${why}` : '');
       let told = false;
@@ -587,6 +642,25 @@ class TerminalTab {
       this.term.write(`\r\n\x1b[31m[연결 실패] ${msg}\x1b[0m\r\n${hint.length ? `\x1b[33m${hint.join('\r\n')}\x1b[0m\r\n` : ''}\x1b[90m${raw && !told ? `자세히: ${raw}\r\n` : ''}${this.retryText(wait)}\x1b[0m\r\n`);
       if (L) L.onTermFail(used, noShell, e.message, wait);
     }
+  }
+
+  /** 셸이 열림. shared: 옆 터미널의 연결을 같이 씀 (로그인·비밀번호 만료는 이미 지나갔다) */
+  async afterOpen(r, used, cwd, shared) {
+    if (this.gone) return api.call('term:close', r.id); // 여는 사이 닫음
+    this.termId = r.id;
+    this.loginUser = used.username;
+    api.termResize(r.id, this.term.cols, this.term.rows); // 접속하는 사이 패널이 붙어 크기가 바뀌었을 수 있음
+    if (this.everOpen) this.writeSeparator(cwd);
+    this.everOpen = true;
+    this.lostAt = null;
+    this.retry.reset();
+    this.tail = '';
+    if (this.encoding !== r.encoding) await api.call('term:setEncoding', r.id, this.encoding);
+    this.setStatus('open', this.openLabel());
+    if (shared) this.ready = true; else this.armReady(used);
+    registerTerm(r.id, this);
+    if (this.isCur) this.term.focus(); // 여는 사이 다른 터미널로 갔으면 커서를 뺏지 않는다
+    if (this.opts.onOpen) this.opts.onOpen(this);
   }
 
   retryText(wait) {
@@ -608,7 +682,8 @@ class TerminalTab {
 
   onData(s) {
     this.term.write(s); this.trackPrompt(s); this.seePrompt(s);
-    App.markNews(this.embedded ? this.link && this.link.host : this);
+    if (!this.isLocal && !this.news && this.ready && this.group && !this.pane.classList.contains('show')) { this.news = true; this.group.draw(); }
+    App.markNews(this.root.embedded ? this.link && this.link.host : this.root);
     if (this.quietOn) this.waitQuiet();
     AutoRefresh.output(this, s);
   }
@@ -658,7 +733,8 @@ class TerminalTab {
     if (this.termId) TermRegistry.delete(this.termId);
     this.termId = null;
     this.lostAt = new Date();
-    const byUser = reason === 'exit';
+    const byUser = reason === 'exit', g = this.group;
+    if (byUser && this.ready && g && g.terms.length > 1) { this.tellQuiet('셸이 끝났습니다'); return g.remove(this); } // 여럿이면 exit 한 터미널의 탭만 닫는다
     this.tellQuiet(byUser ? '셸이 끝났습니다' : '연결이 끊겼습니다');
     this.setStatus('closed', byUser ? '셸 종료' : '연결 끊김');
     // 프롬프트도 못 보고 바로 끝난 셸: 터미널을 막아 둔 계정(SFTP 전용)
@@ -683,12 +759,15 @@ class TerminalTab {
   }
 
   async onClose(noConfirm) {
+    const live = tabState(this) === 'open', n = this.deck ? this.deck.terms.length : 1;
     const files = this.dock && this.dock.files, busy = files ? Transfers.stopNote([files]) : ''; // 전송 중이면 확인을 꺼 두었어도 묻는다
-    if (!noConfirm && ((this.state === 'open' && Settings.get('confirmCloseTerm')) || busy)) {
+    if (!noConfirm && ((live && Settings.get('confirmCloseTerm')) || busy)) {
       const note = files ? await Edits.note([files], true) : '';
-      const ok = await confirmBox('탭 닫기', `${App.tabLabel(this)} 연결을 종료할까요?${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${busy ? '\n\n' + busy : ''}${note ? '\n\n' + note : ''}`, busy ? { ok: '멈추고 닫기', cancel: '계속 전송', danger: true } : { ok: '닫기' });
+      const ok = await confirmBox('탭 닫기', `${App.tabLabel(this)} 연결을 종료할까요?${n > 1 ? ` 터미널 ${n}개가 모두 닫힙니다.` : ''}${files ? ' 파일과 터미널이 함께 닫힙니다.' : ''}${busy ? '\n\n' + busy : ''}${note ? '\n\n' + note : ''}`, busy ? { ok: '멈추고 닫기', cancel: '계속 전송', danger: true } : { ok: '닫기' });
       if (!ok) { if (files) files.editsTold = false; return false; }
     }
+    this.gone = true;
+    if (this.deck) await this.deck.closeExtras();
     this.retry.stop();
     this.quietOn = false;
     clearTimeout(this.readyTimer); clearTimeout(this.promptTimer); clearTimeout(this.quietTimer);

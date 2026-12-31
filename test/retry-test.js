@@ -42,5 +42,21 @@ const make = () => { const d = 'rel' + ++seq, L = path.join(TMP, 'pc', d), R = p
     f = await open(); j = await m.again(f, j.id); assert.equal(j.status, 'done', j.error); assert.deepEqual(fs.readdirSync(x.R).sort(), ['01 (1).txt', '01.txt', '02.bin', '03.txt']); f.close();
     const y = make(), k = manager([{ action: 'overwrite', applyAll: true }]); f = await open(); cutUp(f, '02.bin'); j = await k.send(f, y.up); put(path.join(y.L, '01.txt'), 'fix-1'); fs.utimesSync(path.join(y.L, '01.txt'), new Date(), new Date(Date.now() + 5000)); f = await open(); j = await k.again(f, j.id); assert.equal(j.status, 'done', j.error); assert.equal(get(y.R + '/01.txt'), 'fix-1'); f.close();
   });
+  await t('새 파일을 보내다 취소하면 남은 앞부분을 알리고, 지우거나 이어서 보낸다 (올리기, 받기)', async () => {
+    const big = Buffer.alloc(40 * MB, 5), f = await open(), pc = path.join(TMP, 'pc', 'cut'), sv = path.join(root, 'cut');
+    for (const dir of ['up', 'down']) {
+      fs.rmSync(pc, { recursive: true, force: true }); fs.rmSync(sv, { recursive: true, force: true }); fs.mkdirSync(pc, { recursive: true }); fs.mkdirSync(sv, { recursive: true });
+      const up = dir === 'up', to = path.join(up ? sv : pc, 'b.bin'); put(path.join(up ? pc : sv, 'b.bin'), big);
+      let id, stop = true; const seen = [], tm = new TransferManager((ch, x) => { if (ch === 'xfer:update') { seen.push(x); if (stop && x.status === 'running' && x.doneBytes > MB) { stop = false; tm.cancel(x.id); } } }, { bin: { has: async () => true, move: async (p) => fs.unlinkSync(p) } });
+      const end = async () => { for (let i = 0; i < 600; i++) { const j = tm.list()[tm.list().length - 1]; if (!['queued', 'running'].includes(j.status)) return j; await new Promise((r) => setTimeout(r, 20)); } throw new Error('끝나지 않음'); };
+      const go = () => { stop = true; [id] = tm.enqueue(f, { sessId: 's', direction: dir, destDir: up ? '/cut' : pc, items: [{ path: up ? path.join(pc, 'b.bin') : '/cut/b.bin', name: 'b.bin', size: big.length }] }); return end(); };
+      let j = await go(); assert.equal(j.status, 'cancelled', dir); const want = [{ path: up ? '/cut/b.bin' : to, pc: !up, size: fs.statSync(to).size }]; assert.deepEqual(j.left, want, `${dir}: 예상 ${JSON.stringify(want)} 실제 ${JSON.stringify(j.left)}`); assert(j.left[0].size < big.length); assert.deepEqual(seen.at(-1).left, j.left); assert.equal(j.broken, '');
+      [id] = tm.retry(j.id, f, 's'); j = await end(); assert.equal(j.status, 'done', j.error); assert.equal(j.left.length, 0); assert(fs.readFileSync(to).equals(big), dir + ': 이어서 보낸 내용'); fs.unlinkSync(to);
+      j = await go(); assert.equal(j.left.length, 1); await tm.dropPart(j.id); assert(!fs.existsSync(to), dir + ': 지움'); assert.equal(tm.list().at(-1).left.length, 0);
+      j = await go(); fs.appendFileSync(to, '누가 더 씀'); await assert.rejects(tm.dropPart(j.id), /바뀌어/); assert(fs.existsSync(to), dir + ': 바뀐 것은 두기');
+      put(to, '원래 있던 것'); tm.setPolicy('overwrite'); j = await go(); assert.equal(j.status, 'cancelled'); assert.deepEqual([j.left.length, get(to)], [0, '원래 있던 것'], dir + ': 있던 파일을 바꾸다 취소하면 그대로');
+    }
+    f.close();
+  });
   console.log(`\n통과 ${n}, 실패 ${bad}`); fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }); process.exit(bad ? 1 : 0);
 })();

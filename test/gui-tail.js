@@ -36,4 +36,13 @@ T.run(async ({ win, js, until, quiet, sleep, btn, title, clear, shot, check }) =
   await clear(); told.length = 0; await js(`RETRY_DELAYS.fill(1); L.bell.timer = null; App.openScripts(); true`); for (const c of W.clients) c.end(); await until(`L.state !== 'open'`); check('안 보고 있어도 다시 연결', await until(`L.state === 'open'`, 15000)); await more('ERROR 다시'); check('다시 연결한 뒤에도 알림', await until(`/ERROR 다시/.test(document.querySelector('#toasts').textContent)`) && told.length === 1, told);
   await js(`Settings.set('autoReconnect', false); true`); await clear(); told.length = 0; for (const c of W.clients) c.end(); check('다시 연결하지 않으면 멈췄다고 알림', await until(`/로그 알림이 멈췄습니다/.test(document.querySelector('#toasts').textContent)`) && /멈췄습니다/.test(told[0]), [told, await toast()]);
   await js(`L.setBell(''); App.closeTab(L); true`); await quiet();
+
+  // 인코딩이 섞인 로그: 다 보이고 알림도 울린다. 밝은 테마에서도 ERROR 가 또렷하다
+  const mix = path.join(root, 'mix.log'), add = (s, e) => fs.appendFileSync(mix, require('iconv-lite').encode(s + '\n', e)); add('INFO 서버 시작', 'utf8'); add('WARN 메모리 부족', 'cp949');
+  await clear(); told.length = 0; await js(`window.L = new TailTab({ profile: { ...Profiles.byId('a'), encoding: 'auto' }, path: '/mix.log', raw: '/mix.log' }); App.addTab(L); true`);
+  check('섞인 로그가 다 보임', await until(`L.lines.length === 2`) && await vis() === 'INFO 서버 시작 WARN 메모리 부족', await vis()); check('인코딩 칸이 늘 보이고 섞였다고 나옴', await js(`L.encSel.offsetParent !== null && L.encSel.selectedOptions[0].textContent`) === '자동 (UTF-8 · EUC-KR 섞임)', await js(`L.encSel.selectedOptions[0].textContent`));
+  await sleep(2100); await js(`L.setBell('오류'); App.openScripts(); true`); await clear(); add('ERROR 오류 발생', 'cp949'); check('섞인 로그에서도 알림', await until(`/오류 발생/.test(document.querySelector('#toasts').textContent)`), await toast());
+  await js(`App.activate(L); Settings.set('theme', 'light'); true`); await quiet(); await clear();
+  const dim = await js(`(() => { const lum = (c) => { const [r, g, b] = c.match(/\\d+/g).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, bg = lum(getComputedStyle(L.out).backgroundColor); return ['err', 'warn'].map((k) => { const a = lum(getComputedStyle(L.out.querySelector('.tl.' + k)).color); return +((Math.max(a, bg) + .05) / (Math.min(a, bg) + .05)).toFixed(1); }); })()`);
+  check('밝은 테마의 ERROR · WARN 이 읽힘 (명암비 4.5 이상)', dim.every((x) => x >= 4.5), dim); await shot('03-light-mixed'); await js(`Settings.set('theme', 'dark'); L.setBell(''); App.closeTab(L); true`); await quiet();
 });

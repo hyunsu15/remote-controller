@@ -162,6 +162,7 @@ class EditorTab {
     this.redoBtn = B('↷', '다시 하기 (Ctrl+Y)', () => { this.cm.redo(); this.cm.focus(); });
     this.wrapBtn = B('↵ 줄바꿈', '긴 줄 접기', () => this.setWrap(!this.cm.getOption('lineWrapping')));
     this.status = el('span.ed-status');
+    this.relinkBtn = el('button.btn.small.hidden', { type: 'button', title: '이 서버에 다시 연결합니다. 연결되면 올리지 못한 내용을 이어서 올립니다', onclick: () => Editors.relink(this.profile.id) }, '⟳ 다시 연결');
     this.eolEl = el('span.ed-eol', { title: '줄바꿈 방식. 저장할 때 그대로 지킵니다 (CRLF: Windows, LF: 리눅스)' });
     this.encSel = el('select.enc-select', { title: '파일 내용 인코딩. 글자가 깨져 보이면 다른 것을 골라 다시 읽으세요. 저장할 때도 이 인코딩으로 씁니다.', onchange: () => this.changeEncoding(this.encSel.value) },
       EDITOR_ENCODINGS.map(([v, label]) => el('option', { value: v }, label)));
@@ -179,7 +180,7 @@ class EditorTab {
         B('⟳ 다시 읽기', '서버에 있는 내용으로 다시 읽기', () => this.reload()),
         this.runBtn = B('▶ 실행', '저장하고 서버에서 명령을 실행한 뒤 오류 난 줄로 가기', () => this.openRun()),
         this.moreBtn = el('button.btn.small', { type: 'button', title: '이름 바꾸기, 줄 편집, 이동 같은 다른 기능', onclick: () => { const r = this.moreBtn.getBoundingClientRect(); showMenu(r.left, r.bottom + 2, tidyMenu(this.assistMenu())); } }, '⋯ 더보기'),
-        this.status, el('span.spacer'), this.encSel, this.eolEl),
+        this.status, this.relinkBtn, el('span.spacer'), this.encSel, this.eolEl),
       this.buildFind(), this.warn, this.locked, this.host, this.runEl = el('div.ed-run.hidden'),
       el('div.tail-foot.ed-foot', el('span.ed-path', { title: this.path }, `${this.profile.name || this.profile.host}: ${this.path}`), el('span.spacer'), this.modeEl, this.posEl));
     this.cm = CodeMirror(this.host, {
@@ -251,6 +252,7 @@ class EditorTab {
     if (this.btn) this.btn.classList.toggle('dirty', d);
     this.status.textContent = this.saving ? '저장 중…' : this.lossy ? '읽기 전용' : this.pending ? '서버에 올리지 못함' : d ? '● 저장 안 됨' : '';
     this.status.className = 'ed-status' + (this.pending ? ' err' : d ? ' dirty' : '');
+    this.relinkBtn.classList.toggle('hidden', !this.pending || this.saving);
     this.saveBtn.classList.toggle('primary', d && !this.lossy);
     this.saveBtn.disabled = !!this.lossy;
     this.undoBtn.disabled = !h.undo;
@@ -545,11 +547,14 @@ class EditorTab {
       '-',
       ...this.assistMenu(),
       '-',
-      { label: '서버 경로 복사', action: () => api.call('clip:write', this.path) },
+      { label: '서버 경로 복사', action: () => copyPaths(this.path) },
     ]));
   }
 
-  onShow() { this.sync(); this.cm.refresh(); setTimeout(() => { if (!$('#modalRoot').children.length) this.cm.focus(); }, 0); }
+  onShow() {
+    for (const f of FilesTabs.values()) if (f.profile.id === this.profile.id) f.retry.onShow(); // 이 탭을 볼 때까지 미뤄 둔 다시 연결
+    this.sync(); this.cm.refresh(); setTimeout(() => { if (!$('#modalRoot').children.length) this.cm.focus(); }, 0);
+  }
 
   async onClose() {
     if (this.dirty && !this.dropped && !(await Editors.okToClose([this]))) return false;

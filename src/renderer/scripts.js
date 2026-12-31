@@ -353,8 +353,9 @@ class ScriptsTab {
       f.target.value = sc.target || '';
     } else {
       pick = new ServerPick({ picked: targets, cls: 'target-list', few: 5, onChange: (n) => {
+        const one = n === 1 && State.profiles.find((p) => targets.has(p.id));
         runBtn.disabled = !State.profiles.some((p) => Profiles.isSSH(p));
-        runBtn.textContent = n ? `▶ ${n}개 서버에서 실행` : '▶ 대상 서버에서 실행';
+        runBtn.textContent = n ? `▶ ${one ? runOn([one]) : `${n}개 서버`}에서 실행` : '▶ 대상 서버에서 실행';
         syncOne();
       } });
     }

@@ -28,7 +28,7 @@ function hasFont(name) {
 /** 설정의 편집기 쪽에 있는 켜고 끄는 것들 */
 const EDITOR_SETTINGS = ['editorComplete', 'editorColor', 'editorBrackets', 'editorSame', 'editorFold', 'editorAutoClose', 'editorDraft', 'shiftShift'];
 /** 설정 창에서 켜고 끄기만 하는 것 모두 (PROC_SETTINGS 는 procs.js, AUTO_SETTINGS 는 autorefresh.js) */
-const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS, ...PW_SETTINGS];
+const CHECKS = () => [...EDITOR_SETTINGS, ...PROC_SETTINGS, ...AUTO_SETTINGS, ...PW_SETTINGS, 'termJson'];
 
 const Settings = {
   defaults: {
@@ -50,6 +50,7 @@ const Settings = {
     confirmPaste: true,     // 터미널에 여러 줄을 붙여넣기 전에 확인
     termSuggest: true,      // 터미널에서 전에 친 명령을 흐린 글씨로 제안 (→ 로 채우기)
     termLinks: true,        // 터미널에 나온 파일:줄 을 Ctrl+클릭으로 편집기에서 열기
+    termJson: true,         // 터미널·로그의 JSON 에 마우스를 대면 [{ } 보기 좋게]
     autoReconnect: true,    // 끊기면 자동으로 다시 연결 (exit 로 끝낸 셸, 인증 실패는 제외)
     openMode: 'both',       // 서버를 열 때(SSH): both(터미널+파일 한 탭) | term | files
     restoreTabs: 'ask',     // 켤 때 지난번 탭: ask(첫 화면에서 묻기) | auto(바로 열기) | off (tabsave.js)
@@ -246,8 +247,9 @@ const Settings = {
       row('', el('label.check', termSug, ' 터미널에서 전에 친 명령을 흐린 글씨로 제안'),
         '→ 또는 End 로 채웁니다.', 'Ctrl+→ 는 한 단어씩 채웁니다. Tab 은 셸의 원래 자동완성입니다. 기록은 이 PC에만 서버별로 저장되며, 화면에 안 보이는 입력(비밀번호)과 공백으로 시작하는 명령은 저장하지 않습니다. 터미널 우클릭 메뉴에서 지울 수 있습니다.'),
       row('', el('label.check', termLnk, ` 터미널에 나온 파일:줄 을 ${PC.mac ? '⌘' : 'Ctrl'}+클릭으로 편집기에서 열기`), '컴파일 오류나 스택 추적에 나온 파일의 그 줄을 엽니다.'),
-      row('실행 중인 스크립트', el('div', mark('procCount', '서버 파일 아래에 개수 표시'), mark('procMark', '실행 중인 파일에 점을 찍고, 저장하거나 덮어쓰기 전에 알리기'), mark('procSudo', '다른 계정이 실행한 것도 sudo 로 멈추기·출력 보기')),
-        '⋯ 더보기 → 실행 중인 스크립트, 또는 ' + Keys.label('app.procs') + ' 로 엽니다.', '개수는 보고 있는 탭의 서버에만 1분마다 물어봅니다. sudo 는 이 계정에 권한이 있는 서버에서만 됩니다. 켜도 다른 계정 것을 멈추거나 출력을 볼 때만 쓰고, 비밀번호는 접속해 있는 동안만 기억합니다.'))],
+      row('', mark('termJson', '터미널·로그의 JSON 에 마우스를 대면 [{ } 보기 좋게] 보이기'), '꺼도 우클릭 메뉴에서 볼 수 있습니다.'),
+      row('서버에서 실행 중인 스크립트', el('div', mark('procCount', '서버 파일 아래에 개수 표시'), mark('procMark', '실행 중인 파일에 점을 찍고, 저장하거나 덮어쓰기 전에 알리기'), mark('procSudo', '다른 계정이 실행한 것도 sudo 로 멈추기·출력 보기')),
+        '⋯ 더보기 → 🏃 서버에서 실행 중인 스크립트, 또는 ' + Keys.label('app.procs') + ' 로 엽니다.', '개수는 보고 있는 탭의 서버에만 1분마다 물어봅니다. sudo 는 이 계정에 권한이 있는 서버에서만 됩니다. 켜도 다른 계정 것을 멈추거나 출력을 볼 때만 쓰고, 비밀번호는 접속해 있는 동안만 기억합니다.'))],
       perf: ['고급', el('div.set-page',
       el('div.hint', '보통은 바꾸지 않아도 됩니다.'),
       row('기억할 줄 수', seg('termScrollback', [[1000, '1천'], [3000, '3천 (기본)'], [5000, '5천'], [10000, '1만'], [30000, '3만']]),
@@ -305,12 +307,51 @@ const Settings = {
   async open(at) {
     const { d, pages, before, style0, editStyle0, marks, ow, syncDl, termFont, dlDir, xferAlert, remember, confirmTerm, confirmPaste, termSug, termLnk, autoRe, bak, boot } = this.form();
     const tabs = el('div.seg.set-tabs');
+    let cur;
     const show = (k) => {
+      cur = k;
+      hits.classList.add('hidden');
       for (const b of tabs.children) b.classList.toggle('on', b.dataset.k === k);
       for (const [id, [, page]] of Object.entries(pages)) page.classList.toggle('hidden', id !== k);
     };
+    // 찾기: 치는 동안에는 찾은 것이 설정 자리에 나오고, 고르면 그 탭의 그 줄로 간다
+    const q = el('input.input.set-find', { type: 'search', spellcheck: false, placeholder: '설정 찾기 — 예) 글꼴, 다운로드', 'aria-label': '설정 찾기' });
+    const hits = el('div.set-hits.hidden'), st = { active: 0 };
+    let found = [];
+    const goTo = (h, focus) => {
+      show(h.tab);
+      for (const r of body.querySelectorAll('.form-row.found')) r.classList.remove('found');
+      const r = pages[h.tab][1].querySelectorAll('.form-row')[h.i];
+      if (!r) return;
+      r.classList.add('found');
+      r.scrollIntoView({ block: 'center' });
+      const c = focus && r.querySelector('input:not([disabled]), select:not([disabled]), button');
+      if (c) c.focus({ preventScroll: true });
+    };
+    const find = () => {
+      const words = wordsOf(q.value);
+      if (!words.length) return show(cur);
+      found = this.search(q.value, pages);
+      st.active = 0;
+      for (const [, page] of Object.values(pages)) page.classList.add('hidden');
+      for (const b of tabs.children) b.classList.remove('on');
+      hits.classList.remove('hidden');
+      hits.replaceChildren(...found.map((h, i) => pickRow({ name: h.label, sub: h.tabLabel }, !i, words, () => goTo(h, true))));
+      if (!found.length) hits.append(el('div.muted.lp-none', '맞는 설정이 없습니다. 다른 말로 찾아 보세요.'));
+    };
+    q.addEventListener('input', find);
+    q.addEventListener('click', () => { if (q.value) find(); }); // 고른 뒤에 다시 누르면 찾은 것을 또 보인다
+    pickKeys(q, hits, st, () => { if (!hits.classList.contains('hidden') && found[st.active]) goTo(found[st.active], true); });
+    // Enter 로 저장되거나 Esc 로 창이 닫히지 않게. 찾는 말이 없을 때의 Esc 는 그대로 창을 닫는다
+    q.modalKey = (e) => {
+      if (e.key === 'Enter' || e.isComposing) return true; // 한글을 조합하는 중의 Esc 는 입력기 것
+      if (e.key !== 'Escape' || !q.value) return false;
+      e.preventDefault(); e.stopPropagation();
+      q.value = ''; find();
+      return true;
+    };
     for (const [k, [label]] of Object.entries(pages)) tabs.append(el('button', { type: 'button', dataset: { k }, onclick: () => show(k) }, label));
-    const body = el('div.form.settings-grid', tabs, Object.values(pages).map(([, page]) => page));
+    const body = el('div.form.settings-grid', el('div.set-top', tabs, q), hits, Object.values(pages).map(([, page]) => page));
     show(at ? at.tab : 'view');
     syncDl();
     const snap = () => JSON.stringify([d, CHECKS().map((k) => marks[k].checked), termFont.get(), dlDir.value, xferAlert.checked, remember.checked, confirmTerm.checked, confirmPaste.checked, termSug.checked, autoRe.checked, ow.collect(), bak.changed(), boot.changed()]);
@@ -318,10 +359,7 @@ const Settings = {
 
     const ok = await modal({
       title: '⚙ 환경 설정', width: 720, body, dirty: () => snap() !== opened,
-      onOpen: () => {
-        const r = at && pages[at.tab][1].querySelectorAll('.form-row')[at.i];
-        if (r) { r.classList.add('found'); r.scrollIntoView({ block: 'center' }); }
-      },
+      onOpen: () => { if (at) goTo(at); },
       buttons: [{ label: '취소', value: false }, { label: '저장', primary: true, value: true }],
     });
     if (!ok) {

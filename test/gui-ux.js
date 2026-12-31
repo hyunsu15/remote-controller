@@ -63,7 +63,7 @@ T.run(async ({ win, js, until, quiet, sleep, title, shot, check }) => {
   check('파일 더보기 메뉴', ['내용으로 찾기', '인코딩 변환', '새 탭으로', '위로', '파일 연결 끊기'].every((k) => mt.some((x) => x.includes(k))), mt);
   await shot('03-more-files');
   const mh = await menu('> .toolbar');
-  check('터미널 더보기 메뉴', ['하나 더', '나란히', '동시 입력', '자동으로 맞추기', '글자 크게'].every((k) => mh.some((x) => x.includes(k))) && !mh.some((x) => x.includes('연결 끊기')), mh);
+  check('터미널 더보기 메뉴', ['새 터미널', '새 탭으로', '나란히', '동시 입력', '자동으로 맞추기', '글자 크게'].every((k) => mh.some((x) => x.includes(k))) && !mh.some((x) => x.includes('연결 끊기')), mh);
   await pick('자동으로 맞추기'); await quiet();
   check('자동으로 맞추기 고르는 메뉴가 열림', await js(`!document.querySelector('#ctxMenu').classList.contains('hidden') && /파일 → 터미널/.test(document.querySelector('#ctxMenu').textContent)`));
   await pick('파일 → 터미널'); await quiet();

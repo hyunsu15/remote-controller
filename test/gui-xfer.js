@@ -14,7 +14,8 @@ const { ud, mk } = T;
 const root = mk('root'), local = mk('local');
 fs.writeFileSync(path.join(local, '있는파일.txt'), '내용\n');
 const W = { ok: 0, bad: 0, clients: new Set(), size: null };
-startServer(2304, 'utf8', root, { watch: W });
+const net = { watch: W, lag: 0 };
+startServer(2304, 'utf8', root, net);
 fs.writeFileSync(path.join(ud, 'profiles.json'), JSON.stringify({ version: 3, profiles: [{ id: 'a', name: '운영', group: '', protocol: 'ssh', host: '127.0.0.1', port: 2304, username: 'test', encoding: 'utf8', color: '#57c27a', localDir: local, passwordEnc: 'plain:' + Buffer.from('테스트pw').toString('base64') }] }));
 dialog.showMessageBox = async () => ({ response: 0 });
 
@@ -123,5 +124,12 @@ T.run(async ({ win, js, until, quiet, sleep, type, toasts, shot, check }) => {
   check('좁은 창: 단추가 잘리지 않음', await fits() && !!(await see('#btnXferRetry'))); await js(`document.querySelector('#toasts').innerHTML = ''; true`); await shot('05-narrow-line');
   await click('#btnXferToggle'); check('좁은 창에서 펼침: 두 항목 이상 보임', await fits() && await js(`document.querySelector('#xferList').clientHeight`) >= 80, await H()); await shot('06-narrow-list');
   win.setSize(1280, 800); await quiet(); await click('#btnXferToggle');
+
+  // 새 파일을 올리다 취소: 앞부분만 남았다고 알리고 바로 지울 수 있다
+  await js(`for (const id of ['e1', 'e2', 'e3']) Transfers.jobs.delete(id); true`); net.lag = 100; fs.writeFileSync(path.join(local, '큰것.bin'), Buffer.alloc(40 << 20, 3)); const far = path.join(root, '큰것.bin');
+  await js(`document.querySelector('#toasts').innerHTML = ''; window.__cut = api.on('xfer:update', (j) => { if (j.name === '큰것.bin' && j.status === 'running' && j.doneBytes > 1e6 && !window.__cutOnce) { window.__cutOnce = 1; api.call('xfer:cancel', j.id); } }); App.active.dock.files.transfer('up', [{ path: ${JSON.stringify(path.join(local, '큰것.bin'))}, name: '큰것.bin', isDir: false, size: ${40 << 20}, mtime: 0 }], App.active.dock.files.remote.cwd); true`);
+  check('취소하면 앞부분만 남았다고 알림', await until(`/취소했습니다\\. 서버에 큰것\\.bin 의 앞부분\\([\\d.]+ [KM]B\\)만 남아/.test(document.querySelector('#toasts').textContent)`, 15000), [await toasts(), await js(`[...Transfers.jobs.values()].map((j) => [j.name, j.status, j.doneBytes, j.error, j.left, window.__cutOnce])`)]);
+  check('목록에도 보임', await js(`Transfers.cut([...Transfers.jobs.values()].pop())`).then((x) => /^앞부분 [\d.]+ [KM]B만 남음$/.test(x)), await js(`Transfers.cut([...Transfers.jobs.values()].pop())`)); check('서버에 정말 있음', fs.existsSync(far)); net.lag = 0; await shot('08-cut', { see: ['#toasts'] });
+  await click('#toasts .toast-btns button'); check('[남은 것 지우기]', await until(`/지웠습니다/.test(document.querySelector('#toasts').textContent) && !App.active.dock.files.remote.view.some((x) => x.name === '큰것.bin')`) && !fs.existsSync(far), await toasts());
   await js(`Settings.set('theme', 'light'); true`); await quiet(); await shot('07-light');
 });

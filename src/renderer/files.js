@@ -833,7 +833,7 @@ class Pane {
     const items = this.isRemote ? (s.length ? [
       one && !one.isDir && { label: '👁 미리보기', key: Keys.label('files.preview'), action: () => Preview.openFromPane(this, one) },
       one && !one.isDir && { label: `열기 / 편집 — ${OpenWith.menuName(this, one)}`, key: Archive.byOpen(this, one) ? '' : 'Enter', action: () => this.tab.editRemote(one) },
-      one && !one.isDir && this.tab.isSSH && { label: '📜 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
+      one && !one.isDir && this.tab.isSSH && { label: '📺 실시간 보기 (tail -f)', action: () => this.tab.openTail(one) },
       one && one.isDir && { label: '열기', key: 'Enter', action: () => this.go(one.path) },
       { label: '◀ 다운로드', key: Keys.label('files.transfer'), action: () => this.transferSelected() },
       '-',
@@ -846,7 +846,7 @@ class Pane {
       '-',
       one && !one.isDir && { label: '🕘 이전 버전…', action: () => Backups.versions(this.tab, one.path) },
       Compare.menu(this, one),
-      { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
+      { label: '경로 복사', action: () => copyPaths(...s.map((x) => x.path)) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(dir) },
       '-',
       { label: '더보기', sub: [
@@ -873,7 +873,7 @@ class Pane {
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this.tab, this.cwd) },
-      { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
+      { label: '경로 복사', action: () => copyPaths(this.cwd) },
       this.tab.isSSH && { label: '⌨ 터미널에서 이 폴더로 이동 (cd)', action: () => this.tab.termCd(this.cwd) },
       this.tab.isSSH && { label: '이 폴더에서 터미널 새 탭 열기', action: () => this.tab.openTerminalHere(this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
@@ -890,7 +890,7 @@ class Pane {
       { label: '휴지통으로 이동', key: Keys.label('files.delete'), danger: true, action: () => this.remove() },
       '-',
       Compare.menu(this, one),
-      { label: '경로 복사', action: () => api.call('clip:write', s.map((x) => x.path).join('\n')) },
+      { label: '경로 복사', action: () => copyPaths(...s.map((x) => x.path)) },
       { label: '더보기', sub: [
         ...Archive.menuMore(this, s),
         one && !one.isDir && { label: '열기 프로그램 선택…', action: () => OpenWith.choose(this, one) },
@@ -909,7 +909,7 @@ class Pane {
       { label: '새 파일…', key: Keys.label('files.newFile'), action: () => this.create('file') },
       { label: '새 폴더…', key: Keys.label('files.newFolder'), action: () => this.create('dir') },
       '-',
-      { label: '경로 복사', action: () => api.call('clip:write', this.cwd) },
+      { label: '경로 복사', action: () => copyPaths(this.cwd) },
       { label: PC.files + '에서 보기', action: () => api.call('local:reveal', this.cwd) },
       { label: '새로고침', key: Keys.label('files.refresh'), action: () => this.refresh() },
     ];
@@ -1307,7 +1307,7 @@ class Pane {
       else if (ex) {
         const folder = !!(ex.isDir || x.isDir), waiting = todo.slice(i + 1).filter((y) => have.has(y.name) && !(copy && here(y))).length;
         const r = all && !(folder && all !== 'skip' && all !== 'rename') ? { action: all }
-          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', onServer: true, server: this.tab.profile, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, waiting, newName: fresh() });
+          : await Transfers.conflictBox({ direction: copy ? 'copy' : 'move', onServer: true, server: this.tab.profile, dst: ex.path, src: x, existing: ex, folder, many: waiting > 0, several: todo.length > 1, waiting, newName: fresh() });
         if (!r || r.action === 'cancel') { cancelled = true; break; }
         if (r.applyAll) all = r.action;
         if (r.action === 'skip' || (r.action === 'newer' && ex.size === x.size && !((x.mtime || 0) - (ex.mtime || 0) > 2000))) continue;
@@ -1475,7 +1475,7 @@ class FilesTab {
       { label: '🔎 내용으로 찾기', key: Keys.label('files.grep'), action: () => ContentSearch.open(this.activePane) },
       this.isSSH && { label: '🕒 서버에서 최근 바뀐 파일…', action: () => Recent.open(this.remote, this.remote.cwd) },
       { label: '🔃 폴더 비교 / 동기화…', action: () => Sync.open(this) },
-      ...(this.isSSH ? [{ label: '▶ 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
+      ...(this.isSSH ? [{ label: '🏃 서버에서 실행 중인 스크립트…', key: Keys.label('app.procs'), action: () => Procs.open(this) }] : []),
       { label: '🕘 삭제한 파일 · 이전 버전…', action: () => Backups.folder(this, this.remote.cwd) },
       { label: `⇄ 파일 내용 인코딩 변환: ${this.convOn ? '켜짐' : '꺼짐'}…`, action: () => this.convMenu(btn) },
       '-',

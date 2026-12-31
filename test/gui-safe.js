@@ -84,7 +84,7 @@ T.run(async ({ win, js, until, quiet, type, btn, title, toasts, shot, check }) =
   await down(['가.txt', '나.txt']); await opened('같은 이름'); await js(`document.querySelector('#toasts').innerHTML = ''; api.call('xfer:cancel', [...Transfers.jobs.values()].find(j => j.name === '가.txt').id).then(() => true)`); await until(`[...Transfers.jobs.values()].some(j => j.status === 'done')`); await settled();
   check('목록의 ✕ 는 그것 하나만', (await jobs()).sort().join() === ['가.txt:cancelled', '나.txt:done'].join(), await jobs());
   while (await modal()) await key('Escape');
-  await js(`document.querySelector('#toasts').innerHTML = ''; true`); await down(['가.txt']); await opened('같은 이름'); n = await names(); check('하나면 [작업 취소]', n[0] === '작업 취소' && n[1] === '둘 다 두기 — 가 (1).txt', n);
+  await js(`document.querySelector('#toasts').innerHTML = ''; true`); await down(['가.txt']); await opened('같은 이름'); n = await names(); check('하나면 취소 버튼 없이 [받지 않기] 하나', n[0] === '둘 다 두기 — 가 (1).txt' && !n.some((x) => /취소/.test(x)), n);
   await btn('둘 다 두기 — 가 (1).txt'); await until(`document.querySelector('.toast.ok')`);
   check('바뀐 이름을 알림과 전송 줄에 보임', get(local, '가 (1).txt') === '가\n' && /가\.txt → 가 \(1\)\.txt/.test(await js(`document.querySelector('#toasts').textContent`)) && /가 \(1\)\.txt/.test(await js(`document.querySelector('#xferSummary').textContent`)), await js(`document.querySelector('#toasts').textContent + document.querySelector('#xferSummary').textContent`)); await shot('05-newname');
 

@@ -128,6 +128,7 @@ class TransferManager {
         backing: false, bakFailed: 0, bigNote: '', // 이전 내용 보관: 하는 중, 못 해서 건드리지 않은 파일 수, 커서 보관하지 않은 파일
         agreed: opts.agreed || new Map(), // 덮어쓰기로 정한 파일 → 그때 있던 것 { size, mtime }. 다시 시도할 때 또 묻지 않게
         binned: 0, // 덮어쓰면서 휴지통으로 보낸 내 PC 파일 수
+        left: [], // 취소해서 앞부분만 남은 새 파일 [{ path, pc, size }]
         broken: '', // 있던 내용이 중간까지만 바뀐 채 멈춘 서버 파일
         redo: opts.redo || new Set(), noBackup: !!opts.noBackup,
         out: '', // 내 PC 에 받은 파일·폴더의 진짜 경로 (받기, 내 PC 안 복사·이동)
@@ -186,9 +187,11 @@ class TransferManager {
     const { sessId } = job;
     try {
       await this.runJob(job);
+      if (job.left.length) await this.measure(job);
       // 함께 보내던 작은 파일은 취소를 눌러도 끝까지 갈 수 있다: 다 보냈으면 완료
       job.status = job.cancelled && job.filesDone + job.skipped < job.files ? 'cancelled' : (job.skipped > job.already && job.filesDone === 0 && job.files > 0 ? 'skipped' : 'done');
     } catch (e) {
+      if (job.left.length) await this.measure(job);
       job.status = job.cancelled ? 'cancelled' : 'error';
       if (!job.cancelled) job.error = e.message || String(e);
     }
@@ -199,6 +202,45 @@ class TransferManager {
     const more = run.size > 0 || (this.queues.get(sessId) || []).some((id) => (this.jobs.get(id) || {}).status === 'queued');
     this.send('xfer:finished', { sessId, direction: job.direction, destDir: job.destDir, status: job.status, more });
     this.pump(sessId);
+  }
+
+  /** 취소하고 남은 조각이 얼마나 되는지. 없어졌으면 뺀다. 끊겼으면 모르는 채로 둔다 */
+  async measure(job) {
+    const one = async (x) => {
+      try {
+        // 끊은 뒤에도 보내던 조각이 마저 써질 수 있다: 크기가 멈출 때까지 (길어야 1초)
+        for (let i = 0; i < 12; i++) {
+          const st = x.pc ? await fs.promises.stat(x.path).catch((e) => { if (e.code === 'ENOENT') return null; throw e; }) : await job.fsys.statFile(x.path);
+          if (!st) return null;
+          if (st.size === x.size) break;
+          x.size = st.size;
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      } catch (_) { /* 모름 */ }
+      return x;
+    };
+    const late = new Promise((r) => setTimeout(r, 3000, null)); // 답이 없는 서버 때문에 끝났다는 표시가 늦지 않게
+    job.left = (await Promise.all(job.left.map((x) => Promise.race([one(x), late.then(() => x)])))).filter(Boolean);
+  }
+
+  /** 취소하고 남은 앞부분을 지운다. 그사이 다른 일로 바뀐 파일은 건드리지 않는다. fsys: 다시 연결했으면 새 연결 */
+  async dropPart(id, fsys) {
+    const job = this.jobs.get(id);
+    if (!job || !job.left.length) return;
+    const f = fsys || job.fsys, keep = [];
+    if (job.left.some((x) => !x.pc) && f.closed) throw new Error('연결이 끊어졌습니다. 다시 연결한 뒤에 지우세요.');
+    for (const x of job.left) {
+      const key = this.fileKey(job, x.path);
+      if (!this.half.has(key) || this.writing.has(this.writeKey(job, x.path))) continue; // 이미 이어서 보냈거나 보내는 중
+      const st = x.pc ? await fs.promises.stat(x.path).catch(() => null) : await f.statFile(x.path);
+      const other = st && x.size != null && st.size !== x.size; // 이제 우리 조각이 아니다: 다음에 덮어쓸 때 보통 파일처럼 묻고 보관하게
+      if (other) keep.push(x.path);
+      else if (st) { if (x.pc) await fs.promises.unlink(x.path); else await f.discard(x.path); }
+      this.half.delete(key);
+    }
+    job.left = [];
+    this.emit(job, true);
+    if (keep.length) throw new Error('그사이 크기가 바뀌어 지우지 않았습니다: ' + keep.join(', '));
   }
 
   cancel(id) {
@@ -408,13 +450,14 @@ class TransferManager {
 
   /** 서버에 쓰기. 중간에 끊기면 그 파일에는 조각이 남았다고 기억해 둔다. ex: 있던 파일, sent(): 쓰기 시작했는지 */
   async writeRemote(job, dst, write, ex, sent = () => false) {
-    const key = this.fileKey(job, dst), f = job.fsys;
+    const key = this.fileKey(job, dst), f = job.fsys, ours = !ex || this.half.has(key); // ours: 새로 만들었거나 전에 우리가 올리다 만 것
     try { await write(); } catch (e) {
       this.half.add(key);
       // 저장소(S3)는 다 올려야 바뀐다. 권한이 없어 열지도 못한 것은 그대로다
       if (f.kind !== 's3' && (sent() || (ex && !f.closed && !sameFile(ex, await f.statFile(dst).catch(() => null) || ex)))) {
         const name = posix.basename(dst);
-        if (ex) job.broken = dst;
+        if (ours && job.cancelled) job.left.push({ path: dst, pc: false, size: null });
+        else if (ex) job.broken = dst;
         if (!job.cancelled) e.message += ex ? `\n⚠ 서버의 ${name} 이(가) 중간까지만 바뀌었습니다. 다시 시도하면 마저 올립니다.` : `\n서버에 ${name} 의 앞부분만 올라가 있습니다. 다시 시도하면 이어서 올립니다.`;
       }
       throw e;
@@ -1162,7 +1205,10 @@ class TransferManager {
       else {
         const key = this.fileKey(job, dst);
         this.half.add(key); // 끝나기 전에 멈추면 거기 있는 것은 우리가 받다 만 조각이다
-        await f.download(item.src, dst, x.at, item.mtime, offset, item.size);
+        try { await f.download(item.src, dst, x.at, item.mtime, offset, item.size); } catch (e) {
+          if (job.cancelled) job.left.push({ path: dst, pc: true, size: null });
+          throw e;
+        }
         this.half.delete(key);
         if (offset) job.resumed++;
         finish(dst);

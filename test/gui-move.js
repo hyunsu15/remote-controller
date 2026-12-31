@@ -82,7 +82,7 @@ T.run(async ({ win, js, until, key, btn, shot, check }) => {
   await js(`${top}.querySelector('.sendto-list .qo-item').click(); true`); await until(`${top}.querySelector('.sendto-list').textContent.includes('2024')`);
   check('눌러서 들어가면 보낼 곳이 바뀜', /\/backup$/.test(await js(`${top}.querySelector('.sendto-goal').textContent`)), await js(`${top}.querySelector('.sendto-goal').textContent`)); await shot('05-sendto-in');
   // 같은 이름(b.log)이 있음 → 전체 취소
-  await btn('여기로 옮기기'); await opened('같은 이름'); await shot('06-conflict'); await btn('작업 취소'); await gone(); await idle();
+  await btn('여기로 옮기기'); await opened('같은 이름'); await shot('06-conflict'); await btn('옮기지 않기'); await gone(); await idle();
   check('같은 이름에서 취소하면 덮어쓰지 않음', get('backup/b.log') === '예전 b\n' && get('app/logs/b.log') === 'b.log\n' && get('backup/a.log') !== null, [get('backup/b.log'), get('app/logs/b.log'), get('backup/a.log')]);
   check('보던 폴더는 그대로', await js(`${R}.cwd`) === '/app/logs'); check('그 폴더 열기', await toastBtn('그 폴더 열기') && await until(`${R}.cwd === '/backup'`)); await clearToasts();
   // 덮어쓰면 되돌리기가 없다
@@ -93,7 +93,7 @@ T.run(async ({ win, js, until, key, btn, shot, check }) => {
   await typeIn('/etc'); await btn('여기에 복사'); await gone(); await until(`[...Transfers.jobs.values()].some(j => j.name === '옛날' && j.status === 'done')`); check('폴더 복사', get('etc/옛날/1.log') === '1' && get('app/logs/옛날/1.log') === '1'); check('복사가 끝나면 알림과 그 폴더 열기', await toastHas('옛날 복사 완료')); await shot('07-copied'); await clearToasts();
 
   // 도중에 취소하면 못 옮긴 것만 남는다
-  put(root, 'etc/a.log', '다른 a'); await go('/backup'); await pick(['a.log', 'b.log']); await key('X', ['control']); await go('/etc'); await key('V', ['control']); await opened('같은 이름'); await btn('작업 취소') || await btn('전체 취소'); await gone(); await idle();
+  put(root, 'etc/a.log', '다른 a'); await go('/backup'); await pick(['a.log', 'b.log']); await key('X', ['control']); await go('/etc'); await key('V', ['control']); await opened('같은 이름'); check('여러 개를 옮길 때는 마지막 하나를 물어도 [전체 취소]', await btn('전체 취소')); await gone(); await idle();
   check('취소하면 담긴 채로 남음', /잘라 둠/.test(await bar()), await bar()); await js(`Clip.clear(${R}); true`); await clearToasts();
 
   // 담아 둔 사이에 하나가 없어지면: 나머지는 옮기고, 못 옮긴 것은 담긴 채로

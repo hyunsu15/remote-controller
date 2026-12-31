@@ -102,6 +102,55 @@ function detectKorean(buf, partial) {
   return hangul >= 2 && hangul >= (hangul + other) * 0.6 ? 'cp949' : null;
 }
 
+const HANGUL = /[\uac00-\ud7a3]/g, count = (s, re) => (s.match(re) || []).length;
+
+/**
+ * 줄마다 인코딩을 판단하는 디코더 (자동 감지로 보는 로그). 여러 프로그램이 한 로그에 쓰면 UTF-8 줄과 EUC-KR 줄이 섞인다.
+ * write(바이트) 는 줄바꿈까지 끝난 줄과, 뒤에 한글이 잘릴 걱정이 없는 나머지를 돌려준다. rest(끝) 는 줄바꿈을 기다리던 것을 내놓는다.
+ */
+class LineDecoder {
+  constructor() { this.buf = Buffer.alloc(0); this.utf8 = this.cp949 = false; }
+  /** 지금까지 본 것: null(한글 없음) | 'utf8' | 'cp949' | 'mixed' */
+  get seen() { return this.utf8 ? (this.cp949 ? 'mixed' : 'utf8') : this.cp949 ? 'cp949' : null; }
+
+  write(b) {
+    const all = this.buf.length ? Buffer.concat([this.buf, b]) : b, nl = all.lastIndexOf(10) + 1;
+    this.buf = all.subarray(nl);
+    let s = nl ? this.lines(all.subarray(0, nl)) : '';
+    if (this.buf.length && !this.buf.some((x) => x >= 0x80)) { s += this.buf.toString('latin1'); this.buf = Buffer.alloc(0); }
+    return s;
+  }
+  /** end 가 아니면 끝에 잘린 글자는 남겨 둔다 */
+  rest(end) {
+    const n = end ? this.buf.length : whole(this.buf), b = this.buf.subarray(0, n);
+    this.buf = this.buf.subarray(n);
+    return n ? this.line(b) : '';
+  }
+  lines(b) {
+    const u = checkUtf8(b);
+    if (u.ok && (this.utf8 || !this.cp949)) { if (u.multi) this.utf8 = true; return b.toString('utf8'); }
+    const out = [];
+    for (let at = 0; at < b.length;) { const e = b.indexOf(10, at) + 1; out.push(this.line(b.subarray(at, e))); at = e; }
+    return out.join('');
+  }
+  line(b) {
+    const u = checkUtf8(b), s = b.toString('utf8');
+    if (u.ok && !u.multi) return s;
+    const k = iconv.decode(b, 'cp949'), ko = !k.includes('\ufffd') && count(k, HANGUL) > 0;
+    // 짧은 EUC-KR 글자가 우연히 UTF-8 로도 맞을 때가 있다: EUC-KR 만 나오던 로그이고 UTF-8 로는 한글이 아니면 EUC-KR
+    if (u.ok ? !(ko && this.cp949 && !this.utf8 && !count(s, HANGUL)) : count(s, HANGUL) > count(s, /\ufffd/g)) { this.utf8 = true; return s; } // 뒤: 한두 글자만 깨진 UTF-8 줄
+    if (ko) this.cp949 = true;
+    return ko || (this.cp949 && !this.utf8) ? k : s;
+  }
+}
+/** 끝에 잘린 글자를 뺀 길이 */
+function whole(b) {
+  if (checkUtf8(b, true).ok) { let n = b.length; while (n && !checkUtf8(b.subarray(0, n)).ok) n--; return n; }
+  let i = 0;
+  while (i < b.length) { const w = b[i] >= 0x81 ? 2 : 1; if (i + w > b.length) break; i += w; }
+  return i;
+}
+
 /**
  * 이름 한 조각(경로의 / 사이)의 인코딩: null(ASCII 뿐) | 'utf8' | 'cp949'
  * 서버 하나에 UTF-8 이름과 EUC-KR(CP949) 이름이 섞여 있을 때 이름마다 따로 판단하려고 쓴다.
@@ -121,4 +170,4 @@ function rawToStrAuto(raw, fallback = 'utf8') {
   }).join('/');
 }
 
-module.exports = { ENCODINGS, norm, rawToStr, strToRaw, encode, decode, streamDecoder, isAuto, checkUtf8, detectKorean, segEnc, rawToStrAuto };
+module.exports = { ENCODINGS, norm, rawToStr, strToRaw, encode, decode, streamDecoder, LineDecoder, isAuto, checkUtf8, detectKorean, segEnc, rawToStrAuto };
