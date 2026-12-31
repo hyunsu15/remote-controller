@@ -953,6 +953,11 @@ kbd { font-family: inherit; font-size: .85em; background: var(--bg4); border: 1p
 .srv-tip, .term-tip:not(.hidden), .pc-tip.one-line:not(.hidden) { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
 .srv-tip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-tip .btn, .term-tip .btn, .one-line .btn { flex: none; }
+/* …로 잘린 글자의 전체 (cuttip.js): 그 글자 위에 그대로 펼친다 */
+.cut-tip { position: fixed; z-index: 320; box-sizing: border-box; pointer-events: none; max-width: min(900px, calc(100vw - 8px)); padding: 1px 5px; background: var(--popup); color: var(--strong); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 3px 12px var(--shadow); display: flex; flex-direction: column; justify-content: center; }
+.cut-tip.hidden { display: none; }
+.cut-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cut-more { margin: 2px 0 3px; color: var(--fg2); font-size: .85rem; font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
 .drag-hint { position: fixed; z-index: 300; pointer-events: none; background: var(--popup); border: 1px solid var(--accent); color: var(--strong); padding: 3px 9px; border-radius: 5px; font-size: .85rem; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
 .drag-hint.move { border-color: var(--warn); }
 .pc-pick { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; margin-bottom: 8px; }
