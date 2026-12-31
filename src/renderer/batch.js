@@ -17,12 +17,16 @@ function runWhere(profiles, what) {
     el('div.run-what.mono', what));
 }
 
+/** 버튼에 쓸 말: 한 대면 그 이름 */
+const runOn = (list) => { const s = list[0] && (list[0].name || list[0].host); return list.length === 1 ? `${s.length > 18 ? s.slice(0, 17) + '…' : s} ` : `${list.length}개 서버`; };
+
 class BatchTab {
   constructor() {
     this.kind = 'batch';
     this.title = '⚡ 일괄 명령';
     this.state = 'open';
     this.checked = new Set(JSON.parse(localStorage.getItem('batchChecked') || '[]'));
+    this.restored = [...this.checked].sort().join(); // 지난번에 고른 그대로인지: 처음 한 번은 한 대라도 묻는다
     this.history = JSON.parse(localStorage.getItem('batchHistory') || '[]');
     this.build();
   }
@@ -82,8 +86,8 @@ class BatchTab {
 
   /** 버튼에 몇 대에서 돌릴지 보인다 */
   drawRun() {
-    const n = this.hosts ? this.hosts.chosen().length : 0;
-    this.runBtn.textContent = this.running ? '실행 중…' : n ? `▶ ${n}개 서버에서 실행` : '▶ 실행';
+    const list = this.hosts ? this.hosts.chosen() : [], n = list.length;
+    this.runBtn.textContent = this.running ? '실행 중…' : n ? `▶ ${runOn(list)}에서 실행` : '▶ 실행';
     this.runBtn.disabled = !!this.running || !State.profiles.some((p) => Profiles.isSSH(p));
   }
 
@@ -96,7 +100,9 @@ class BatchTab {
     if (!ids.length) return toast('대상 서버를 선택하세요.', 'error');
     const noPw = ids.map((id) => Profiles.byId(id)).filter((p) => !p.has_password && !p.keyPath && !Profiles.usesList(p));
     if (noPw.length) return alertBox('비밀번호 필요', `다음 서버는 저장된 비밀번호/키가 없어 일괄 실행할 수 없습니다:\n${noPw.map((p) => '· ' + (p.name || p.host)).join('\n')}`);
-    if (ids.length > 1 && !(await confirmBox('일괄 실행', runWhere(ids.map((id) => Profiles.byId(id)), command), { ok: `${ids.length}개 서버에서 실행`, careful: true }))) return;
+    const where = ids.map((id) => Profiles.byId(id)), same = this.restored && [...this.checked].sort().join() === this.restored;
+    if ((ids.length > 1 || same) && !(await confirmBox('일괄 실행', el('div', same ? el('div.hint', '지난번에 고른 서버가 그대로 골라져 있습니다.') : null, runWhere(where, command)), { ok: `${runOn(where)}에서 실행`, careful: true }))) return;
+    this.restored = '';
 
     this.history = [command, ...this.history.filter((h) => h !== command)].slice(0, 50);
     localStorage.setItem('batchHistory', JSON.stringify(this.history));

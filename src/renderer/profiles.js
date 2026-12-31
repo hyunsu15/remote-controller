@@ -412,6 +412,7 @@ const Profiles = {
     const pw = el('input.input', { type: 'password' });
     const save = el('input', { type: 'checkbox', checked: !!this.wantSave.get(p.id) });
     const user = this.noUser(p) && this.userInput(), needPw = !this.hasSecret(p), L = this.loginLabels(p);
+    let blank = false;
     const v = await modal({
       title: `${p.name || p.host} ${user ? '로그인' : L.pw}`,
       body: el('div',
@@ -419,7 +420,12 @@ const Profiles = {
         !needPw ? null : [el('div.field-label', user ? L.pw : `${isCloud(p) ? this.fullAddr(p) : (p.username ? p.username + '@' : '') + p.host} 의 ${L.pw}`), pwField(pw)],
         !needPw ? null : p.temp ? el('div.hint', '바로 연결은 비밀번호를 저장하지 않습니다. 저장하려면 탭 우클릭 → "서버 목록에 저장"을 고르세요.') : el('label.check', save, ` 접속되면 이 ${L.pw} 저장 (이 PC 에 암호화)`)),
       buttons: [{ label: '취소', value: null }, { label: '연결', primary: true, value: () => ({ password: pw.value, save: save.checked }),
-        validate: () => !user || !!user.value.trim() || fieldError(user, `${L.userObj} 입력하세요.`) }],
+        validate: () => {
+          if (user && !user.value.trim()) return fieldError(user, `${L.userObj} 입력하세요.`);
+          // 비워 두고 Enter 를 누르면 "거부"만 나온다. 비밀번호가 없는 서버도 있으므로 두 번째는 그대로 연결한다
+          if (needPw && !pw.value && !blank && (this.isSSH(p) || p.protocol === 's3')) { blank = true; return fieldError(pw, `${L.pw} 칸이 비어 있습니다. 비밀번호 없이 로그인하는 서버면 [연결]을 한 번 더 누르세요.`); }
+          return true;
+        } }],
     });
     if (!v) return null;
     if (!needPw) return this.saveIfOk(p, { username: user.value.trim() });

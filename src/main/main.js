@@ -28,7 +28,7 @@ const { ScriptStore, Automation, LocalRun, makeResolver, asksOf, needAnswers, IN
 const { Scheduler } = require('./scheduler');
 const opener = require('./opener');
 const { withHint } = require('./errors');
-const { RemoteEdits } = require('./editor');
+const { RemoteEdits, serverKey } = require('./editor');
 const { registerTextEditor } = require('./texteditor');
 const { DraftStore, registerDrafts } = require('./drafts');
 const { registerEditRun } = require('./editrun');
@@ -190,13 +190,14 @@ function createWindow() {
   let flushed = false;
   win.on('close', (e) => {
     const local = [...terms.values()].filter((t) => t.local);
-    const active = terms.size - local.length + fsSess.size;
+    const on = new Map([...terms.values(), ...fsSess.values()].filter((t) => !t.local && t.profile).map((t) => [serverKey(t.profile), t.profile.name || t.profile.host])); // 터미널과 파일을 함께 열어도 서버는 하나
+    const active = on.size, names = [...on.values()];
     const running = local.filter((t) => t.busy).length; // 그냥 떠 있는 내 PC 터미널은 묻지 않는다
     const busy = transfers.list().filter((j) => j.status === 'running' || j.status === 'queued').length;
     const packing = archives.count();
     const ed = edits.summary();
     if (active === 0 && busy === 0 && !packing && !running && !ed.unsent.length && !ed.unsaved.length) return;
-    const open = [active && `열린 연결 ${active}개`, busy && `진행 중인 전송 ${busy}건`, packing && `압축하거나 푸는 일 ${packing}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
+    const open = [active && `연결된 서버 ${active}대(${names.slice(0, 3).join(', ')}${active > 3 ? ` 외 ${active - 3}대` : ''})`, busy && `진행 중인 전송 ${busy}건`, packing && `압축하거나 푸는 일 ${packing}건`, running && `실행 중인 내 PC 터미널 명령 ${running}개`].filter(Boolean);
     const head = open.length ? `${open.join(', ')}${/건$/.test(open[open.length - 1]) ? '이' : '가'} 있습니다. ` : '';
     const lost = ed.unsaved.length ? `내장 편집기에 서버로 저장하지 않은 내용이 있습니다: ${ed.unsaved.join(', ')}\n${ed.drafts ? '종료하면 서버에는 올라가지 않습니다. 고치던 내용은 이 PC 에 보관되어 다음에 되살릴 수 있습니다.' : '종료하면 사라집니다.'}\n` : '';
     const detail = lost + (ed.unsent.length ? `아직 서버에 올리지 못한 수정이 있습니다: ${ed.unsent.join(', ')}\n종료하면 올라가지 않습니다.`

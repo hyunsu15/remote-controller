@@ -93,7 +93,7 @@ class RemoteEdits {
   /** 받아 둔 파일을 편집으로 등록한다. extra.text 가 있으면 내장 편집기 (texteditor.js) */
   track(local, id, f, remotePath, base, extra) {
     const s = sig(local);
-    const ed = { local, key: serverKey(f.profile), fsId: id, remote: remotePath, raw: f.toRaw(remotePath), base, convert: null, sent: s, tried: s, failed: false, busy: false, again: false, dead: false, timer: null, ...extra };
+    const ed = { local, key: serverKey(f.profile), pid: f.profile.id, fsId: id, remote: remotePath, raw: f.toRaw(remotePath), base, convert: null, sent: s, tried: s, failed: false, busy: false, again: false, dead: false, timer: null, ...extra };
     this.map.set(local, ed);
     return ed;
   }
@@ -204,7 +204,7 @@ class RemoteEdits {
   offline(ed) {
     ed.failed = true;
     this.alert();
-    this.send('notify', { type: 'error', ms: FAIL_MS, text: `아직 서버에 올리지 못했습니다: ${ed.remote}\n→ 서버와 연결되어 있지 않습니다. 이 서버를 다시 연결하면 이어서 올립니다.` });
+    this.send('notify', { type: 'error', ms: FAIL_MS, relink: ed.pid, text: `아직 서버에 올리지 못했습니다: ${ed.remote}\n→ 서버와 연결되어 있지 않습니다. 이 서버를 다시 연결하면 이어서 올립니다.` });
   }
 
   /** 연결이 끊기면 응답을 기다리지 않고 끝낸다 */

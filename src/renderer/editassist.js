@@ -104,6 +104,14 @@ Object.assign(Editors, {
   /** 이 서버에 연결된 파일 화면 (없으면 null) */
   filesOf(profileId) { return [...FilesTabs.values()].find((f) => f.profile.id === profileId && f.fsId && f.state === 'open') || null; },
 
+  /** 끊긴 서버를 보던 자리에서 다시 연결한다. 올리지 못한 저장은 연결되면 main 이 이어서 올린다 */
+  async relink(profileId) {
+    const f = [...FilesTabs.values()].find((x) => x.profile.id === profileId), was = App.active;
+    if (f && f.state === 'connecting') return;
+    if (f) return f.reconnect();
+    if (await this.connect(profileId) && was && App.tabs.includes(was)) App.activate(was);
+  },
+
   /** 이 서버의 파일 화면. 연결되어 있지 않으면 먼저 연결한다 (안 되면 알리고 null) */
   async connect(profileId) {
     let files = this.filesOf(profileId);
